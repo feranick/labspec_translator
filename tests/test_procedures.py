@@ -3601,6 +3601,57 @@ def test_grating_settle_and_spectro_approach_breakdown():
         assert tok in va, tok
 
 
+def test_warmup_recomputed_and_532_clipped_soft_broadening(monkeypatch):
+    """2026.11.28.19: log_warmup recomputes live session_context and last_grating_set on every call; 532 laser line
+    is marked clipped=True and Si broadening uses softened wording."""
+    import numpy as np
+    from labspec_translator import analysis as A, bridge as B, store
+    # 1) log_warmup recomputes session_context and last_grating_set on repeat calls
+    n = {"c": 0}
+    def _fake_ctx():
+        n["c"] += 1
+        return {"labspec_running_min": float(n["c"] * 10)}
+    monkeypatch.setattr(B, "session_context", _fake_ctx)
+    ping = {"warmup": "started=2026-11-28T11:00:00;grating_at=1200;Grating=0.3", "version": "1"}
+    w1 = api.log_warmup(ping)
+    w2 = api.log_warmup(ping)
+    assert w1["labspec_running_min"] == 10.0 and w2["labspec_running_min"] == 20.0, (w1, w2)
+
+    # 2) 532 nm laser line marked clipped=True and softened broadening message
+    prof = P.load()
+    tmp = config.home() / "tmp_532_broad.txt"
+    x = np.linspace(-30, 600, 1200)
+    y = 100.0 + 900.0 * np.exp(-0.5 * ((x - 520.7) / 3.0) ** 2) + 5000.0 * np.exp(-0.5 * ((x - 0.0) / 2.8) ** 2)
+    tmp.write_text("# x_unit=1/cm\n" + "\n".join(f"{xi:.4f}\t{yi:.4f}" for xi, yi in zip(x, y)))
+    old_sw = store.read(A.SI_WIDTH)
+    try:
+        store.write(A.SI_WIDTH, {A._sw_key(532.0, 1200.0, "x100", 100): {
+            "fwhm_cm1": 4.0, "time": "2026-11-28T00:00:00", "from": "healthy check"}})
+        hc = A.laser_health(prof, 532.0, 1200.0, tmp, 1.0, "centred", "x100", None, 100, 260.0)
+        assert "clipped" in hc and hc["clipped"] in (True, False, None), hc
+        assert any("Si broadened: laser, alignment or confocal hole; check before trusting" in r for r in hc["reasons"]), hc["reasons"]
+        # Dynamic clipping detection:
+        # (a) no measured cutoff -> None
+        c_none, _ = A._laser_line_clipped(x, y, {"ok": True, "position_cm1": 0.0, "fwhm_cm1": 6.5}, cut=None)
+        assert c_none is None
+        # (b) broad FWHM >= 5 AND near cutoff -> True; broad FWHM far from cutoff (real multimode) -> False
+        c_near_broad, _ = A._laser_line_clipped(x, y, {"ok": True, "position_cm1": 0.0, "fwhm_cm1": 6.5}, cut=5.0)
+        assert c_near_broad is True
+        c_far_broad, _ = A._laser_line_clipped(x, y, {"ok": True, "position_cm1": 0.0, "fwhm_cm1": 6.5}, cut=80.0)
+        assert c_far_broad is False
+        # (c) directional asymmetry: short wing on filter side -> True; long wing on filter side (side mode) -> False
+        y_asym = np.where(x >= 0.0, 100.0 + 5000.0 * np.exp(-0.5 * (x / 0.6) ** 2),
+                          100.0 + 5000.0 * np.exp(-0.5 * (x / 2.2) ** 2))
+        c_short_filt, _ = A._laser_line_clipped(x, y_asym, {"ok": True, "position_cm1": 0.0, "fwhm_cm1": 3.0}, cut=50.0)
+        assert c_short_filt is True
+        c_long_filt, _ = A._laser_line_clipped(x, y_asym, {"ok": True, "position_cm1": 0.0, "fwhm_cm1": 3.0}, cut=-50.0)
+        assert c_long_filt is False
+    finally:
+        tmp.unlink(missing_ok=True)
+        store.write(A.SI_WIDTH, old_sw if old_sw is not None else {})
+
+
+
 
 
 

@@ -412,13 +412,17 @@ def laser_check(laser_nm=637.75, grating=1200, filter=None, objective="x100_VIS"
                        "'ls6t references baseline set <laser> --from <timestamp>')"
                        if out["verdict"] == "healthy" and full["laser_health"].get("no_baseline") else
                        "healthy: calibrate or measure" if out["verdict"] == "healthy" else
-                       "spectrometer after grating change: recalibrate or wait (not a multimode laser)"
+                       "Si broadened after grating change: laser, alignment or confocal hole; check before trusting "
+                       "(recalibrate or wait)"
                        if out["verdict"] == "spectrometer_broadening" else
                        "focus may have drifted (counts fell and line broadened together): refocus first and check "
                        "again; if it persists, wait or power-cycle the laser — do not calibrate now"
                        if full["laser_health"].get("focus_drift_suspect") else
+                       "Si broadened: laser, alignment or confocal hole; check before trusting (check focus/hole or "
+                       "wait/power-cycle the laser before calibrating)"
+                       if out["verdict"] == "multimode" else
                        "the laser is not healthy: wait a few minutes and check again, or power-cycle the laser; do "
-                       "not calibrate now" if out["verdict"] in ("multimode", "low_signal") else
+                       "not calibrate now" if out["verdict"] == "low_signal" else
                        "the laser changed mode: calibrate again (calibrate_si) before measuring")
     out["study"] = study
     return out
@@ -664,26 +668,32 @@ def log_warmup(ping: dict) -> dict | None:
     rec = {"bridge_started": vals.pop("started", None), "grating_at": vals.pop("grating_at", None),
            "motors_s": {k: float(v) for k, v in vals.items() if v not in ("", None)},
            "version": (ping or {}).get("version")}
+    def _live_ctx(base: dict) -> dict:
+        from .bridge import session_context
+        out_w = dict(base)
+        out_w.update(session_context())
+        last = next((a for a in action_log(200) if a.get("action") == "set" and "grating" in str(a.get("setup", ""))),
+                    None)
+        if last:
+            out_w["last_grating_set"] = last.get("time")
+        try:                                    # study setups write it too (runner.note_grating_set)
+            lg = json.loads((config.home() / "last_grating_set.json").read_text(encoding="utf-8"))
+            if not out_w.get("last_grating_set") or str(lg.get("time", "")) > str(out_w["last_grating_set"]):
+                out_w["last_grating_set"] = lg.get("time")
+                out_w["last_grating_set_by"] = lg.get("by")
+        except (OSError, ValueError):
+            pass
+        return out_w
+
     p = config.home() / "warmup_log.jsonl"
     try:
         seen = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
     except (OSError, ValueError):
         seen = []
-    if any(s.get("bridge_started") == rec["bridge_started"] for s in seen):
-        return next(s for s in seen if s.get("bridge_started") == rec["bridge_started"])
-    from .bridge import session_context
-    rec.update(session_context())
-    last = next((a for a in action_log(200) if a.get("action") == "set" and "grating" in str(a.get("setup", ""))),
-                None)
-    if last:
-        rec["last_grating_set"] = last.get("time")
-    try:                                    # study setups write it too (runner.note_grating_set)
-        lg = json.loads((config.home() / "last_grating_set.json").read_text(encoding="utf-8"))
-        if not rec.get("last_grating_set") or str(lg.get("time", "")) > str(rec["last_grating_set"]):
-            rec["last_grating_set"] = lg.get("time")
-            rec["last_grating_set_by"] = lg.get("by")
-    except (OSError, ValueError):
-        pass
+    existing = next((s for s in seen if s.get("bridge_started") == rec["bridge_started"]), None)
+    if existing is not None:
+        return _live_ctx(existing)
+    rec = _live_ctx(rec)
     try:                                    # the last deploy before it (all slow warm-ups followed one, 2026-11-21)
         deps = [json.loads(x) for x in (config.home() / "deploy_log.jsonl").read_text(encoding="utf-8").splitlines()
                 if x.strip()]

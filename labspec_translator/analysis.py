@@ -153,6 +153,42 @@ def laser_line_fit(shift, y) -> dict | None:
     return {k: pk.get(k) for k in ("ok", "position_cm1", "fwhm_cm1", "height", "snr", "why") if pk.get(k) is not None}
 
 
+def _laser_line_clipped(xs, ys, ll: dict | None, cut: float | None = None) -> tuple[bool | None, str | None]:
+    """Detect whether the fitted laser line is clipped by the edge filter using the measured cutoff:
+    - No measured cutoff -> (None, reason) rather than guessing.
+    - (1) FWHM >= 5.0 cm-1 AND centre within ~1.2 FWHM (or 6 cm-1) of the cutoff edge -> True.
+    - (2) Asymmetric half-maximum wings with the SHORT wing on the filter side (>= 1.6x shorter than the other side) -> True."""
+    if not ll or not ll.get("ok") or ll.get("fwhm_cm1") is None or ll.get("position_cm1") is None:
+        return None, None
+    if cut is None:
+        return None, "no measured edge-filter cutoff for this laser and grating"
+    pos, fw, cut_f = float(ll["position_cm1"]), float(ll["fwhm_cm1"]), float(cut)
+    near_edge = abs(cut_f - pos) <= max(1.2 * fw, 6.0)
+    if near_edge and fw >= 5.0:
+        return True, (f"laser line ({pos:+.2f} cm-1, FWHM {fw:.2f} cm-1) is broad near the filter edge "
+                      f"({cut_f:g} cm-1)")
+    try:
+        sel = (xs >= pos - 2.5 * fw) & (xs <= pos + 2.5 * fw)
+        if sel.sum() >= 7:
+            xw, yw = xs[sel], ys[sel]
+            base = float(np.percentile(yw, 10))
+            peak = float(np.max(yw))
+            if peak > base + 10.0:
+                half = base + 0.5 * (peak - base)
+                above = xw[yw >= half]
+                if above.size >= 3:
+                    w_lo = max(pos - float(above[0]), 0.05)
+                    w_hi = max(float(above[-1]) - pos, 0.05)
+                    w_filter = w_hi if cut_f >= pos else w_lo
+                    w_other = w_lo if cut_f >= pos else w_hi
+                    if w_other / w_filter >= 1.6:
+                        return True, (f"laser line has a short wing on the filter side ({cut_f:g} cm-1: "
+                                      f"filter-side {w_filter:.2f} vs other-side {w_other:.2f} cm-1)")
+    except Exception:  # noqa: BLE001
+        pass
+    return False, None
+
+
 def laser_line_reference(laser, grating, setup: dict | None = None) -> float | None:
     """Where the laser line sat when this laser and grating (and objective and hole: the key of the set-up's
     correction) were last calibrated within tolerance (perf 'zero' records it when the window included it); None:
@@ -1847,10 +1883,11 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
             out["width_check"] = f"skipped: {ref_from or 'no Si width reference'}"
         if ref_w and float(si["fwhm_cm1"]) > HEALTH_WIDTH_RATIO * ref_w:
             verdicts.append("multimode")
-            reasons.append(f"Si is {float(si['fwhm_cm1']) / ref_w:.2f} x as wide as at {ref_from} "
-                           f"({float(si['fwhm_cm1']):.2f} vs {ref_w:.2f} cm-1)"
+            reasons.append(f"Si broadened: laser, alignment or confocal hole; check before trusting "
+                           f"({float(si['fwhm_cm1']) / ref_w:.2f} x as wide as at {ref_from}: "
+                           f"{float(si['fwhm_cm1']):.2f} vs {ref_w:.2f} cm-1"
                            + (", Gaussian in shape" if si.get("eta") is not None and float(si["eta"]) < 0.15 else "")
-                           + hole_fill_note(hole))
+                           + hole_fill_note(hole) + ")")
         if last_ok and out.get("si_counts_per_s") is not None:
             q_ = float(out["si_counts_per_s"]) / float(last_ok["si_counts_per_s"])
             out["counts_ratio"] = round(q_, 3)
@@ -1871,9 +1908,19 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
                     out["objective_suspect"] = True
                     reasons.append(f"the objective may not be the one LabSpec reports ({objective}): Si gives {q_:.2f} x "
                                    "the counts of the last healthy check with it and this filter; check the turret")
-    if ll and ll.get("ok") and ll.get("fwhm_cm1") and corr.get("laser_line_fwhm_cm1"):
-        # the laser line's own width, said separately (it is clipped by the edge filter: a clue, not the verdict)
-        out["laser_line_width_ratio"] = round(float(ll["fwhm_cm1"]) / float(corr["laser_line_fwhm_cm1"]), 3)
+    from . import perf as _perf
+    cut_ll = _perf.cutoff_for(laser, grating) if laser else None
+    ll_clipped, ll_clip_why = _laser_line_clipped(xs, ys, ll, cut_ll)
+    if ll and ll.get("ok") and ll.get("fwhm_cm1"):
+        out["clipped"] = ll_clipped
+        out["laser_line_clipped"] = ll_clipped
+        if ll_clipped is True:
+            out["laser_line_width_note"] = f"{ll_clip_why}; width ratio not used for verdict"
+        elif ll_clipped is None and ll_clip_why:
+            out["laser_line_width_note"] = ll_clip_why
+        if corr.get("laser_line_fwhm_cm1"):
+            # the laser line's own width, said separately (ignored for verdict when clipped is True)
+            out["laser_line_width_ratio"] = round(float(ll["fwhm_cm1"]) / float(corr["laser_line_fwhm_cm1"]), 3)
     if move is not None:
         lt_ = landing_threshold(prof, laser, grating, placement) if laser else {"laser_line_sd_used_cm1": 0.2,
                                                                                   "threshold_cm1": 0.5}
@@ -1886,8 +1933,8 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
         if abs(move) > max(HEALTH_MOVE_MIN_CM1, 3.0 * sd_):
             verdicts.append("mode_change")
             reasons.append(f"the laser line sits {move:+.2f} cm-1 from {ll_ref_from}")
-    # Spectrometer broadening after a grating change (or when the laser line widens by the same ratio as Si):
-    # distinguish from a multimode laser so grating return isn't mislabelled as a laser fault
+    # Broadening after a recent grating change: soften wording (laser, alignment or confocal hole) and ignore clipped
+    # 532 laser-line width ratio for the verdict
     recent_grating_change = bool(grating_changed)
     if not recent_grating_change:
         try:
@@ -1899,7 +1946,7 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
         except (OSError, ValueError, TypeError):
             pass
     si_wr_ = out.get("width_ratio")
-    ll_wr_ = out.get("laser_line_width_ratio")
+    ll_wr_ = None if ll_clipped is True else out.get("laser_line_width_ratio")
     same_width_ratio = bool(si_wr_ is not None and ll_wr_ is not None and si_wr_ > 1.15 and ll_wr_ > 1.15
                             and 0.7 <= (ll_wr_ / si_wr_) <= 1.4)
     large_mode_shift = bool("mode_change" in verdicts and move is not None and abs(move) > HEALTH_MOVE_MIN_CM1)
@@ -1910,7 +1957,8 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
         if same_width_ratio:
             out["laser_line_widened_alike"] = True
         verdicts = ["spectrometer_broadening" if v == "multimode" else v for v in verdicts]
-        reasons.insert(0, "spectrometer after grating change: recalibrate or wait")
+        reasons.insert(0, "Si broadened after grating change: laser, alignment or confocal hole; check before trusting "
+                          "(recalibrate or wait)")
     if (not large_mode_shift and not out.get("spectrometer_broadening_suspect")
             and ((out.get("counts_ratio") is not None and out["counts_ratio"] < 0.7
                   and out.get("width_ratio") is not None and out["width_ratio"] > 1.2)

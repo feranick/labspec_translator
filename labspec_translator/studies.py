@@ -386,9 +386,13 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                 if hc_["verdict"] in ("multimode", "low_signal"):
                     if hc_.get("focus_drift_suspect"):
                         raise Stop(f"calibration not run: focus may have drifted (counts fell and line broadened together) — "
-                                   f"refocus first (or set calibration.refocus true); otherwise the laser may not be healthy "
+                                   f"refocus first (or set calibration.refocus true); otherwise check laser/alignment/hole "
                                    f"({hc_['verdict']}: " + "; ".join(hc_["reasons"]) + "). If refocusing does not help, "
                                    "wait or power-cycle the laser, then calibrate again (calibration.precheck false calibrates anyway)", "study")
+                    if hc_["verdict"] == "multimode":
+                        raise Stop("calibration not run: Si broadened — laser, alignment or confocal hole; check before "
+                                   f"trusting ({'; '.join(hc_['reasons'])}). Check focus/hole or wait/power-cycle the "
+                                   "laser, then calibrate again (calibration.precheck false calibrates anyway)", "study")
                     raise Stop(f"calibration not run: the laser is not healthy ({hc_['verdict']}: "
                                + "; ".join(hc_["reasons"]) + "). Wait for it to settle, or power-cycle the laser, "
                                "then calibrate again (calibration.precheck false calibrates anyway)", "study")
