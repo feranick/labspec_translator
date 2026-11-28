@@ -1605,6 +1605,24 @@ Sub VAcquireInner(cmd, res)
         tp = Timer
         waitedS = WaitMotor("", 0, 120, res)
         res("t_motors_after_s") = Secs(Elapsed(tp))
+        If GetP(cmd, "spectro_double_land", "0") = "1" Then
+            tp = Timer
+            apJog = ParseNum(GetP(cmd, "spectro_jog_nm", "3"))
+            If apJog = 0 Then apJog = 3
+            r = BlockingMove(spm, f + apJog, "", LS_MOTOR_VALUE)
+            waitedS = WaitMotor(spm, gNoId, 120, res)
+            apVal = ParseNum(GetP(cmd, "spectro_approach_nm", "0"))
+            If apVal <> 0 And apJog <> apVal Then
+                r = BlockingMove(spm, f + apVal, "", LS_MOTOR_VALUE)
+                waitedS = WaitMotor(spm, gNoId, 120, res)
+            End If
+            r = BlockingMove(spm, f, "", LS_MOTOR_VALUE)
+            waitedS = WaitMotor(spm, gNoId, 120, res)
+            waitedS = WaitMotor("", 0, 120, res)
+            res("spectro_double_landed") = 1
+            res("t_spectro_reland_s") = Secs(Elapsed(tp))
+            Err.Clear
+        End If
         res("spectro_asked_nm") = f
         res("spectro_nm") = MotorValue(spm)
         ' sent once more when it did not arrive (2026-11-24: 805.59 nm read after 803.97 was sent, right after a

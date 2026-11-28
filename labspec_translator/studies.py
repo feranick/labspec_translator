@@ -255,6 +255,18 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                 jog_ = (prof.get("spectrometer") or {}).get("repeat_jog_nm")
                 params["spectro_jog_nm"] = float(jog_) if jog_ not in (None, "") else (
                     abs(appr_) + 1.0 if appr_ else 3.0)
+            if k == 0 and (study.get("acquire") or {}).get("spectro_reland"):
+                # forced re-land (jog + approach + land) on demand for testing or after a grating return
+                jog_ = (prof.get("spectrometer") or {}).get("repeat_jog_nm")
+                params["spectro_force"] = 1
+                params["spectro_jog_nm"] = float(jog_) if jog_ not in (None, "") else (
+                    abs(appr_) + 1.0 if appr_ else 3.0)
+            if k == 0 and grating_changed and (prof.get("spectrometer") or {}).get("double_landing_after_grating"):
+                # double landing after a grating change: land once from home/re-index, then jog + approach + land
+                jog_ = (prof.get("spectrometer") or {}).get("repeat_jog_nm")
+                params["spectro_double_land"] = 1
+                params.setdefault("spectro_jog_nm", float(jog_) if jog_ not in (None, "") else (
+                    abs(appr_) + 1.0 if appr_ else 3.0))
             if native and kind != "map":             # series too (2026-11-23: no .l6s for series spectra)
                 params["native"] = str(sd / "spectra" / f"p{k:05d}.l6s")
             if ctx.hold_wanted and not ctx.holding and str(params.get("laser_off", "0")) != "1":
@@ -362,7 +374,8 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                     wait_sb = float((prof.get("timing") or {}).get("grating_broadening_retry_s", 5.0) or 0.0)
                     if wait_sb > 0:
                         _progress(sd, stage="settling", settle_s=round(wait_sb, 1))
-                        time.sleep(wait_sb)
+                        if config.mode() != "sim":
+                            time.sleep(wait_sb)
                         _progress(sd, stage="measuring", point=0, points=len(pts),
                                   eta_min=_eta(t_start, 0, len(pts), study, prof))
                         t_sb = time.time()
@@ -463,6 +476,8 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
     _progress(sd, stage="analysing")
     if grating_changed:
         checks["grating_changed"] = True     # the first landing after it (analyse: the expected uncertainty)
+    if stop_exc is not None and kind == "calibration":
+        checks["precheck_refused"] = True    # refused/stopped calibration must not record perf zero offset
     from . import runner as _R
     result = _R.analyse(name, study, per_point, prof, laser, rng, sd, warnings, unreliable, checks,
                      grating=_f(after.get("grating")) or _f(study.get("setup", {}).get("grating")),
@@ -529,19 +544,21 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
             result["calibration"]["refocus_result"] = cal_refocus_result
         else:
             result["refocus_result"] = cal_refocus_result
-        # Update both Si width and count baselines from a healthy refocused calibration
+        # Refresh Si width baseline from a healthy refocused calibration only when compared against an existing baseline
         if cal_refocus_result.get("found") and after.get("objective") not in (None, ""):
-            if hc_rf.get("verdict") == "healthy" and hc_rf.get("si_fwhm_cm1"):
+            if (hc_rf.get("verdict") == "healthy" and hc_rf.get("si_fwhm_cm1")
+                    and not hc_rf.get("no_baseline") and hc_rf.get("counts_baseline")):
                 from .analysis import note_si_width
                 note_si_width(laser, _f(after.get("grating")), after.get("objective"), hc_rf["si_fwhm_cm1"],
                               hc_rf.get("si_eta"), "a refocused calibration", after.get("hole_um"))
             elif not hc_rf and result.get("reliable") and per_point:
-                # precheck was off or repeats==1: run laser_health once to refresh count & width baselines
+                # precheck was off or repeats==1: run laser_health once to refresh baselines if one already exists
                 hc_post = laser_health(prof, laser, _f(after.get("grating")), per_point[0].get("file"),
                                        acq.get("exposure_s"), "labspec" if not rng.get("single", True) else "centred",
                                        after.get("objective"), after.get("filter"), after.get("hole_um"),
                                        (study.get("acquire") or {}).get("center_cm1"), refocused=True)
-                if hc_post.get("verdict") == "healthy" and hc_post.get("si_fwhm_cm1"):
+                if (hc_post.get("verdict") == "healthy" and hc_post.get("si_fwhm_cm1")
+                        and not hc_post.get("no_baseline") and hc_post.get("counts_baseline")):
                     from .analysis import note_si_width
                     note_si_width(laser, _f(after.get("grating")), after.get("objective"), hc_post["si_fwhm_cm1"],
                                   hc_post.get("si_eta"), "a refocused calibration", after.get("hole_um"))
@@ -598,9 +615,13 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
         for tag, sn in snaps.items():
             if sn.get("path"):
                 imgs[f"video_{tag}"] = {"path": sn["path"], "what": sn.get("what")}
+    _progress(sd, state="done" if stop_exc is None else "stopped", stage="done", point=len(per_point))
+    from .io_util import read_json as _rj
+    prog_seen = (_rj(sd / "progress.json", {}) or {}).get("stages_seen")
+    if prog_seen:
+        result["stages_seen"] = prog_seen
     result = clean(result)
     write_json(sd / f"{name}.json", result)
-    _progress(sd, state="done" if stop_exc is None else "stopped", stage="done", point=len(per_point))
     ctx.study_dir = None
     if stop_exc is not None and stop_exc.by in ("cancel", "operator", "bridge", "timeout"):
         raise stop_exc
@@ -650,7 +671,7 @@ def _cal_refocus_summary(fs: dict, sc: dict, trigger: str) -> dict:
            "best_over_median": fs.get("best_over_median"),
            "counts_before": c_before, "counts_after": c_after,
            "counts_after_measured": bool(sig_after is not None),
-           "counts_ratio": round(c_after / c_before, 3) if (c_before and c_after is not None) else None,
+           "refocus_counts_ratio": round(c_after / c_before, 3) if (c_before and c_after is not None) else None,
            "unit": fs.get("unit", "counts/s")}
     if fs.get("retried_with_exposure_s") is not None:
         out["retried_with_exposure_s"] = fs["retried_with_exposure_s"]
@@ -684,7 +705,7 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
         target_z = round(float(z0) + float(dz), 3)
         z_asked.append(target_z)
         z = move_z(ctx, target_z, f"focus scan step {i}", focusing=True)
-        if z_settle_s > 0:
+        if z_settle_s > 0 and config.mode() != "sim":
             time.sleep(z_settle_s)
         out = sd / f"z{i:03d}.txt"
         r = ctx.call("acquire", timeout_s=60 + 3 * float(sc["exposure_s"]), mode=110, exposure_s=float(sc["exposure_s"]),
@@ -766,7 +787,8 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
         warnings.append(f"focus scan profile was non-monotonic (profile_suspect); retrying once with "
                         f"{retry_settle:g} s Z settle")
         move_z(ctx, z0, "focus scan: back to start before retry", focusing=True)
-        time.sleep(retry_settle)
+        if config.mode() != "sim":
+            time.sleep(retry_settle)
         res2 = focus_scan(ctx, study, laser, z0, sd / "retry", warnings, _retry=True,
                           _z_settle_override=retry_settle, _min_median_ratio=_min_median_ratio)
         res2["retried_after_profile_suspect"] = True
@@ -803,7 +825,7 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
             frac = 0.5 * (y1 - y3) / den if den < 0 else 0.0
             zb = float(zs_a[i] + max(-0.5, min(0.5, frac)) * step)
         z_best_rb = round(move_z(ctx, zb, "focus scan: to the best", focusing=True), 3)
-        if z_settle_s > 0:
+        if z_settle_s > 0 and config.mode() != "sim":
             time.sleep(z_settle_s)
         # Measure actual signal after moving to z_best rather than reusing a scan step
         out_after = sd / "z_after.txt"

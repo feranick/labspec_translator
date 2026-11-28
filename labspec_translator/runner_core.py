@@ -98,8 +98,9 @@ def optics_record(r: dict) -> dict | None:
     """What the bridge read around one Acq: the time since the previous spectrum (and any pause), the spectrometer
     and grating before Acq, right after it returned and after the data, and whether a motor was busy then
     (2026-11-23: spectra after the first in a request shifted and broadened at the same spot)."""
-    keys = ("since_last_acq_s", "settled_s", "spectro_before_acq", "spectro_after_acq_call", "spectro_after_data",
-            "grating_before_acq", "grating_after_data", "motors_busy_before_acq", "motors_busy_after_acq_call")
+    keys = ("since_last_acq_s", "settled_s", "spectro_before_nm", "spectro_before_acq", "spectro_after_acq_call",
+            "spectro_after_data", "grating_before_acq", "grating_after_data", "motors_busy_before_acq",
+            "motors_busy_after_acq_call")
     out = {k: _f(r.get(k)) for k in keys if r.get(k) not in (None, "")}
     if not out:
         return None
@@ -494,6 +495,7 @@ PHASES = (("t_motors_before_s", "waiting for motors before the spectrometer move
           ("t_spectro_approach_s", "the spectrometer to its approach point (approach call + wait)"),
           ("t_spectro_call_s", "MoveMotor Spectro (to the window's centre)"),
           ("t_spectro_wait_s", "until the spectrometer reported idle"),
+          ("t_spectro_reland_s", "second landing (jog + approach + land) after a grating change"),
           ("t_motors_after_s", "until every motor reported idle"),
           ("t_flush_s", "collecting earlier results from LabSpec"),
           ("t_settle_s", "pause between spectra (settle_s, when the shutter is not held) and discarded settle/warm-up acquisitions"),
@@ -1752,7 +1754,9 @@ def note_grating_set(asked, got, by: str) -> None:
     """The last grating change ls6t made, for the warm-up log (LS6T_HOME/last_grating_set.json): study setups too,
     not only `instrument set` (2026-11-23)."""
     try:
-        (config.home() / "last_grating_set.json").write_text(json.dumps(
+        p = config.home() / "last_grating_set.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(
             {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "asked": asked, "got": got, "by": by}), encoding="utf-8")
     except OSError:
         pass

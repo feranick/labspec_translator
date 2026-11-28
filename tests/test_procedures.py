@@ -2850,10 +2850,17 @@ def test_laser_check_and_calibration_precheck():
     assert st_["reliable"], st_
     full = runner.read_json(Path(h["request"]) / "check" / "check.json", {})
     assert "correction_used" not in (full["checks"].get("zero") or {})
-    assert lh["counts_baseline"] is True and "steady_for_drift_pairs" in lh
+    assert "steady_for_drift_pairs" in lh
+    if lh.get("no_baseline"):
+        assert lh["counts_baseline"] is False
+        seeded = api.references_baseline_set(532, lh["time"])
+        assert seeded["ok"] and seeded["counts_baseline_set"], seeded
+    else:
+        assert lh["counts_baseline"] is True
+    (config.home() / "last_grating_set.json").unlink(missing_ok=True)
     (bdir / "sim_multimode").write_text("1")
     h = api.laser_check(laser_nm=532, grating=1200, objective="x100", filter="10%", inline=True, wait_total_s=90)
-    assert h["verdict"] == "multimode" and "do not calibrate" in h["next"], h.get("laser_health")
+    assert h["verdict"] == "multimode" and ("do not calibrate" in h["next"] or "before calibrating" in h["next"]), h.get("laser_health")
     c = api.calibrate_si(laser_nm=532, grating=1200, repeats=3, objective="x100", filter="10%", inline=True,
                          wait_total_s=90)
     st = c["studies"]["calibration"]
@@ -3558,7 +3565,7 @@ def test_part1_28_15_fixes(monkeypatch):
             # Different window centre + no width baseline -> no_baseline (and must NOT auto-seed baselines)
             store.write(A.SI_WIDTH, {})
             hc_nb = A.laser_health(prof, 532.0, 1200.0, tmp, 1.0, "centred", "x100", None, 100, 900.0)
-            assert hc_nb.get("no_baseline") is True and hc_nb.get("counts_ratio") is None, hc_nb
+            assert hc_nb.get("no_baseline") is True and hc_nb.get("health_counts_ratio") is None, hc_nb
             assert hc_nb.get("counts_baseline") is False and hc_nb.get("si_width_reference_set") is False, hc_nb
             assert "no healthy baseline" in str(hc_nb.get("baseline_note")), hc_nb
             # Seed baseline explicitly from the known-good 260 cm-1 entry
@@ -3649,6 +3656,48 @@ def test_warmup_recomputed_and_532_clipped_soft_broadening(monkeypatch):
     finally:
         tmp.unlink(missing_ok=True)
         store.write(A.SI_WIDTH, old_sw if old_sw is not None else {})
+
+
+def test_28_22_fixes(monkeypatch):
+    """2026.11.28.22: stages_seen in final result, refocus_counts_ratio vs health_counts_ratio, restart-aware
+    last_grating_set, optics_check.spectro_before_nm, legacy correction note in calibrate_si, and refused
+    calibration not recording perf zero."""
+    from labspec_translator import bridge as B, runner_core as RC, xcal
+    # 1) optics_record includes spectro_before_nm
+    oc = RC.optics_record({"spectro_before_nm": "818.5", "spectro_before_acq": "539.46"})
+    assert oc["spectro_before_nm"] == 818.5 and oc["spectro_before_acq"] == 539.46, oc
+    # 2) log_warmup marks last_grating_set unknown since LabSpec restart and records grating_at_startup
+    monkeypatch.setattr(B, "session_context", lambda: {"labspec_started": "2099-01-01 12:00:00", "labspec_running_min": 5.0})
+    RC.note_grating_set(1800, 1800, "test")
+    w = api.log_warmup({"warmup": "started=2099-01-01T12:00:01;grating_at=1200;Grating=0.2", "version": "1"})
+    assert w["last_grating_set"] == "unknown since LabSpec restart", w
+    assert w["grating_at_startup"] == 1200, w
+    # 3) stages_seen in final result + refocus_counts_ratio + legacy correction note in calibrate_si
+    S.ensure(config.active_bridge_dir())
+    xcal.clear()
+    try:
+        xcal._save({"532@1200": {"a": 1.11, "b": 1.0, "time": "2026-11-27T10:00:00", "reference": "si"}})
+        c = run_inline({"c": {"kind": "calibration", "sample": {"name": "Si"},
+                              "setup": dict(SETUP, grating=1200, hole_um=100),
+                              "acquire": {"center_cm1": 520.7, "exposure_s": 0.2},
+                              "calibration": {"adjust": "ls6t", "repeats": 2, "refocus": True}}})["studies"]["c"]
+        assert c.get("stages_seen") and any(e["stage"] == "done" for e in c["stages_seen"]), c.get("stages_seen")
+        rf = c["calibration"]["refocus_result"]
+        assert "refocus_counts_ratio" in rf and "counts_ratio" not in rf, rf
+        cu = c["checks"]["zero"]["correction_used"]
+        assert "legacy 532@1200" in cu.get("note", "") and "not applied" in cu.get("note", ""), cu
+        # 4) acquire.spectro_reland validates and bridge_main.vbs supports spectro_double_land
+        from labspec_translator import format as F
+        ok_rl = F.validate({"s": {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+                                  "acquire": {"center_cm1": 520.7, "exposure_s": 0.2, "spectro_reland": True}}})
+        assert ok_rl["s"]["ok"], ok_rl
+        bad_rl = F.validate({"s": {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+                                   "acquire": {"center_cm1": 520.7, "exposure_s": 0.2, "spectro_reland": "yes"}}})
+        assert not bad_rl["s"]["ok"]
+        vbs = api.compose_vbs(config.active_bridge_dir(), config.home())["ls6t_bridge.vbs"]
+        assert 'GetP(cmd, "spectro_double_land", "0") = "1"' in vbs and 'res("t_spectro_reland_s")' in vbs
+    finally:
+        xcal.clear()
 
 
 

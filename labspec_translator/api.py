@@ -683,6 +683,14 @@ def log_warmup(ping: dict) -> dict | None:
                 out_w["last_grating_set_by"] = lg.get("by")
         except (OSError, ValueError):
             pass
+        ls_ts = runner._parse_ts(out_w.get("labspec_started"))
+        lg_ts = runner._parse_ts(out_w.get("last_grating_set"))
+        if ls_ts is not None and lg_ts is not None and lg_ts < ls_ts:
+            out_w["last_grating_set_before_restart"] = out_w["last_grating_set"]
+            out_w["last_grating_set"] = "unknown since LabSpec restart"
+            out_w.pop("last_grating_set_by", None)
+        if out_w.get("grating_at") not in (None, ""):
+            out_w["grating_at_startup"] = runner._num_val(out_w["grating_at"])
         return out_w
 
     p = config.home() / "warmup_log.jsonl"

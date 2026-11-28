@@ -544,7 +544,16 @@ def _analyse_zero_and_bg(study, per_point, prof, laser, rng, warnings, unreliabl
                 warnings.append("this spectrum's set-up differs from its calibration's: " + "; ".join(diff_)
                                 + ": the line's position can differ by ~0.5 cm-1 or more; calibrate with this set-up")
         tol0 = float(prof["checks"]["si_tol_cm1"])
-        if not corr and zs.get("offset_cm1") is not None and abs(float(zs["offset_cm1"])) > tol0:
+        if not corr and process.get("laser_check"):
+            stored_c = xcal.get(laser, grating, None, placement, setup=setup_)
+            if stored_c and stored_c.get("centre_nm") is not None and wc is not None:
+                warnings.append(f"correction stored for {float(stored_c['centre_nm']):g} nm, not applied at "
+                                f"{float(wc):g} nm (laser_check measures raw positions)")
+            elif zs.get("offset_cm1") is not None and abs(float(zs["offset_cm1"])) > tol0:
+                warnings.append(f"the last calibration check for {combo(laser, grating)} ({zs['time']}) found the "
+                                f"reference line {float(zs['offset_cm1']):+.2f} cm-1 off: the positions here carry it. "
+                                "Correct LabSpec's zero for this grating, or run a calibration with adjust 'ls6t'")
+        elif not corr and zs.get("offset_cm1") is not None and abs(float(zs["offset_cm1"])) > tol0:
             warnings.append(f"the last calibration check for {combo(laser, grating)} ({zs['time']}) found the "
                             f"reference line {float(zs['offset_cm1']):+.2f} cm-1 off: the positions here carry it. "
                             "Correct LabSpec's zero for this grating, or run a calibration with adjust 'ls6t'")
@@ -1715,6 +1724,8 @@ def si_width_reference(laser, grating, placement: str = "centred", objective=Non
                     g_nm = _f(g_.get("centre_nm"))
                     if centre_nm is not None and g_nm is not None and abs(g_nm - centre_nm) > 1.0:
                         continue
+                    if g_.get("no_baseline") or g_.get("counts_baseline") is False:
+                        continue
                     if g_.get("verdict") == "healthy" and g_.get("si_fwhm_cm1") and \
                             float(g_.get("laser_nm") or 0) == float(laser) and _f(g_.get("grating")) == _f(grating) \
                             and str(g_.get("objective")) == str(objective) and _f(g_.get("hole_um")) == h_ and \
@@ -1890,7 +1901,7 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
                            + hole_fill_note(hole) + ")")
         if last_ok and out.get("si_counts_per_s") is not None:
             q_ = float(out["si_counts_per_s"]) / float(last_ok["si_counts_per_s"])
-            out["counts_ratio"] = round(q_, 3)
+            out["health_counts_ratio"] = round(q_, 3)
             if q_ < HEALTH_COUNTS_RATIO:
                 verdicts.append("low_signal")
                 reasons.append(f"Si gives {q_:.2f} x the counts of the last healthy check ({last_ok.get('time')})")
@@ -1950,8 +1961,9 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
     same_width_ratio = bool(si_wr_ is not None and ll_wr_ is not None and si_wr_ > 1.15 and ll_wr_ > 1.15
                             and 0.7 <= (ll_wr_ / si_wr_) <= 1.4)
     large_mode_shift = bool("mode_change" in verdicts and move is not None and abs(move) > HEALTH_MOVE_MIN_CM1)
+    severe_count_drop = bool(out.get("health_counts_ratio") is not None and out["health_counts_ratio"] < 0.7)
     if ("multimode" in verdicts and recent_grating_change and (ll_wr_ is None or same_width_ratio)
-            and not large_mode_shift):
+            and not large_mode_shift and not severe_count_drop):
         out["spectrometer_broadening_suspect"] = True
         out["recent_grating_change"] = True
         if same_width_ratio:
@@ -1960,7 +1972,7 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
         reasons.insert(0, "Si broadened after grating change: laser, alignment or confocal hole; check before trusting "
                           "(recalibrate or wait)")
     if (not large_mode_shift and not out.get("spectrometer_broadening_suspect")
-            and ((out.get("counts_ratio") is not None and out["counts_ratio"] < 0.7
+            and ((out.get("health_counts_ratio") is not None and out["health_counts_ratio"] < 0.7
                   and out.get("width_ratio") is not None and out["width_ratio"] > 1.2)
                  or ("low_signal" in verdicts and "multimode" in verdicts))):
         out["focus_drift_suspect"] = True
@@ -1974,7 +1986,7 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
     order = (("mode_change", "multimode", "spectrometer_broadening", "low_signal") if large_mode_shift else
              ("multimode", "spectrometer_broadening", "low_signal", "mode_change"))
     out["verdict"] = next((v for v in order if v in verdicts), "healthy")
-    if last_ok is None and not ref_w:
+    if last_ok is None and (not ref_w or not same_win):
         out["no_baseline"] = True
         out["baseline_note"] = "no healthy baseline: only hops detectable"
         if out["verdict"] == "healthy":
@@ -1992,10 +2004,10 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
                                    if not own and corr_key and corr_key.count("@") == 1 else {})},
                             "si_fwhm_reference_cm1": ref_w,
                             "si_fwhm_reference_from": ref_from, "last_healthy": (last_ok or {}).get("time")}
-    # A no_baseline check must not silently lock itself in as the baseline (e.g. a shifted 638 laser): only refresh
-    # baselines when compared against an existing baseline (or seed explicitly via ls6t references baseline set)
+    # A no_baseline check (including calibrations without a same-window baseline) must not silently lock itself in
+    # as the baseline: only refresh counts_baseline when compared against an existing same-window last_ok baseline
     out["counts_baseline"] = (out["verdict"] == "healthy" and out.get("si_counts_per_s") is not None
-                              and not out.get("no_baseline"))
+                              and not out.get("no_baseline") and last_ok is not None)
     if out["verdict"] == "healthy" and not out.get("no_baseline") and si.get("ok") and not ref_w \
             and objective not in (None, "") and (si.get("eta") is None or float(si["eta"]) >= GAUSS_ETA):
         note_si_width(laser, grating, objective, si["fwhm_cm1"], si.get("eta"), "the first healthy laser check", hole)
@@ -2268,7 +2280,7 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
                              "): use a stronger filter or a longer exposure, check the focus, then measure again"))
     checks["calibration"] = {"pass": res["pass"], "offset_cm1": res["offset_cm1"], "worst_error_cm1": res["worst_error_cm1"],
                              "tol_cm1": tol}
-    if res["trusted"]:
+    if res["trusted"] and not unreliable and not checks.get("precheck_refused"):
         from . import perf
         llc = (rec.get("laser_line") or {})
         # with repeats, the laser line's median over them (the first alone may be an outlier: -3.53 vs -4.27)
@@ -2299,8 +2311,15 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
                 "note": "correction in effect before this calibration",
             })
         else:
-            zs_c = dict(zs_c, correction_used={"before_labspec_restart": None, "key": xcal.key(laser, grating, setup),
-                                               "note": "no prior correction in effect before this calibration"})
+            leg_key = xcal.key(laser, grating)
+            leg = (xcal.load() or {}).get(leg_key) if setup and any(setup.values()) else None
+            cu_none = {"before_labspec_restart": None, "key": xcal.key(laser, grating, setup),
+                       "note": "no prior correction in effect before this calibration"}
+            if isinstance(leg, dict) and leg.get("a") is not None:
+                cu_none["legacy_correction"] = {"key": leg_key, "time": leg.get("time"), "a": leg.get("a")}
+                cu_none["note"] = (f"no keyed correction for {xcal.key(laser, grating, setup)}; "
+                                   f"legacy {leg_key} ({leg.get('time')}, {float(leg['a']):+.2f} cm-1) exists, not applied")
+            zs_c = dict(zs_c, correction_used=cu_none)
         checks["zero"] = zs_c
     lk = P.laser_key(prof, laser)
     if lk and prof["lasers"][lk].get("mode_hops"):

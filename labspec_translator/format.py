@@ -33,7 +33,7 @@ VIDEO_KEYS = {"before", "after", "with_laser"}
 SETUP_KEYS = {"laser_nm", "grating", "filter", "objective", "hole_um", "slit_um", "laser_pol", "raman_pol"}
 ACQ_KEYS = {"range_cm1", "center_cm1", "exposure_s", "accumulations", "auto_exposure", "spike", "dark",
             "subtract_background", "ics", "laser_reference", "warmup_s", "shutter",
-            "range_placement"}
+            "range_placement", "spectro_reland"}
 AE_KEYS = {"target_counts", "min_s", "max_s", "test_s"}
 FOCUS_KEYS = {"autofocus", "every", "dz_um", "scan", "camera"}
 CAMERA_KEYS = {"range_um", "step_um", "settle_s", "roi"}
@@ -571,6 +571,8 @@ def _validate_acquire(study: dict, kind: str, prof: dict, errors: list, warnings
         errors.append("acquire: an object")
         a = {}
     _unknown(a, ACQ_KEYS, "acquire", errors)
+    if a.get("spectro_reland") is not None and not isinstance(a["spectro_reland"], bool):
+        errors.append("acquire.spectro_reland: true (force a jog + approach + land before this spectrum) or false")
     if a.get("range_cm1") is not None and a.get("center_cm1") is not None:
         errors.append("acquire: give range_cm1 or center_cm1, not both")
     if a.get("range_cm1") is not None:
