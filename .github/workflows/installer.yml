@@ -25,7 +25,43 @@ jobs:
       - name: NSIS
         shell: pwsh
         run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+          function Find-MakeNsis {
+            $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            foreach ($p in @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "${env:ProgramFiles}\NSIS\makensis.exe", "C:\nsis\nsis-3.10\makensis.exe")) {
+              if (Test-Path $p) { return $p }
+            }
+            return $null
+          }
+          if (-not (Find-MakeNsis)) {
+            Write-Host "Installing NSIS via winget..."
+            winget install --id NSIS.NSIS -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          }
+          if (-not (Find-MakeNsis)) {
+            Write-Host "winget did not provide makensis; downloading NSIS 3.10 portable zip..."
+            $zip = "$env:TEMP\nsis-3.10.zip"
+            for ($i = 1; $i -le 3; $i++) {
+              try {
+                Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.10/nsis-3.10.zip" -OutFile $zip -TimeoutSec 60
+                if ((Get-Item $zip).Length -gt 1000000) { break }
+              } catch {
+                Write-Host "Download attempt $i failed: $_"
+                Start-Sleep -Seconds 5
+              }
+            }
+            if (Test-Path $zip) {
+              Expand-Archive -Path $zip -DestinationPath "C:\nsis" -Force
+              "C:\nsis\nsis-3.10" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+          if (-not (Find-MakeNsis)) {
+            Write-Host "Falling back to Chocolatey..."
+            choco install nsis -y --no-progress
+          }
+          $mk = Find-MakeNsis
+          if (-not $mk) { throw "makensis.exe not found after winget, direct zip, and choco" }
+          Write-Host "Using makensis: $mk"
+          & $mk /VERSION
 
       - name: Build the installer
         run: python installer/build_installer.py
