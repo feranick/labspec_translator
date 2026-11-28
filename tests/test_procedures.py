@@ -3165,7 +3165,13 @@ def test_laser_check_compares_with_its_own_window():
     (bdir / "sim_laser_line").write_text("1")
     a = api.laser_check(laser_nm=532, grating=1800, filter="10%", objective="x100", inline=True, wait_total_s=60)
     h1 = a["laser_health"]
-    assert h1["window_reference_set"] is True and h1["si_width_reference_set"] in (True, False), json.dumps(h1)
+    if h1.get("no_baseline"):
+        # 2026.11.28.15: a no_baseline check must not auto-seed; seed explicitly from the verified check
+        assert h1["window_reference_set"] is False and h1["counts_baseline"] is False, json.dumps(h1)
+        seeded = api.references_baseline_set(532, h1["time"])
+        assert seeded["ok"] and seeded["window_reference_set"], seeded
+    else:
+        assert h1["window_reference_set"] is True and h1["si_width_reference_set"] in (True, False), json.dumps(h1)
     b = api.laser_check(laser_nm=532, grating=1800, filter="10%", objective="x100", inline=True, wait_total_s=60)
     h2 = b["laser_health"]
     assert "first healthy check at this window" in h2["laser_line_reference_from"], h2
@@ -3568,6 +3574,32 @@ def test_part1_28_15_fixes(monkeypatch):
     finally:
         R.store.write(R.LABSPEC_SESSION, {})
         xcal.clear()
+
+
+def test_grating_settle_and_spectro_approach_breakdown():
+    """2026.11.28.17: move_extra passes post_settle_s from timing.grating_settle_s (default 15 s) for grating moves,
+    and bridge_main.vbs + PHASES break down t_spectro_approach_s into readback, call, and wait."""
+    import labspec_translator.runner_core as RC
+    prof = P.load()
+    assert prof["timing"]["grating_settle_s"] == 15.0
+    ex = RC.move_extra(prof, prof["motors"]["grating"])
+    assert ex.get("post_settle_s") == 15.0, ex
+    ex_other = RC.move_extra(prof, prof["motors"]["filter"])
+    assert "post_settle_s" not in ex_other, ex_other
+    phase_keys = {k for k, _ in RC.PHASES}
+    for k in ("t_spectro_readback_s", "t_spectro_jog_call_s", "t_spectro_jog_wait_s",
+              "t_spectro_approach_call_s", "t_spectro_approach_wait_s"):
+        assert k in phase_keys, k
+    vbs = api.compose_vbs(config.active_bridge_dir(), config.home())["ls6t_bridge.vbs"]
+    vm = vbs.split("Sub VMove")[1].split("End Sub")[0]
+    assert 'postSettle = ParseNum(GetP(cmd, "post_settle_s", "0"))' in vm
+    assert 'res("post_settle_s")' in vm
+    va = vbs.split("Sub VAcquireInner")[1].split("End Sub")[0]
+    for tok in ('res("spectro_before_nm")', 'res("t_spectro_readback_s")',
+                'res("t_spectro_jog_call_s")', 'res("t_spectro_jog_wait_s")',
+                'res("t_spectro_approach_call_s")', 'res("t_spectro_approach_wait_s")'):
+        assert tok in va, tok
+
 
 
 

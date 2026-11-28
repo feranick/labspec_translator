@@ -1729,7 +1729,8 @@ def _check_ref_key(laser, grating, objective, hole, centre_cm1) -> str:
 
 
 def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: str = "centred", objective=None,
-                 filter_=None, hole=None, centre_cm1=None, refocused: bool = False) -> dict:
+                 filter_=None, hole=None, centre_cm1=None, refocused: bool = False,
+                 grating_changed: bool = False) -> dict:
     """One Si spectrum against the last good state (Nicola, 2026-11-27: the check done by hand three times in a night):
     the laser line against the stored correction's, the counts per second against the last healthy check, Si's FWHM
     against the calibration's (or the performance.resolution baseline). Verdict: healthy | mode_change | multimode |
@@ -1740,7 +1741,9 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
     except (TypeError, ValueError):
         pass
     out: dict = {"laser_nm": laser, "grating": _f(grating), "objective": objective, "filter": filter_,
-                 "hole_um": _f(hole), "centre_nm": chk_nm_, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                 "hole_um": _f(hole), "centre_nm": chk_nm_,
+                 **({"centre_cm1": round(float(centre_cm1), 2)} if centre_cm1 is not None else {}),
+                 "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
                  **({"refocused": True} if refocused else {})}
     try:
         sp = spectra.read(file)
@@ -1883,8 +1886,32 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
         if abs(move) > max(HEALTH_MOVE_MIN_CM1, 3.0 * sd_):
             verdicts.append("mode_change")
             reasons.append(f"the laser line sits {move:+.2f} cm-1 from {ll_ref_from}")
+    # Spectrometer broadening after a grating change (or when the laser line widens by the same ratio as Si):
+    # distinguish from a multimode laser so grating return isn't mislabelled as a laser fault
+    recent_grating_change = bool(grating_changed)
+    if not recent_grating_change:
+        try:
+            from .runner_core import _parse_ts
+            lg_ = json.loads((config.home() / "last_grating_set.json").read_text(encoding="utf-8"))
+            lg_ts = _parse_ts(lg_.get("time"))
+            if lg_ts is not None and 0.0 <= (time.time() - lg_ts) <= 300.0:
+                recent_grating_change = True
+        except (OSError, ValueError, TypeError):
+            pass
+    si_wr_ = out.get("width_ratio")
+    ll_wr_ = out.get("laser_line_width_ratio")
+    same_width_ratio = bool(si_wr_ is not None and ll_wr_ is not None and si_wr_ > 1.15 and ll_wr_ > 1.15
+                            and 0.7 <= (ll_wr_ / si_wr_) <= 1.4)
     large_mode_shift = bool("mode_change" in verdicts and move is not None and abs(move) > HEALTH_MOVE_MIN_CM1)
-    if (not large_mode_shift
+    if ("multimode" in verdicts and recent_grating_change and (ll_wr_ is None or same_width_ratio)
+            and not large_mode_shift):
+        out["spectrometer_broadening_suspect"] = True
+        out["recent_grating_change"] = True
+        if same_width_ratio:
+            out["laser_line_widened_alike"] = True
+        verdicts = ["spectrometer_broadening" if v == "multimode" else v for v in verdicts]
+        reasons.insert(0, "spectrometer after grating change: recalibrate or wait")
+    if (not large_mode_shift and not out.get("spectrometer_broadening_suspect")
             and ((out.get("counts_ratio") is not None and out["counts_ratio"] < 0.7
                   and out.get("width_ratio") is not None and out["width_ratio"] > 1.2)
                  or ("low_signal" in verdicts and "multimode" in verdicts))):
@@ -1896,7 +1923,8 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
             if rsn_.startswith("the laser line sits "):
                 reasons.insert(0, reasons.pop(idx_))
                 break
-    order = ("mode_change", "multimode", "low_signal") if large_mode_shift else ("multimode", "low_signal", "mode_change")
+    order = (("mode_change", "multimode", "spectrometer_broadening", "low_signal") if large_mode_shift else
+             ("multimode", "spectrometer_broadening", "low_signal", "mode_change"))
     out["verdict"] = next((v for v in order if v in verdicts), "healthy")
     if last_ok is None and not ref_w:
         out["no_baseline"] = True

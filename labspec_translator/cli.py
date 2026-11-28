@@ -1,4 +1,4 @@
-"""cli.py — the command line. Every command prints JSON; '-' reads the studies from stdin.
+r"""cli.py — the command line. Every command prints JSON; '-' reads the studies from stdin.
 
   ls6t status [REQUEST] [--wait S]   versions, the bridge, the profile; or a request's studies
   ls6t format                        the study format

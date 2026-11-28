@@ -78,8 +78,8 @@ DEFAULT_PROFILE: dict = {
                "max_laser_on_s": 60.0},     # longest the laser may be left on for viewing (instrument laser_on)
     # measured on the XploRA (2026-11-21): laser 1.6-2.8 s, grating 0.1-0.3 s (5 s kept: whether the turret turns
     # then is still to see, TESTING T3.16), filter ~1 s, pinhole 2-6 s, slit 2-3 s; the objective: the operator
-    "timing": {"acquire_settle_s": 0.0, "status_before_each": False, "held_overhead_s": 1.0, "command_s": 0.3, "move_s": 2.0, "laser_s": 3.0, "grating_s": 5.0, "objective_s": 20.0,
-               "xy_um_per_s": 2000.0, "xy_settle_s": 0.3, "autofocus_s": 10.0, "readout_s": 0.5,
+    "timing": {"acquire_settle_s": 0.0, "status_before_each": False, "held_overhead_s": 1.0, "command_s": 0.3, "move_s": 2.0, "laser_s": 3.0, "grating_s": 5.0, "grating_settle_s": 15.0, "objective_s": 20.0,
+               "xy_um_per_s": 2000.0, "xy_settle_s": 0.3, "z_settle_s": 0.3, "autofocus_s": 10.0, "readout_s": 0.5,
                "window_move_s": 2.0},
     # video snapshots: where the beam really is relative to LabSpec's laser position (µm, measured: TESTING T5b),
     # how LabSpec packs colour pixels (colorref 0x00BBGGRR, rgb 0x00RRGGBB, or gray), which axis varies fastest in

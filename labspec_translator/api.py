@@ -412,6 +412,8 @@ def laser_check(laser_nm=637.75, grating=1200, filter=None, objective="x100_VIS"
                        "'ls6t references baseline set <laser> --from <timestamp>')"
                        if out["verdict"] == "healthy" and full["laser_health"].get("no_baseline") else
                        "healthy: calibrate or measure" if out["verdict"] == "healthy" else
+                       "spectrometer after grating change: recalibrate or wait (not a multimode laser)"
+                       if out["verdict"] == "spectrometer_broadening" else
                        "focus may have drifted (counts fell and line broadened together): refocus first and check "
                        "again; if it persists, wait or power-cycle the laser — do not calibrate now"
                        if full["laser_health"].get("focus_drift_suspect") else
@@ -2361,8 +2363,10 @@ def references_baseline_set(laser_nm, from_ts: str) -> dict:
         lr_ = ((src.get("compared_with") or {}).get("laser_line_reference") or {})
         ck = lr_.get("key") if lr_.get("kind") == "first healthy check at this window" else None
         if not ck:
-            c_nm = runner._f(src.get("centre_nm")) or runner._f(lr_.get("check_window_centre_nm"))
-            c_cm1 = round(P.nm_to_shift(c_nm, las), 1) if c_nm is not None else 260.0
+            c_cm1 = runner._f(src.get("centre_cm1"))
+            if c_cm1 is None:
+                c_nm = runner._f(src.get("centre_nm")) or runner._f(lr_.get("check_window_centre_nm"))
+                c_cm1 = round(P.nm_to_shift(c_nm, las)) if c_nm is not None else 260.0
             ck = A._check_ref_key(las, grating, obj, hole, c_cm1)
         d_ = store.read(A.CHECK_REF) or {}
         d_[ck] = {"laser_line_cm1": round(float(src["laser_line_cm1"]), 3),

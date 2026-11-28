@@ -942,7 +942,7 @@ Sub VConfig(cmd, res)
 End Sub
 
 Sub VMove(cmd, res)
-    Dim motor, mode, v, posVal, posName, mc, moveId, tmo, waited, t0, t1, tSt, lastR, curR
+    Dim motor, mode, v, posVal, posName, mc, moveId, tmo, waited, t0, t1, tSt, lastR, curR, postSettle
     motor = GetP(cmd, "motor", "")
     mode = GetP(cmd, "mode", "value")
     v = GetP(cmd, "value", "")
@@ -1066,6 +1066,17 @@ Sub VMove(cmd, res)
             LabSpec.Pause 250
         Loop
         res("until_target_s") = Secs(Elapsed(t1))
+        waited = WaitMotor("", 0, tmo, res)
+    End If
+    postSettle = ParseNum(GetP(cmd, "post_settle_s", "0"))
+    If waited And postSettle > 0 Then
+        t1 = Timer
+        Do While Elapsed(t1) < postSettle
+            If StopRequested() <> "" Then Exit Do
+            BeatNow
+            LabSpec.Pause 200
+        Loop
+        res("post_settle_s") = Secs(Elapsed(t1))
         waited = WaitMotor("", 0, tmo, res)
     End If
     res("motor") = motor
@@ -1518,6 +1529,9 @@ Sub VAcquireInner(cmd, res)
         res("t_motors_before_s") = Secs(Elapsed(tp))       ' e.g. a grating turret still turning
         tp = Timer
         cur = MotorValue(spm)
+        res("spectro_before_nm") = cur
+        res("t_spectro_readback_s") = Secs(Elapsed(tp))
+        tp = Timer
         Err.Clear
         If ParseNum(GetP(cmd, "spectro_jog_nm", "0")) <> 0 Then
             ' Skip the jog when the spectrometer is already far from f (e.g. repeat 0 arriving from another
@@ -1528,14 +1542,21 @@ Sub VAcquireInner(cmd, res)
                 ' a calibration repeat: the spectrometer sent away and back, so each repeat lands on the pixels afresh
                 ' (2026-11-24, 600 gr/mm: Si spans ~2 pixels and the same window gave +9.2 ... +9.9 cm-1)
                 r = BlockingMove(spm, f + ParseNum(GetP(cmd, "spectro_jog_nm", "0")), "", LS_MOTOR_VALUE)
+                res("t_spectro_jog_call_s") = Secs(Elapsed(tp))
+                tp = Timer
                 waitedS = WaitMotor(spm, gNoId, 120, res)
+                res("t_spectro_jog_wait_s") = Secs(Elapsed(tp))
                 res("spectro_jogged") = 1
-                res("t_spectro_jog_s") = Secs(Elapsed(tp))     ' its own line: not 'waiting for motors' (2026-11-25)
+                res("t_spectro_jog_s") = Secs(CDbl(res("t_spectro_jog_call_s")) + CDbl(res("t_spectro_jog_wait_s")))
                 tp = Timer
                 cur = MotorValue(spm)
+                res("t_spectro_readback_s") = Secs(CDbl(res("t_spectro_readback_s")) + Elapsed(tp))
+                tp = Timer
                 Err.Clear
             Else
                 res("spectro_jog_skipped") = 1
+                res("t_spectro_jog_call_s") = 0
+                res("t_spectro_jog_wait_s") = 0
                 res("t_spectro_jog_s") = 0
             End If
         End If
@@ -1557,10 +1578,17 @@ Sub VAcquireInner(cmd, res)
                 ' announced: after a grating change this move took ~25 s with no heartbeat, and ls6t called the
                 ' bridge stuck (2026-11-25)
                 r = BlockingMove(spm, f + ParseNum(GetP(cmd, "spectro_approach_nm", "0")), "", LS_MOTOR_VALUE)
+                res("t_spectro_approach_call_s") = Secs(Elapsed(tp))
+                tp = Timer
                 waitedS = WaitMotor(spm, gNoId, 120, res)
+                res("t_spectro_approach_wait_s") = Secs(Elapsed(tp))
+                res("t_spectro_approach_s") = Secs(CDbl(res("t_spectro_approach_call_s")) + CDbl(res("t_spectro_approach_wait_s")))
+            Else
+                res("t_spectro_approach_call_s") = 0
+                res("t_spectro_approach_wait_s") = 0
+                res("t_spectro_approach_s") = 0
             End If
             res("spectro_approached_from") = f + ParseNum(GetP(cmd, "spectro_approach_nm", "0"))
-            res("t_spectro_approach_s") = Secs(Elapsed(tp))
             tp = Timer
             Err.Clear
         End If

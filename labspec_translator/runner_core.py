@@ -485,8 +485,13 @@ class Ctx:
 
 
 PHASES = (("t_motors_before_s", "waiting for motors before the spectrometer move (a grating turret still turning?)"),
-          ("t_spectro_jog_s", "the spectrometer sent away (a calibration repeat)"),
-          ("t_spectro_approach_s", "the spectrometer to its approach point (spectrometer.approach_nm)"),
+          ("t_spectro_readback_s", "reading Spectro MotorValue before jog/approach"),
+          ("t_spectro_jog_call_s", "MoveMotor Spectro to jog point (blocking call)"),
+          ("t_spectro_jog_wait_s", "WaitMotor Spectro after jog"),
+          ("t_spectro_jog_s", "the spectrometer sent away (a calibration repeat: jog call + wait)"),
+          ("t_spectro_approach_call_s", "MoveMotor Spectro to approach point (blocking call)"),
+          ("t_spectro_approach_wait_s", "WaitMotor Spectro after approach"),
+          ("t_spectro_approach_s", "the spectrometer to its approach point (approach call + wait)"),
           ("t_spectro_call_s", "MoveMotor Spectro (to the window's centre)"),
           ("t_spectro_wait_s", "until the spectrometer reported idle"),
           ("t_motors_after_s", "until every motor reported idle"),
@@ -1837,8 +1842,13 @@ def move_extra(prof: dict, motor: str, confirmed_now: bool = False) -> dict:
     names = {prof["motors"].get(r) for r in roles if prof["motors"].get(r)}
     out = {"blocking": 1} if motor in names else {}
     if motor == prof["motors"].get("grating"):
-        # read until it is the grating asked (a passing grating can read still for 1.5 s: 2026-11-23)
+        # read until it is the grating asked (a passing grating can read still for 1.5 s: 2026-11-23),
+        # then settle for timing.grating_settle_s because LabSpec reports idle/new value in ~0.3 s while the turret
+        # is still physically turning
         out.update(until_target=1, until_target_s=120, until_target_stable_s=10)
+        gs = float((prof.get("timing") or {}).get("grating_settle_s", 15.0) or 0.0)
+        if gs > 0:
+            out["post_settle_s"] = gs
     if confirmed_now and motor == prof["motors"].get("objective") and prof.get("suppress_labspec_prompt", True):
         out["no_message"] = 1
     return out
