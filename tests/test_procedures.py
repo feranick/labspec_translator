@@ -3341,21 +3341,23 @@ def test_focus_drift_suspect_and_calibration_refocus():
     tmp = config.home() / "tmp_focus_drift.txt"
     x = np.linspace(-30, 600, 1200)
     y = 100.0 + 300.0 * np.exp(-0.5 * ((x - 520.7) / 4.5) ** 2) + 5000.0 * np.exp(-0.5 * ((x - 0.5) / 1.0) ** 2)
-    tmp.write_text("\n".join(f"{xi:.4f}\t{yi:.4f}" for xi, yi in zip(x, y)))
+    tmp.write_text("# x_unit=1/cm\n" + "\n".join(f"{xi:.4f}\t{yi:.4f}" for xi, yi in zip(x, y)))
     tmp_mc = config.home() / "tmp_mode_change.txt"
     y_mc = 100.0 + 300.0 * np.exp(-0.5 * ((x - 512.7) / 4.5) ** 2) + 5000.0 * np.exp(-0.5 * ((x - (-8.0)) / 1.0) ** 2)
-    tmp_mc.write_text("\n".join(f"{xi:.4f}\t{yi:.4f}" for xi, yi in zip(x, y_mc)))
-    old_res = store.read("resolution.json")
+    tmp_mc.write_text("# x_unit=1/cm\n" + "\n".join(f"{xi:.4f}\t{yi:.4f}" for xi, yi in zip(x, y_mc)))
+    old_sw = store.read(A.SI_WIDTH)
     old_cref = store.read(A.CHECK_REF)
     old_log_p = config.home() / A.LASER_LOG
     old_log_txt = old_log_p.read_text(encoding="utf-8") if old_log_p.exists() else None
     try:
-        store.write("resolution.json", {"532@1200@x100@h100": {"fwhm_cm1": 4.0, "counts_per_s": 1000.0}})
+        store.write(A.SI_WIDTH, {A._sw_key(532.0, 1200.0, "x100", 100): {
+            "fwhm_cm1": 4.0, "time": "2026-11-28T00:00:00", "from": "healthy check"}})
         store.write(A.CHECK_REF, {A._check_ref_key(532.0, 1200.0, "x100", 100, 260.0): {
             "laser_line_cm1": 0.0, "time": "2026-11-28T00:00:00"}})
         import json as _j
         old_log_p.write_text(_j.dumps({"verdict": "healthy", "laser_nm": 532.0, "grating": 1200.0,
-                                       "si_counts_per_s": 1000.0, "objective": "x100", "filter": None,
+                                       "si_counts_per_s": 1000.0, "si_fwhm_cm1": 4.0, "hole_um": 100.0,
+                                       "objective": "x100", "filter": None,
                                        "laser_line_cm1": 0.0, "centre_nm": round(P.shift_to_nm(260.0, 532.0), 2),
                                        "time": "2026-11-28T00:00:00"}) + "\n", encoding="utf-8")
         hc = A.laser_health(prof, 532.0, 1200.0, tmp, 1.0, "centred", "x100", None, 100, 260.0)
@@ -3368,8 +3370,10 @@ def test_focus_drift_suspect_and_calibration_refocus():
     finally:
         tmp.unlink(missing_ok=True)
         tmp_mc.unlink(missing_ok=True)
-        if old_res is not None:
-            store.write("resolution.json", old_res)
+        if old_sw is not None:
+            store.write(A.SI_WIDTH, old_sw)
+        else:
+            store.write(A.SI_WIDTH, {})
         if old_cref is not None:
             store.write(A.CHECK_REF, old_cref)
         else:
