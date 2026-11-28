@@ -893,7 +893,8 @@ def setup_parts(study: dict, prof: dict, current: dict | None = None) -> dict:
     run a minute, filter ~1 s, pinhole 2-6 s, slit 2-3 s: set timing.* to them (ls6t profile set)."""
     t = prof["timing"]
     out = {"commands": round(t["command_s"] * 2, 2)}
-    cost = {"laser_nm": ("laser", t["laser_s"]), "grating": ("grating", t["grating_s"]),
+    grating_s = float(t["grating_s"]) + float(t.get("grating_settle_s", 15.0) or 0.0)
+    cost = {"laser_nm": ("laser", t["laser_s"]), "grating": ("grating", grating_s),
             "objective": ("objective", t["objective_s"]), "filter": ("filter", t["move_s"]),
             "hole_um": ("hole", t["move_s"]), "slit_um": ("slit", t["move_s"]),
             "laser_pol": ("laser_pol", t["move_s"]), "raman_pol": ("raman_pol", t["move_s"])}

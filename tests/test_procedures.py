@@ -3591,6 +3591,10 @@ def test_grating_settle_and_spectro_approach_breakdown():
     assert prof["timing"]["grating_settle_s"] == 15.0
     ex = RC.move_extra(prof, prof["motors"]["grating"])
     assert ex.get("post_settle_s") == 15.0, ex
+    # plan.setup_parts / plan.estimate includes grating_settle_s when grating changes, 0 when already set
+    st_g = {"kind": "spectrum", "setup": {"laser_nm": 532, "grating": 1200}, "acquire": {"center_cm1": 520.7}}
+    assert plan.setup_parts(st_g, prof)["grating"] == pytest.approx(prof["timing"]["grating_s"] + 15.0)
+    assert plan.setup_parts(st_g, prof, {"grating": 1200})["grating"] == 0.0
     ex_other = RC.move_extra(prof, prof["motors"]["filter"])
     assert "post_settle_s" not in ex_other, ex_other
     phase_keys = {k for k, _ in RC.PHASES}
