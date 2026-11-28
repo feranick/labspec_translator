@@ -318,7 +318,7 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                 hc_ = laser_health(prof, laser, _f(after.get("grating")), out, acq.get("exposure_s"),
                                    "labspec" if not rng.get("single", True) else "centred",
                                    after.get("objective"), after.get("filter"), after.get("hole_um"),
-                                   (study.get("acquire") or {}).get("center_cm1"))
+                                   (study.get("acquire") or {}).get("center_cm1"), refocused=refocused_cal)
                 ctx.laser_health = hc_
                 if (hc_["verdict"] in ("multimode", "low_signal") and hc_.get("focus_drift_suspect")
                         and not refocused_cal and not af and (zref is not None or zcur is not None)):
@@ -350,7 +350,7 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                     hc_ = laser_health(prof, laser, _f(after.get("grating")), out, acq.get("exposure_s"),
                                        "labspec" if not rng.get("single", True) else "centred",
                                        after.get("objective"), after.get("filter"), after.get("hole_um"),
-                                       (study.get("acquire") or {}).get("center_cm1"))
+                                       (study.get("acquire") or {}).get("center_cm1"), refocused=True)
                     ctx.laser_health = hc_
                     cal_refocus_result["precheck_after_refocus"] = hc_["verdict"]
                     if hc_["verdict"] not in ("multimode", "low_signal"):
@@ -482,10 +482,38 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
         if hc_["verdict"] != "healthy":
             warnings.append(f"laser check: {hc_['verdict']} ({'; '.join(hc_['reasons'])})")
     if cal_refocus_result is not None:
+        hc_rf = getattr(ctx, "laser_health", None) or {}
+        if stop_exc is not None and hc_rf.get("verdict") not in (None, "healthy"):
+            cal_refocus_result["trusted"] = False
+            cal_refocus_result["untrusted_because"] = (
+                f"laser-health precheck failed right after refocus ({hc_rf.get('verdict')})")
+            msg_rf_pre = (f"laser-health precheck failed right after refocus ({hc_rf.get('verdict')}): "
+                          "do not trust the refocus result — check laser health and focus before calibrating")
+            result["next"] = f"{msg_rf_pre}; {result['next']}" if result.get("next") else msg_rf_pre
+        elif not cal_refocus_result.get("found"):
+            msg_rf_fail = (f"refocus failed ({cal_refocus_result.get('why') or 'kept starting Z'}): "
+                           "check focus before trusting this calibration")
+            result["next"] = f"{msg_rf_fail}; {result['next']}" if result.get("next") else msg_rf_fail
         if isinstance(result.get("calibration"), dict):
             result["calibration"]["refocus_result"] = cal_refocus_result
         else:
             result["refocus_result"] = cal_refocus_result
+        # Update both Si width and count baselines from a healthy refocused calibration
+        if cal_refocus_result.get("found") and after.get("objective") not in (None, ""):
+            if hc_rf.get("verdict") == "healthy" and hc_rf.get("si_fwhm_cm1"):
+                from .analysis import note_si_width
+                note_si_width(laser, _f(after.get("grating")), after.get("objective"), hc_rf["si_fwhm_cm1"],
+                              hc_rf.get("si_eta"), "a refocused calibration", after.get("hole_um"))
+            elif not hc_rf and result.get("reliable") and per_point:
+                # precheck was off or repeats==1: run laser_health once to refresh count & width baselines
+                hc_post = laser_health(prof, laser, _f(after.get("grating")), per_point[0].get("file"),
+                                       acq.get("exposure_s"), "labspec" if not rng.get("single", True) else "centred",
+                                       after.get("objective"), after.get("filter"), after.get("hole_um"),
+                                       (study.get("acquire") or {}).get("center_cm1"), refocused=True)
+                if hc_post.get("verdict") == "healthy" and hc_post.get("si_fwhm_cm1"):
+                    from .analysis import note_si_width
+                    note_si_width(laser, _f(after.get("grating")), after.get("objective"), hc_post["si_fwhm_cm1"],
+                                  hc_post.get("si_eta"), "a refocused calibration", after.get("hole_um"))
     if result.get("calibration"):
         store_pending(result["calibration"], warnings, unreliable, prof, objective=after.get("objective"),
                       hole=after.get("hole_um"))
@@ -571,16 +599,23 @@ def _cal_refocus_summary(fs: dict, sc: dict, trigger: str) -> dict:
         if abs(float(dz)) < 1e-6:
             c_before = round(float(s_), 1)
             break
-    c_after = round(float(max(sig)), 1) if (fs.get("found") and sig) else c_before
+    sig_after = fs.get("signal_after")
+    c_after = round(float(sig_after), 1) if sig_after is not None else c_before
     z0 = fs.get("z0_um")
     zb = fs.get("z_um") if fs.get("found") else None
     dz_ = round(float(zb) - float(z0), 3) if (zb is not None and z0 is not None) else 0.0
     out = {"trigger": trigger, "range_um": float(sc["range_um"]), "half_range_um": round(float(sc["range_um"]) / 2.0, 3),
            "step_um": float(sc["step_um"]), "found": bool(fs.get("found")),
+           "z_coordinates": "stage absolute um (LabSpec Z)",
            "z_before_um": round(float(z0), 3) if z0 is not None else None,
+           "z_before_abs_um": round(float(z0), 3) if z0 is not None else None,
            "z_best_um": round(float(zb), 3) if zb is not None else None,
+           "z_best_abs_um": round(float(zb), 3) if zb is not None else None,
            "dz_um": dz_, "moved": bool(fs.get("found") and abs(dz_) > 1e-3),
+           "z_asked_um": fs.get("z_asked_um"), "z_readback_um": fs.get("z_readback_um"),
+           "profile_suspect": bool(fs.get("profile_suspect", False)),
            "counts_before": c_before, "counts_after": c_after,
+           "counts_after_measured": bool(sig_after is not None),
            "counts_ratio": round(c_after / c_before, 3) if (c_before and c_after is not None) else None,
            "unit": fs.get("unit", "counts/s")}
     if not fs.get("found") and fs.get("why"):
@@ -588,7 +623,8 @@ def _cal_refocus_summary(fs: dict, sc: dict, trigger: str) -> dict:
     return out
 
 
-def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, warnings: list) -> dict:
+def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, warnings: list,
+               _retry: bool = False, _z_settle_override: float | None = None) -> dict:
     """Focus by the Raman signal: Z steps across focus.scan.range_um around z0, a short acquisition at each, the
     line's height above its window's edges; the best step (refined by a parabola through it and its neighbours)
     becomes the focus. Without a clear maximum inside the range, Z goes back to z0."""
@@ -603,10 +639,16 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
     offs = plan.scan_offsets(sc)
     line, win = float(sc["line_cm1"]), float(sc["window_cm1"])
     nm = round(shift_to_nm(line, laser), 4)
-    zs, vals, counts, sigmas = [], [], [], []
+    z_settle_s = (_z_settle_override if _z_settle_override is not None
+                  else float((prof.get("timing") or {}).get("z_settle_s", 0.3) or 0.0))
+    z_asked, zs, vals, counts, sigmas = [], [], [], [], []
     e_gain = max(float((prof.get("detector") or {}).get("e_per_count", 1.0) or 1.0), 1e-6)
     for i, dz in enumerate(offs):
-        z = move_z(ctx, z0 + dz, f"focus scan step {i}", focusing=True)
+        target_z = round(float(z0) + float(dz), 3)
+        z_asked.append(target_z)
+        z = move_z(ctx, target_z, f"focus scan step {i}", focusing=True)
+        if z_settle_s > 0:
+            time.sleep(z_settle_s)
         out = sd / f"z{i:03d}.txt"
         r = ctx.call("acquire", timeout_s=60 + 3 * float(sc["exposure_s"]), mode=110, exposure_s=float(sc["exposure_s"]),
                      accumulations=1, from_nm=nm, to_nm=nm, out=str(out), sample="focus scan")
@@ -615,7 +657,7 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
         sp = spectra.read(out)
         x, unit = spectra.to_shift(sp["x"], sp["meta"].get("x_unit", "nm"), laser)
         x, y = spectra.sort_xy(x, sp["y"])
-        zs.append(z)
+        zs.append(round(float(z), 3))
         h = spectra.line_signal(x, y, line, win)
         # the noise of that height (2026-11-24: about 25 counts per step, 20 % noise, more than the curve's structure,
         # and a focus was still chosen): the spectrum's own pixel noise (measured: the background's photons and the
@@ -627,24 +669,56 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
         vals.append(h / float(sc["exposure_s"]))
     zs_a, v = np.array(zs), np.array(vals)
     i = int(np.argmax(v))
-    res = {"z_um": None, "z0_um": z0, "offsets_um": offs, "z_steps_um": zs, "signal": [round(a, 3) for a in vals],
-           "counts": counts, "counts_sigma": sigmas,
+    res = {"z_um": None, "z0_um": z0, "z0_abs_um": round(float(z0), 3), "offsets_um": offs,
+           "z_asked_um": z_asked, "z_readback_um": zs, "z_steps_um": zs,
+           "signal": [round(a, 3) for a in vals], "counts": counts, "counts_sigma": sigmas,
            "snr": [round(c / s_, 1) if s_ else None for c, s_ in zip(counts, sigmas)],
-           "line_cm1": line, "unit": "counts/s", "found": False}
+           "line_cm1": line, "unit": "counts/s", "found": False, "profile_suspect": False}
     contrast = (v.max() - v.min()) / max(abs(v.max()), 1e-12)
     interior = 0 < i < len(v) - 1
     # the change with Z against the noise of one step, in counts
     span_counts = (v.max() - v.min()) * float(sc["exposure_s"])
     noise_counts = float(np.median(sigmas)) if sigmas else 0.0
     res["contrast_over_noise"] = round(span_counts / noise_counts, 2) if noise_counts else None
-    if max(counts or [0]) < FOCUS_MIN_COUNTS:
-        want = float(sc["exposure_s"]) * FOCUS_MIN_COUNTS / max(max(counts or [1.0]), 1.0)
-        warnings.append(f"focus scan: at most {max(counts or [0]):.0f} counts per step, too few to see the focus "
+    max_cnt = max(counts or [0])
+    too_few = max_cnt < FOCUS_MIN_COUNTS
+    if too_few:
+        want = float(sc["exposure_s"]) * FOCUS_MIN_COUNTS / max(max_cnt, 1.0)
+        warnings.append(f"focus scan: at most {max_cnt:.0f} counts per step, too few to see the focus "
                         f"(about {FOCUS_MIN_COUNTS} wanted): focus.scan.exposure_s about {want:.1f} s, or a stronger "
                         "filter")
     noisy = noise_counts and span_counts < FOCUS_MIN_CONTRAST_SIGMA * noise_counts
-    if v.max() <= 0 or contrast < 0.2 or not interior or noisy:
-        res["why"] = ("the best is at the edge of the range: widen focus.scan.range_um or start closer" if not interior
+    # Non-monotonicity check: reject profiles where signal dips sharply and rebounds away from the peak
+    noise_s = (noise_counts / float(sc["exposure_s"])) if noise_counts else 0.0
+    tol_bounce = max(0.15 * float(v[i]), 3.0 * noise_s) if v.size else 0.0
+    profile_suspect = False
+    if not too_few and v.size >= 3 and v[i] > 0:
+        for j in range(i - 1, 0, -1):
+            if v[j - 1] > v[j] + tol_bounce:
+                profile_suspect = True
+                break
+        if not profile_suspect:
+            for j in range(i + 1, len(v) - 1):
+                if v[j + 1] > v[j] + tol_bounce:
+                    profile_suspect = True
+                    break
+    res["profile_suspect"] = profile_suspect
+    if profile_suspect and not _retry:
+        retry_settle = max(2.0 * z_settle_s, 1.0)
+        warnings.append(f"focus scan profile was non-monotonic (profile_suspect); retrying once with "
+                        f"{retry_settle:g} s Z settle")
+        move_z(ctx, z0, "focus scan: back to start before retry", focusing=True)
+        time.sleep(retry_settle)
+        res2 = focus_scan(ctx, study, laser, z0, sd / "retry", warnings, _retry=True,
+                          _z_settle_override=retry_settle)
+        res2["retried_after_profile_suspect"] = True
+        return res2
+    if v.max() <= 0 or too_few or contrast < 0.2 or not interior or noisy or profile_suspect:
+        res["why"] = (f"too few counts per step ({max_cnt:.0f}, need at least {FOCUS_MIN_COUNTS}): kept starting Z"
+                      if too_few else
+                      "focus profile is non-monotonic (signal dipped then rebounded away from peak): suspect Z settle "
+                      "or sample heterogeneity; kept starting Z" if profile_suspect else
+                      "the best is at the edge of the range: widen focus.scan.range_um or start closer" if not interior
                       else (f"the signal changes with Z by {span_counts:.0f} counts, less than "
                             f"{FOCUS_MIN_CONTRAST_SIGMA:g} x one step's noise ({noise_counts:.0f} counts): a longer "
                             "exposure or a stronger filter") if noisy
@@ -668,7 +742,22 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
             step = zs_a[i + 1] - zs_a[i]
             frac = 0.5 * (y1 - y3) / den if den < 0 else 0.0
             zb = float(zs_a[i] + max(-0.5, min(0.5, frac)) * step)
-        res.update(found=True, z_um=round(move_z(ctx, zb, "focus scan: to the best", focusing=True), 3),
+        z_best_rb = round(move_z(ctx, zb, "focus scan: to the best", focusing=True), 3)
+        if z_settle_s > 0:
+            time.sleep(z_settle_s)
+        # Measure actual signal after moving to z_best rather than reusing a scan step
+        out_after = sd / "z_after.txt"
+        r_after = ctx.call("acquire", timeout_s=60 + 3 * float(sc["exposure_s"]), mode=110,
+                           exposure_s=float(sc["exposure_s"]), accumulations=1, from_nm=nm, to_nm=nm,
+                           out=str(out_after), sample="focus scan verify")
+        if r_after.get("ok"):
+            sp_a = spectra.read(out_after)
+            xa, _ = spectra.to_shift(sp_a["x"], sp_a["meta"].get("x_unit", "nm"), laser)
+            xa, ya = spectra.sort_xy(xa, sp_a["y"])
+            h_a = spectra.line_signal(xa, ya, line, win)
+            res["counts_after"] = round(float(h_a), 1)
+            res["signal_after"] = round(h_a / float(sc["exposure_s"]), 3)
+        res.update(found=True, z_um=z_best_rb, z_abs_um=z_best_rb,
                    best_signal=round(float(v.max()), 3), shift_um=round(zb - z0, 3), contrast=round(contrast, 3))
         if fwhm is not None and fwhm < 0.9 * (zs_a.max() - zs_a.min()):
             res["axial_fwhm_um"] = round(fwhm, 3)       # the depth resolution on this sample (stage µm)

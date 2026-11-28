@@ -3452,4 +3452,119 @@ def test_calibration_precheck_refocus_retry_and_order(monkeypatch):
         xcal.clear()
 
 
+def test_numeric_readbacks_all_paths():
+    """2026.11.28.15: grating, laser_nm, and hole_um are numeric (int/float, not str) across bridge status,
+    _readback_got(), setup.before/after, and api.set_instrument()."""
+    import labspec_translator.runner_core as RC
+    from labspec_translator.bridge import Bridge
+    S.ensure(config.active_bridge_dir())
+    # 1) _readback_got
+    assert type(RC._readback_got({"mode": "value"}, {"value": "1200", "label": "1200 (750nm)"})) is int
+    assert type(RC._readback_got({"mode": "value"}, {"value": "637.75", "label": "637.75"})) is float
+    assert type(RC._readback_got({"mode": "value"}, {"value": "100", "label": "100 µm"})) is int
+    # 2) bridge status
+    b = Bridge(config.active_bridge_dir())
+    st = b.call("status", timeout_s=15, **RC.motor_args(P.load()))
+    assert isinstance(st["grating"], (int, float)) and not isinstance(st["grating"], bool), st
+    assert isinstance(st["laser_nm"], (int, float)) and not isinstance(st["laser_nm"], bool), st
+    assert isinstance(st["hole_um"], (int, float)) and not isinstance(st["hole_um"], bool), st
+    # 3) setup.before & setup.after in a run_inline study
+    s = run_inline({"s": {"kind": "spectrum", "sample": {"name": "Si"},
+                          "setup": dict(SETUP, grating=1200, hole_um=100),
+                          "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}})["studies"]["s"]
+    for side in ("before", "after"):
+        d = s["setup"][side]
+        for k in ("grating", "laser_nm", "hole_um"):
+            assert isinstance(d[k], (int, float)) and not isinstance(d[k], bool), (side, k, type(d[k]), d[k])
+    # 4) api.set_instrument
+    res = api.set_instrument({"grating": 1200, "laser_nm": 532, "hole_um": 100})
+    assert res["ok"], res
+    for side in ("before", "after"):
+        for k in ("grating", "laser_nm", "hole_um"):
+            assert isinstance(res[side][k], (int, float)), (side, k, res[side][k])
+    for mv in res["moves"]:
+        if mv["set"] in ("grating", "laser", "hole"):
+            assert isinstance(mv["got"], (int, float)), mv
+
+
+def test_part1_28_15_fixes(monkeypatch):
+    """2026.11.28.15: calibration correction_used + before_labspec_restart, refocus counts_after_measured &
+    profile_suspect, reference_defocused_suspect vs objective_suspect, centre_far unreliable, laser_health
+    centre matching + no_baseline, and progress.json stages_seen."""
+    import json as _j
+    import numpy as np
+    from labspec_translator import analysis as A, runner as R, studies as ST, xcal, store
+    prof = P.load()
+    S.ensure(config.active_bridge_dir())
+    xcal.clear()
+    try:
+        # 1) calibrate_si includes checks.zero.correction_used with before_labspec_restart
+        cal = {"kind": "calibration", "sample": {"name": "Si"}, "setup": dict(SETUP, grating=1200, hole_um=100),
+               "acquire": {"center_cm1": 520.7, "exposure_s": 0.2},
+               "calibration": {"adjust": "ls6t", "repeats": 2, "refocus": True}}
+        out1 = run_inline({"c": cal})
+        c1 = out1["studies"]["c"]
+        cu1 = c1["checks"]["zero"]["correction_used"]
+        assert "before_labspec_restart" in cu1 and cu1["before_labspec_restart"] is None, cu1
+        # refocus_result measures counts_after after move and reports absolute Z
+        rf = c1["calibration"]["refocus_result"]
+        assert rf["counts_after_measured"] is True and rf["z_before_abs_um"] is not None, rf
+        assert isinstance(rf["z_asked_um"], list) and isinstance(rf["z_readback_um"], list), rf
+        # progress.json recorded stages_seen including focusing
+        prog = R.read_json(Path(out1["request"]) / "c" / "progress.json", {})
+        seen = [e["stage"] for e in prog.get("stages_seen") or []]
+        assert "focusing" in seen and "measuring" in seen and seen.index("focusing") < seen.index("measuring"), seen
+
+        # 2) Second calibration sees prior correction with before_labspec_restart=True when restarted later
+        R.store.write(R.LABSPEC_SESSION, {"started": "2099-01-01 00:00:00"})
+        c2 = run_inline({"c2": cal})["studies"]["c2"]
+        cu2 = c2["checks"]["zero"]["correction_used"]
+        assert cu2["before_labspec_restart"] is True and cu2["labspec_started"] == "2099-01-01 00:00:00", cu2
+        R.store.write(R.LABSPEC_SESSION, {})
+
+        # 3) centre_far adds window-centre mismatch to unreliable_because
+        s_far = run_inline({"sf": {"kind": "spectrum", "sample": {"name": "Si"},
+                                   "setup": dict(SETUP, grating=1200, hole_um=100),
+                                   "acquire": {"center_cm1": 2500.0, "exposure_s": 0.2}}})["studies"]["sf"]
+        assert any("correction from another window centre" in u for u in s_far.get("unreliable_because", [])), s_far
+
+        # 4) laser_health: >2.5x counts with same objective -> reference_defocused_suspect (NOT objective_suspect);
+        #    different window centre ignored -> no_baseline
+        tmp = config.home() / "tmp_high_counts.txt"
+        x = np.linspace(-30, 600, 1200)
+        y = 100.0 + 3000.0 * np.exp(-0.5 * ((x - 520.7) / 1.8) ** 2) + 5000.0 * np.exp(-0.5 * ((x - 0.0) / 1.0) ** 2)
+        tmp.write_text("# x_unit=1/cm\n" + "\n".join(f"{xi:.4f}\t{yi:.4f}" for xi, yi in zip(x, y)))
+        old_sw = store.read(A.SI_WIDTH)
+        old_log_p = config.home() / A.LASER_LOG
+        old_log_txt = old_log_p.read_text(encoding="utf-8") if old_log_p.exists() else None
+        try:
+            store.write(A.SI_WIDTH, {A._sw_key(532.0, 1200.0, "x100", 100): {
+                "fwhm_cm1": 4.0, "time": "2026-11-28T00:00:00", "from": "healthy check"}})
+            old_log_p.write_text(_j.dumps({"verdict": "healthy", "laser_nm": 532.0, "grating": 1200.0,
+                                           "si_counts_per_s": 1000.0, "si_fwhm_cm1": 4.0, "hole_um": 100.0,
+                                           "objective": "x100", "filter": None,
+                                           "centre_nm": round(P.shift_to_nm(260.0, 532.0), 2),
+                                           "time": "2026-11-28T00:00:00"}) + "\n", encoding="utf-8")
+            hc_hi = A.laser_health(prof, 532.0, 1200.0, tmp, 1.0, "centred", "x100", None, 100, 260.0, refocused=True)
+            assert not hc_hi.get("objective_suspect"), hc_hi
+            assert hc_hi.get("reference_defocused_suspect") is True, hc_hi
+            assert any("reference may have been defocused" in r for r in hc_hi["reasons"]), hc_hi["reasons"]
+            # Different window centre + no width baseline -> no_baseline
+            store.write(A.SI_WIDTH, {})
+            hc_nb = A.laser_health(prof, 532.0, 1200.0, tmp, 1.0, "centred", "x100", None, 100, 900.0)
+            assert hc_nb.get("no_baseline") is True and hc_nb.get("counts_ratio") is None, hc_nb
+            assert "no healthy baseline" in str(hc_nb.get("baseline_note")), hc_nb
+        finally:
+            tmp.unlink(missing_ok=True)
+            store.write(A.SI_WIDTH, old_sw if old_sw is not None else {})
+            if old_log_txt is not None:
+                old_log_p.write_text(old_log_txt, encoding="utf-8")
+            else:
+                old_log_p.unlink(missing_ok=True)
+    finally:
+        R.store.write(R.LABSPEC_SESSION, {})
+        xcal.clear()
+
+
+
 

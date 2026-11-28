@@ -93,14 +93,9 @@ STUCK_ADVICE = ("the bridge cannot react to anything while it waits inside LabSp
                 "then ls6t_bridge.vbs. Tell the ls6t maintainer the command it was in.")
 
 
-def num_um(v):
-    """A read-back such as '500 µm', '500um' or '300' as a number (um); unchanged when it holds none."""
-    import re as _re
-    m = _re.match(r"\s*([-+]?\d+(?:[.,]\d+)?)", str(v))
-    if not m:
-        return v
-    x = float(m.group(1).replace(",", "."))
-    return int(x) if x.is_integer() else x
+from .io_util import num_val
+
+num_um = num_val
 
 
 def session_context() -> dict:
@@ -381,10 +376,10 @@ class Bridge:
                     pass
                 d["ok"] = d.get("ok") == "1"
                 if verb == "status":
-                    # '300' and '500 µm' both seen for the hole (Nicola, 2026-11-27): numbers in um
-                    for k_ in ("hole_um", "slit_um"):
+                    # normalize numeric motor read-backs ('300', '500 µm', '1200', '637.75') to int/float
+                    for k_ in ("hole_um", "slit_um", "grating", "laser_nm"):
                         if d.get(k_) not in (None, ""):
-                            d[k_] = num_um(d[k_])
+                            d[k_] = num_val(d[k_])
                 d["seconds"] = round(time.monotonic() - t0, 3)
                 if startup_wait:
                     d["waited_for_bridge_start_s"] = round(startup_wait, 1)

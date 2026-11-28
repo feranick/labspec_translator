@@ -408,7 +408,9 @@ def laser_check(laser_nm=637.75, grating=1200, filter=None, objective="x100_VIS"
     if full.get("laser_health"):
         out["laser_health"] = full["laser_health"]
         out["verdict"] = full["laser_health"]["verdict"]
-        out["next"] = ("healthy: calibrate or measure" if out["verdict"] == "healthy" else
+        out["next"] = ("healthy (no healthy baseline: only hops detectable — this check seeds the baseline)"
+                       if out["verdict"] == "healthy" and full["laser_health"].get("no_baseline") else
+                       "healthy: calibrate or measure" if out["verdict"] == "healthy" else
                        "focus may have drifted (counts fell and line broadened together): refocus first and check "
                        "again; if it persists, wait or power-cycle the laser — do not calibrate now"
                        if full["laser_health"].get("focus_drift_suspect") else

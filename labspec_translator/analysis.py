@@ -535,6 +535,7 @@ def _analyse_zero_and_bg(study, per_point, prof, laser, rng, warnings, unreliabl
                             "zero differs between windows by a cm-1 or more; calibrate with this study's window "
                             "(center_cm1 or range_cm1), or keep the laser line in the window with "
                             "acquire.laser_reference 'correct'")
+            unreliable.append(f"correction from another window centre (Δ {corr['centre_distance_nm']:.1f} nm)")
         elif ext_range and not corr.get("range_match"):
             msg_ext = (f"this range is stitched by LabSpec from {rng.get('windows')} windows, each with its own "
                        f"zero; the correction applied ({xcal.key(laser, grating, setup_)}) was measured in one "
@@ -1652,7 +1653,8 @@ def note_si_width(laser, grating, objective, fwhm, eta=None, source: str = "", h
         pass
 
 
-def si_width_reference(laser, grating, placement: str = "centred", objective=None, hole=None) -> tuple:
+def si_width_reference(laser, grating, placement: str = "centred", objective=None, hole=None,
+                       centre_nm: float | None = None) -> tuple:
     """Si's FWHM at the last good state of this laser and grating: the one reference for the multimode tests, in the
     laser check and in every study (01:38: the check said healthy at 1.05 x while the study, against an older
     correction, said 1.34 x). Per objective (Nicola, 2026-11-27: 785 Si 5.44 cm-1 at x100 against 8.55 at x10, with
@@ -1674,6 +1676,9 @@ def si_width_reference(laser, grating, placement: str = "centred", objective=Non
             try:
                 for ln in reversed((config.home() / LASER_LOG).read_text(encoding="utf-8").splitlines()[-300:]):
                     g_ = json.loads(ln)
+                    g_nm = _f(g_.get("centre_nm"))
+                    if centre_nm is not None and g_nm is not None and abs(g_nm - centre_nm) > 1.0:
+                        continue
                     if g_.get("verdict") == "healthy" and g_.get("si_fwhm_cm1") and \
                             float(g_.get("laser_nm") or 0) == float(laser) and _f(g_.get("grating")) == _f(grating) \
                             and str(g_.get("objective")) == str(objective) and _f(g_.get("hole_um")) == h_ and \
@@ -1724,13 +1729,19 @@ def _check_ref_key(laser, grating, objective, hole, centre_cm1) -> str:
 
 
 def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: str = "centred", objective=None,
-                 filter_=None, hole=None, centre_cm1=None) -> dict:
+                 filter_=None, hole=None, centre_cm1=None, refocused: bool = False) -> dict:
     """One Si spectrum against the last good state (Nicola, 2026-11-27: the check done by hand three times in a night):
     the laser line against the stored correction's, the counts per second against the last healthy check, Si's FWHM
     against the calibration's (or the performance.resolution baseline). Verdict: healthy | mode_change | multimode |
     low_signal (the worst found first), with the reasons."""
+    chk_nm_ = None
+    try:
+        chk_nm_ = round(P.shift_to_nm(float(centre_cm1), laser), 2) if centre_cm1 is not None else None
+    except (TypeError, ValueError):
+        pass
     out: dict = {"laser_nm": laser, "grating": _f(grating), "objective": objective, "filter": filter_,
-                 "hole_um": _f(hole), "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
+                 "hole_um": _f(hole), "centre_nm": chk_nm_, "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                 **({"refocused": True} if refocused else {})}
     try:
         sp = spectra.read(file)
         sh, _ = spectra.to_shift(sp["x"], sp["meta"].get("x_unit", "nm"), laser)
@@ -1738,7 +1749,7 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
         return dict(out, verdict="unknown", reasons=[f"the spectrum could not be read: {exc}"])
     xs, ys = spectra.sort_xy(sh, sp["y"])
     ys = np.asarray(ys, float)
-    ref_w, ref_from, _c_any = si_width_reference(laser, grating, placement, objective, hole)
+    ref_w, ref_from, _c_any = si_width_reference(laser, grating, placement, objective, hole, centre_nm=chk_nm_)
     # the correction compared with: this set-up's, else the latest of any (then said: Nicola, 2026-11-27, -9.33
     # against a 00:07 correction with no objective or hole, at another window)
     from . import xcal as _xc
@@ -1796,19 +1807,31 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
     if exp_ and si.get("ok") and si.get("height") is not None:
         out["si_counts_per_s"] = round(float(si["height"]) / exp_, 2)
     reasons, verdicts = [], []
-    # the last healthy check of this laser and grating: its Si counts per second
+    # the last healthy check of this laser, grating, objective, filter, and window centre: its Si counts per second
+    # (if a newer refocused calibration logged a healthy count baseline, prefer it over an older defocused check)
     last_ok = None
+    last_refocused = None
     try:
         for ln in reversed((config.home() / LASER_LOG).read_text(encoding="utf-8").splitlines()[-200:]):
             e = json.loads(ln)
             # the same objective and filter too (2026-11-27: the 01:38 baseline was taken through x10)
-            if e.get("verdict") == "healthy" and float(e.get("laser_nm") or 0) == float(laser) and \
-                    _f(e.get("grating")) == _f(grating) and e.get("si_counts_per_s") and \
-                    str(e.get("objective")) == str(objective) and str(e.get("filter")) == str(filter_):
-                last_ok = e
-                break
+            if not (e.get("verdict") == "healthy" and float(e.get("laser_nm") or 0) == float(laser) and
+                    _f(e.get("grating")) == _f(grating) and e.get("si_counts_per_s") and
+                    str(e.get("objective")) == str(objective) and str(e.get("filter")) == str(filter_)):
+                continue
+            if last_refocused is None and e.get("refocused"):
+                last_refocused = e
+            e_nm = _f(e.get("centre_nm"))
+            if chk_nm_ is not None and e_nm is not None and abs(e_nm - chk_nm_) > 1.0:
+                continue
+            last_ok = e
+            break
     except (OSError, ValueError):
         pass
+    if last_refocused is not None and (last_ok is None or str(last_refocused.get("time", "")) > str(last_ok.get("time", ""))):
+        # Only supersede a same-centre entry if the refocused entry is strictly newer than it
+        if last_ok is not None:
+            last_ok = last_refocused
     if not si.get("ok"):
         verdicts.append("low_signal")
         reasons.append(f"Si not found near {near:.1f} cm-1 ({si.get('why') or 'no fit'})")
@@ -1829,11 +1852,20 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
             if q_ < HEALTH_COUNTS_RATIO:
                 verdicts.append("low_signal")
                 reasons.append(f"Si gives {q_:.2f} x the counts of the last healthy check ({last_ok.get('time')})")
-            if q_ < 0.4 or q_ > 2.5:
-                # far from the last healthy check at the same objective and filter
+            if q_ < 0.4:
+                # far below the last healthy check at the same objective and filter
                 out["objective_suspect"] = True
                 reasons.append(f"the objective may not be the one LabSpec reports ({objective}): Si gives {q_:.2f} x "
                                "the counts of the last healthy check with it and this filter; check the turret")
+            elif q_ > 2.5:
+                if refocused or (objective not in (None, "") and str(objective) == str(last_ok.get("objective"))):
+                    out["reference_defocused_suspect"] = True
+                    reasons.append(f"Si gives {q_:.2f} x the counts of the last healthy check ({last_ok.get('time')}): "
+                                   "the reference may have been defocused")
+                else:
+                    out["objective_suspect"] = True
+                    reasons.append(f"the objective may not be the one LabSpec reports ({objective}): Si gives {q_:.2f} x "
+                                   "the counts of the last healthy check with it and this filter; check the turret")
     if ll and ll.get("ok") and ll.get("fwhm_cm1") and corr.get("laser_line_fwhm_cm1"):
         # the laser line's own width, said separately (it is clipped by the edge filter: a clue, not the verdict)
         out["laser_line_width_ratio"] = round(float(ll["fwhm_cm1"]) / float(corr["laser_line_fwhm_cm1"]), 3)
@@ -1864,13 +1896,13 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
                 break
     order = ("mode_change", "multimode", "low_signal") if large_mode_shift else ("multimode", "low_signal", "mode_change")
     out["verdict"] = next((v for v in order if v in verdicts), "healthy")
+    if last_ok is None and not ref_w:
+        out["no_baseline"] = True
+        out["baseline_note"] = "no healthy baseline: only hops detectable"
+        if out["verdict"] == "healthy":
+            reasons.append("no healthy baseline: only hops detectable")
     out["reasons"] = reasons
     out["same_window_reference"] = bool(same_win) if ll_ref_v is not None else None
-    chk_nm_ = None
-    try:
-        chk_nm_ = round(P.shift_to_nm(float(centre_cm1), laser), 2) if centre_cm1 is not None else None
-    except (TypeError, ValueError):
-        pass
     out["compared_with"] = {"correction": corr.get("time"), "laser_line": ll_ref_from,
                             "laser_line_reference": {
                                 "kind": "first healthy check at this window" if own else
@@ -2169,7 +2201,26 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
                                                         **({"laser_line_cm1": ll_rec}
                                                            if ll_rec is not None and res["pass"] else {})}, request)
     if laser and "zero" not in checks:
-        checks["zero"] = zero_state(laser, grating, prof, setup)
+        zs_c = zero_state(laser, grating, prof, setup)
+        prev_corr = xcal.get(laser, grating, wc, "labspec" if not rng.get("single", True) else "centred", setup=setup)
+        from .runner_core import _parse_ts, labspec_started_time
+        ls_started, ls_started_ts = labspec_started_time()
+        if prev_corr:
+            corr_ts = _parse_ts(prev_corr.get("time"))
+            before_restart = None if (ls_started_ts is None or corr_ts is None) else bool(corr_ts < ls_started_ts)
+            zs_c = dict(zs_c, correction_used={
+                **{k: prev_corr.get(k) for k in ("a", "b", "time", "centre_nm", "laser_line_cm1", "placement",
+                                                 "range_match", "range_cm1", "hole_um", "objective")
+                   if prev_corr.get(k) is not None},
+                "before_labspec_restart": before_restart,
+                **({"labspec_started": ls_started} if before_restart else {}),
+                "key": xcal.key(laser, grating, setup),
+                "note": "correction in effect before this calibration",
+            })
+        else:
+            zs_c = dict(zs_c, correction_used={"before_labspec_restart": None, "key": xcal.key(laser, grating, setup),
+                                               "note": "no prior correction in effect before this calibration"})
+        checks["zero"] = zs_c
     lk = P.laser_key(prof, laser)
     if lk and prof["lasers"][lk].get("mode_hops"):
         res["mode_note"] = (f"the {float(laser):g} nm laser has mode hops (profile lasers.{lk}.mode_hops): this "

@@ -21,7 +21,7 @@ from . import shutter as SH
 from . import profile as P
 from .bridge import Bridge, BridgeError, BridgeGone, BridgeTimeout  # noqa: F401
 from .io_util import (
-    LASER_MAY_BE_ON, parse_kv_and_csv, pid_alive, read_json, replace_retry, to_float,  # noqa: F401
+    LASER_MAY_BE_ON, num_val, parse_kv_and_csv, pid_alive, read_json, replace_retry, to_float,  # noqa: F401
     write_json as _write_json,
 )
 from .analysis import laser_line_fit, SPECTRO_NM_PLAUSIBLE
@@ -831,18 +831,20 @@ def _f(v):
     return to_float(v, finite=True)
 
 
-def _num_val(v):
-    f = _f(v)
-    if f is None:
-        return v
-    return int(f) if f.is_integer() else f
+_num_val = num_val
 
 
 # --------------------------------------------------------------------------------------------- one study
 
 def _progress(sd: Path, **kw):
     cur = read_json(sd / "progress.json", {})
-    cur.update(kw, time=time.time())
+    now = time.time()
+    if "stage" in kw:
+        seen = list(cur.get("stages_seen") or [])
+        if not seen or seen[-1].get("stage") != kw["stage"]:
+            seen.append({"stage": kw["stage"], "time": round(now, 3)})
+        cur["stages_seen"] = seen[-20:]
+    cur.update(kw, time=now)
     write_json(sd / "progress.json", cur)
 
 

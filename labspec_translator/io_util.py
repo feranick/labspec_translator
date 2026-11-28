@@ -172,3 +172,23 @@ def pid_alive(pid) -> bool | None:
         return False
     except OSError:
         return True             # exists, another user's
+
+
+def num_val(v):
+    """Parse a numeric read-back such as '1200', '1200 (750nm)', '637.75', or '500 µm' as int/float; unchanged if none."""
+    if isinstance(v, bool) or v is None:
+        return v
+    if isinstance(v, (int, float)):
+        f = float(v)
+        if not math.isfinite(f):
+            return v
+        return int(f) if f.is_integer() else f
+    import re as _re
+    m = _re.match(r"\s*([-+]?\d+(?:[.,]\d+)?)", str(v))
+    if not m:
+        return v
+    x = float(m.group(1).replace(",", "."))
+    if not math.isfinite(x):
+        return v
+    return int(x) if x.is_integer() else x
+
