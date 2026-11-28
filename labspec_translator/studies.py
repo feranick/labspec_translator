@@ -618,13 +618,15 @@ def _cal_refocus_summary(fs: dict, sc: dict, trigger: str) -> dict:
            "counts_after_measured": bool(sig_after is not None),
            "counts_ratio": round(c_after / c_before, 3) if (c_before and c_after is not None) else None,
            "unit": fs.get("unit", "counts/s")}
+    if fs.get("retried_with_exposure_s") is not None:
+        out["retried_with_exposure_s"] = fs["retried_with_exposure_s"]
     if not fs.get("found") and fs.get("why"):
         out["why"] = fs["why"]
     return out
 
 
 def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, warnings: list,
-               _retry: bool = False, _z_settle_override: float | None = None) -> dict:
+               _retry: bool = False, _z_settle_override: float | None = None, _exp_retried: bool = False) -> dict:
     """Focus by the Raman signal: Z steps across focus.scan.range_um around z0, a short acquisition at each, the
     line's height above its window's edges; the best step (refined by a parabola through it and its neighbours)
     becomes the focus. Without a clear maximum inside the range, Z goes back to z0."""
@@ -683,7 +685,21 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
     max_cnt = max(counts or [0])
     too_few = max_cnt < FOCUS_MIN_COUNTS
     if too_few:
-        want = float(sc["exposure_s"]) * FOCUS_MIN_COUNTS / max(max_cnt, 1.0)
+        cur_exp = float(sc["exposure_s"])
+        new_exp = round(min(cur_exp * 4.0, 10.0), 3)
+        if not _exp_retried and max_cnt > 0 and new_exp > cur_exp:
+            warnings.append(f"focus scan: at most {max_cnt:.0f} counts per step (< {FOCUS_MIN_COUNTS}); "
+                            f"retrying once with {new_exp:g} s exposure per step (4x)")
+            move_z(ctx, z0, "focus scan: back to start before 4x exposure retry", focusing=True)
+            foc_4x = dict(study.get("focus") or {})
+            sc_4x = dict(foc_4x.get("scan") or {})
+            sc_4x["exposure_s"] = new_exp
+            foc_4x["scan"] = sc_4x
+            res2 = focus_scan(ctx, dict(study, focus=foc_4x), laser, z0, sd / "retry_exp", warnings,
+                              _retry=_retry, _z_settle_override=_z_settle_override, _exp_retried=True)
+            res2["retried_with_exposure_s"] = new_exp
+            return res2
+        want = cur_exp * FOCUS_MIN_COUNTS / max(max_cnt, 1.0)
         warnings.append(f"focus scan: at most {max_cnt:.0f} counts per step, too few to see the focus "
                         f"(about {FOCUS_MIN_COUNTS} wanted): focus.scan.exposure_s about {want:.1f} s, or a stronger "
                         "filter")

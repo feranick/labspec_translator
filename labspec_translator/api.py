@@ -408,7 +408,8 @@ def laser_check(laser_nm=637.75, grating=1200, filter=None, objective="x100_VIS"
     if full.get("laser_health"):
         out["laser_health"] = full["laser_health"]
         out["verdict"] = full["laser_health"]["verdict"]
-        out["next"] = ("healthy (no healthy baseline: only hops detectable — this check seeds the baseline)"
+        out["next"] = ("healthy (no healthy baseline: only hops detectable — seed one with "
+                       "'ls6t references baseline set <laser> --from <timestamp>')"
                        if out["verdict"] == "healthy" and full["laser_health"].get("no_baseline") else
                        "healthy: calibrate or measure" if out["verdict"] == "healthy" else
                        "focus may have drifted (counts fell and line broadened together): refocus first and check "
@@ -2318,6 +2319,65 @@ def spot_status() -> dict:
     """The beam's remembered offsets per objective and laser: value, method, age, drift since the first record."""
     from . import spot as SP
     return SP.status(P.load())
+
+
+def references_baseline_set(laser_nm, from_ts: str) -> dict:
+    """Seed the laser-health baseline (SI_WIDTH, CHECK_REF, and LASER_LOG counts baseline) from a known-good
+    laser_log.jsonl entry matching `laser_nm` and timestamp `from_ts` (exact or substring match)."""
+    from . import analysis as A, store
+    prof = P.load()
+    try:
+        las = snap_laser(prof, laser_nm)
+    except (TypeError, ValueError) as exc:
+        return {"ok": False, "error": str(exc)}
+    log_p = config.home() / A.LASER_LOG
+    if not log_p.exists():
+        return {"ok": False, "error": f"no laser log found ({log_p})"}
+    matches = []
+    for ln in log_p.read_text(encoding="utf-8").splitlines():
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        if float(e.get("laser_nm") or 0) != float(las):
+            continue
+        ts = str(e.get("time") or "")
+        if ts == from_ts or from_ts in ts:
+            matches.append(e)
+    if not matches:
+        return {"ok": False, "error": f"no laser_log entry for {las:g} nm matching '{from_ts}'"}
+    src = matches[-1]
+    grating = runner._f(src.get("grating"))
+    obj = src.get("objective")
+    hole = runner._f(src.get("hole_um"))
+    sw_set = False
+    if src.get("si_fwhm_cm1") and obj not in (None, ""):
+        A.note_si_width(las, grating, obj, float(src["si_fwhm_cm1"]), src.get("si_eta"),
+                        f"seeded from {src.get('time')}", hole)
+        sw_set = True
+    cref_set = False
+    cref_key = None
+    if src.get("laser_line_cm1") is not None and obj not in (None, ""):
+        lr_ = ((src.get("compared_with") or {}).get("laser_line_reference") or {})
+        ck = lr_.get("key") if lr_.get("kind") == "first healthy check at this window" else None
+        if not ck:
+            c_nm = runner._f(src.get("centre_nm")) or runner._f(lr_.get("check_window_centre_nm"))
+            c_cm1 = round(P.nm_to_shift(c_nm, las), 1) if c_nm is not None else 260.0
+            ck = A._check_ref_key(las, grating, obj, hole, c_cm1)
+        d_ = store.read(A.CHECK_REF) or {}
+        d_[ck] = {"laser_line_cm1": round(float(src["laser_line_cm1"]), 3),
+                  **({"si_cm1": round(float(src["si_cm1"]), 3)} if src.get("si_cm1") is not None else {}),
+                  "time": src.get("time")}
+        store.write(A.CHECK_REF, d_)
+        cref_set = True
+        cref_key = ck
+    seeded = dict(src, verdict="healthy", counts_baseline=True, no_baseline=False,
+                  baseline_seeded_from=src.get("time"), time=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    with open(log_p, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(seeded, default=str) + "\n")
+    return {"ok": True, "laser_nm": las, "seeded_from": src.get("time"), "si_width_set": sw_set,
+            "window_reference_set": cref_set, "window_reference_key": cref_key,
+            "counts_baseline_set": bool(seeded.get("si_counts_per_s") is not None), "entry": seeded}
 
 
 def references() -> dict:

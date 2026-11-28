@@ -3549,11 +3549,15 @@ def test_part1_28_15_fixes(monkeypatch):
             assert not hc_hi.get("objective_suspect"), hc_hi
             assert hc_hi.get("reference_defocused_suspect") is True, hc_hi
             assert any("reference may have been defocused" in r for r in hc_hi["reasons"]), hc_hi["reasons"]
-            # Different window centre + no width baseline -> no_baseline
+            # Different window centre + no width baseline -> no_baseline (and must NOT auto-seed baselines)
             store.write(A.SI_WIDTH, {})
             hc_nb = A.laser_health(prof, 532.0, 1200.0, tmp, 1.0, "centred", "x100", None, 100, 900.0)
             assert hc_nb.get("no_baseline") is True and hc_nb.get("counts_ratio") is None, hc_nb
+            assert hc_nb.get("counts_baseline") is False and hc_nb.get("si_width_reference_set") is False, hc_nb
             assert "no healthy baseline" in str(hc_nb.get("baseline_note")), hc_nb
+            # Seed baseline explicitly from the known-good 260 cm-1 entry
+            seeded = api.references_baseline_set(532, "2026-11-28T00:00:00")
+            assert seeded["ok"] and seeded["si_width_set"] and seeded["counts_baseline_set"], seeded
         finally:
             tmp.unlink(missing_ok=True)
             store.write(A.SI_WIDTH, old_sw if old_sw is not None else {})

@@ -1815,6 +1815,8 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
         for ln in reversed((config.home() / LASER_LOG).read_text(encoding="utf-8").splitlines()[-200:]):
             e = json.loads(ln)
             # the same objective and filter too (2026-11-27: the 01:38 baseline was taken through x10)
+            if e.get("no_baseline") or e.get("counts_baseline") is False:
+                continue
             if not (e.get("verdict") == "healthy" and float(e.get("laser_nm") or 0) == float(laser) and
                     _f(e.get("grating")) == _f(grating) and e.get("si_counts_per_s") and
                     str(e.get("objective")) == str(objective) and str(e.get("filter")) == str(filter_)):
@@ -1914,23 +1916,26 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
                                    if not own and corr_key and corr_key.count("@") == 1 else {})},
                             "si_fwhm_reference_cm1": ref_w,
                             "si_fwhm_reference_from": ref_from, "last_healthy": (last_ok or {}).get("time")}
-    out["counts_baseline"] = (out["verdict"] == "healthy" and out.get("si_counts_per_s") is not None)
-    if out["verdict"] == "healthy" and si.get("ok") and not ref_w and objective not in (None, "") and \
-            (si.get("eta") is None or float(si["eta"]) >= GAUSS_ETA):
-        # the first healthy check at this objective and hole sets the width reference; later checks never replace it
-        # (Nicola, 2026-11-27: set again by a check that was not the first), calibrations do (a Gaussian Si, the
-        # multimode shape, never becomes one)
+    # A no_baseline check must not silently lock itself in as the baseline (e.g. a shifted 638 laser): only refresh
+    # baselines when compared against an existing baseline (or seed explicitly via ls6t references baseline set)
+    out["counts_baseline"] = (out["verdict"] == "healthy" and out.get("si_counts_per_s") is not None
+                              and not out.get("no_baseline"))
+    if out["verdict"] == "healthy" and not out.get("no_baseline") and si.get("ok") and not ref_w \
+            and objective not in (None, "") and (si.get("eta") is None or float(si["eta"]) >= GAUSS_ETA):
         note_si_width(laser, grating, objective, si["fwhm_cm1"], si.get("eta"), "the first healthy laser check", hole)
         out["si_width_reference_set"] = True
     if not out.get("si_width_reference_set"):
         out["si_width_reference_set"] = False                # always said (Nicola, 2026-11-27)
         if not ref_w:
             out["si_width_reference_not_set_because"] = (
+                "no healthy baseline yet: seed one with 'ls6t references baseline set <laser> --from <timestamp>'"
+                if out.get("no_baseline") else
                 f"the laser is not healthy ({out['verdict']})" if out["verdict"] != "healthy" else
                 "Si is Gaussian in shape (the multimode shape)" if si.get("eta") is not None
                 and float(si["eta"]) < GAUSS_ETA else "the objective is not known" if objective in (None, "")
                 else "Si was not fitted")
-    if out["verdict"] == "healthy" and own_k and not own and ll and ll.get("ok") and objective not in (None, ""):
+    if out["verdict"] == "healthy" and not out.get("no_baseline") and own_k and not own and ll and ll.get("ok") \
+            and objective not in (None, ""):
         try:
             d_ = store.read(CHECK_REF) or {}
             d_[own_k] = {"laser_line_cm1": round(float(ll["position_cm1"]), 3),

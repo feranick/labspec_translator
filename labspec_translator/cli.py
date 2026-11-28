@@ -132,11 +132,12 @@ def main(argv=None) -> int:
                    "edited profile.proposed.json (or a dump); set: the key")
     s.add_argument("value", nargs="?", help="set: the value (JSON)")
     s = sub.add_parser("references")
-    s.add_argument("action", choices=["show", "clear"])
-    s.add_argument("what", nargs="?", choices=["correction", "background", "spot", "learned", "laser_log", "shutter"])
+    s.add_argument("action", choices=["show", "clear", "baseline"])
+    s.add_argument("what", nargs="?", choices=["correction", "background", "spot", "learned", "laser_log", "shutter", "set"])
     s.add_argument("name", nargs="?")
     s.add_argument("field", nargs="?", help="learned: zero_drift | first_landing | laser_line_sd | zero_creep | "
                                             "window_zero | moved_sd | still_sd (all when left out)")
+    s.add_argument("--from", dest="from_ts", help="baseline set: timestamp (exact or prefix/substring) of the known-good laser_log entry")
     s = sub.add_parser("spot")
     s.add_argument("action", choices=["status", "forget"])
     s.add_argument("--objective")
@@ -311,6 +312,10 @@ def main(argv=None) -> int:
     elif a.cmd == "references":
         if a.action == "show":
             _print(api.references())
+        elif a.action == "baseline":
+            if a.what != "set" or not a.name or not a.from_ts:
+                ap.error("references baseline needs: set <LASER_NM> --from <TIMESTAMP>")
+            _print(api.references_baseline_set(a.name, a.from_ts))
         else:
             if not a.what:
                 ap.error("references clear needs: correction [LASER@GRATING[@CENTRE_NM]] | background NAME | spot | "
