@@ -3322,9 +3322,9 @@ def test_focus_drift_suspect_and_calibration_refocus():
                  "acquire": {"center_cm1": 520.7, "exposure_s": 0.5},
                  "calibration": {"adjust": "ls6t", "repeats": 3, "refocus": True}}
     v = F.validate({"c": cal_study})
-    assert v["ok"], v
+    assert v["c"]["ok"], v
     bad = dict(cal_study, calibration={"adjust": "ls6t", "refocus": "yes"})
-    assert not F.validate({"c": bad})["ok"]
+    assert not F.validate({"c": bad})["c"]["ok"]
     S.ensure(config.active_bridge_dir())
     xcal.clear()
     try:
@@ -3346,10 +3346,13 @@ def test_focus_drift_suspect_and_calibration_refocus():
     y_mc = 100.0 + 300.0 * np.exp(-0.5 * ((x - 512.7) / 4.5) ** 2) + 5000.0 * np.exp(-0.5 * ((x - (-8.0)) / 1.0) ** 2)
     tmp_mc.write_text("\n".join(f"{xi:.4f}\t{yi:.4f}" for xi, yi in zip(x, y_mc)))
     old_res = store.read("resolution.json")
+    old_cref = store.read(A.CHECK_REF)
     old_log_p = config.home() / A.LASER_LOG
     old_log_txt = old_log_p.read_text(encoding="utf-8") if old_log_p.exists() else None
     try:
         store.write("resolution.json", {"532@1200@x100@h100": {"fwhm_cm1": 4.0, "counts_per_s": 1000.0}})
+        store.write(A.CHECK_REF, {A._check_ref_key(532.0, 1200.0, "x100", 100, 260.0): {
+            "laser_line_cm1": 0.0, "time": "2026-11-28T00:00:00"}})
         import json as _j
         old_log_p.write_text(_j.dumps({"verdict": "healthy", "laser_nm": 532.0, "grating": 1200.0,
                                        "si_counts_per_s": 1000.0, "objective": "x100", "filter": None,
@@ -3367,6 +3370,10 @@ def test_focus_drift_suspect_and_calibration_refocus():
         tmp_mc.unlink(missing_ok=True)
         if old_res is not None:
             store.write("resolution.json", old_res)
+        if old_cref is not None:
+            store.write(A.CHECK_REF, old_cref)
+        else:
+            store.write(A.CHECK_REF, {})
         if old_log_txt is not None:
             old_log_p.write_text(old_log_txt, encoding="utf-8")
         else:
@@ -3386,10 +3393,8 @@ def test_settling_progress_stage(monkeypatch):
     import labspec_translator.studies as ST
     monkeypatch.setattr(ST, "_progress", _spy)
     S.ensure(config.active_bridge_dir())
-    p = P.load()
-    # force a tiny hold_open_s so _hold_on emits stage='settling'
-    monkeypatch.setattr(RC.plan, "hold_open_s", lambda *a, **kw: 0.1)
-    monkeypatch.setattr(RC.plan, "hold_shutter", lambda *a, **kw: True)
+    # force a tiny warmup_s so settling runs before measuring without needing a shutter motor
+    monkeypatch.setattr(ST, "warmup_s", lambda *a, **kw: 0.1)
     run_inline({"s": {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
                       "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}})
     assert "settling" in stages and "measuring" in stages, stages
@@ -3410,8 +3415,7 @@ def test_calibration_precheck_refocus_retry_and_order(monkeypatch):
         return orig_progress(sd, **kw)
     monkeypatch.setattr(RC, "_progress", _spy)
     monkeypatch.setattr(ST, "_progress", _spy)
-    monkeypatch.setattr(RC.plan, "hold_open_s", lambda *a, **kw: 0.1)
-    monkeypatch.setattr(RC.plan, "hold_shutter", lambda *a, **kw: True)
+    monkeypatch.setattr(ST, "warmup_s", lambda *a, **kw: 0.1)
     S.ensure(config.active_bridge_dir())
     xcal.clear()
     try:
