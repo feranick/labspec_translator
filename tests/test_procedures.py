@@ -3801,4 +3801,20 @@ def test_landing_threshold_capped_and_calibration_relative_to_the_laser_line():
     assert rel and rel["sd_relative_cm1"] < 0.7 * rel["sd_absolute_cm1"], rp
     assert rp["sd_cm1"] < 0.2 and c["calibration"].get("zero_mode") in ("absolute", None), rp
     assert abs(rp["median_cm1"]) < 0.3, rp
+    assert "relative_not_used_because" not in rp
+    # no landing scatter: relative is not tighter, and the result says why (with both SDs)
+    (bdir / "sim_laser_line").write_text("1")
+    (bdir / "sim_landing").write_text("0")
+    sim._landing_n = 0
+    try:
+        c2 = run_inline({"c": cal})["studies"]["c"]
+    finally:
+        (bdir / "sim_landing").unlink(missing_ok=True)
+        (bdir / "sim_laser_line").unlink(missing_ok=True)
+    why = c2["calibration"]["repeats"].get("relative_not_used_because") or ""
+    assert "not tight enough" in why and "ratio" in why or "not less than on their own" in why, why
+    # no laser line in the window: said too
+    c3 = run_inline({"c": dict(cal, acquire={"center_cm1": 520.7, "exposure_s": 1})})["studies"]["c"]
+    assert "laser line" in (c3["calibration"]["repeats"].get("relative_not_used_because") or ""), \
+        c3["calibration"]["repeats"]
     xcal.clear()

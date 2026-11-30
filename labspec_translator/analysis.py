@@ -2117,19 +2117,32 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
         if anc_why_not:
             anc = None
         rel_ = None
+        # why the repeats were not judged relative to the laser line, said in every case (Nicola, 2026-11-30)
+        rel_why = (f"calibration.anchor is '{amode}'" if amode != "auto" else
+                   (lst or {}).get("why_not") or "too few laser lines" if lst is None or lst.get("offs_eff") is None
+                   else "the laser line crept with the Raman lines (not settled)" if lst.get("creep") else None)
         if amode == "auto" and lst is not None and lst.get("offs_eff") is not None and not lst.get("creep"):
             # judged relative to the laser line when that is clearly tighter (Nicola, 2026-11-30, 532: Si and the
             # laser line moved together, SD 0.294 absolute, Si - laser line 523.96 ... 524.15, SD 0.15); stored as an
             # absolute correction at the laser line's median (zero_mode absolute: later spectra need no laser line)
             cand_ = _R._anchor_repeats(repeats, offs, lines, cal, b)
-            if cand_ and not cand_.get("why_not"):
+            if not cand_ or cand_.get("why_not"):
+                rel_why = (cand_ or {}).get("why_not") or "no laser line to judge against"
+            else:
                 rv_ = [v for v in cand_["relative"] if v is not None]
                 av_ = [o for o in (lst.get("offs_eff") or []) if o is not None]
-                if len(rv_) >= 3 and len(av_) >= 3:
+                if len(rv_) < 3 or len(av_) < 3:
+                    rel_why = f"too few laser lines ({len(rv_)} repeats with one; 3 needed)"
+                else:
                     sr_, sa_ = _robust_sd(rv_), _robust_sd(av_)
                     if sr_ < RELATIVE_GAIN * sa_:
                         rel_ = dict(cand_, sd_relative_cm1=round(sr_, 3), sd_absolute_cm1=round(sa_, 3))
                         stt = cand_["stats"]
+                        rel_why = None
+                    else:
+                        rel_why = (f"not tight enough: relative to the laser line SD {sr_:.3f} cm-1, on their own "
+                                   f"{sa_:.3f} (ratio {sr_ / sa_ if sa_ else float('inf'):.2f}, needs under "
+                                   f"{RELATIVE_GAIN:g}; the farthest repeat left out of both)")
         if anc:
             # 2026-11-25, 637.75 @ 1200: Si 521.41, 520.10, 519.62, 519.82, 519.58 (SD 0.76) but Si - laser line
             # 524.43, 524.44, 524.36, 524.51, 524.42 (SD 0.06): the scatter is the spectrometer's landing, common to
@@ -2154,6 +2167,8 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
                                                                  else 0.0), 3),
                         "sd_cm1": round(sd, 3), "sem_cm1": round(sd / math.sqrt(len(use)), 3),
                         "spectrometer_moved": moved, "outliers": stt["outliers"], "settled": stt["settled"]}
+            if not anc and not rel_ and rel_why:
+                rep_info["relative_not_used_because"] = rel_why
             if anc:
                 rep_info["anchored_to_laser_line"] = {
                     "laser_line_cm1": round(anc["laser_line_cm1"], 3),
