@@ -1668,6 +1668,14 @@ Sub VAcquireInner(cmd, res)
         End If
     End If
     res("t_settle_s") = Secs(Elapsed(tp))                ' pause between spectra (settle_s, when not held)
+    ' held: the shutter really open before the exposure (2026-11-30: a hold carried into the next study read the
+    ' shutter 'Off' with shutter_held 1; the fine focus scan read <= 4 counts at every step)
+    If gHoldOn Then
+        If Not HoldEnsure(cmd, res, "hold_before_acq") Then
+            Fail res, "the held laser shutter reads '" & res("hold_before_acq_label") & "' and could not be opened again"
+            Exit Sub
+        End If
+    End If
     res("spectro_before_acq") = MotorValue(mspec)
     res("grating_before_acq") = MotorValue(mgr)
     res("motors_busy_before_acq") = LabSpec.GetMotorStatus("", 0)
@@ -3137,7 +3145,13 @@ Sub VShutterHold(cmd, res)
             res("open_wait_s") = w
         End If
     Else
-        res("renewed") = 1                  ' still held: the shutter did not move
+        res("renewed") = 1                  ' still held: the shutter did not move ...
+        ' ... unless something closed it in between (2026-11-30: carried into the next study, it read 'Off')
+        If Not HoldEnsure(cmd, res, "hold_renew") Then
+            Fail res, "the held laser shutter reads '" & res("hold_renew_label") & "' and could not be opened again"
+            HoldRelease "error"
+            Exit Sub
+        End If
     End If
     gHoldT0 = Timer
     gHoldMaxS = ParseNum(GetP(cmd, "max_s", "600"))
@@ -3168,6 +3182,38 @@ Sub HoldCheck(res, tag)
         res(tag & "_held") = "no"
     End If
 End Sub
+
+' The hold as asked: ShutterMode manual and the shutter at its hold label; opened again when not, then the laser's
+' settle wait (hold_reopen_wait_s) before the next spectrum. False when it cannot be opened (2026-11-30)
+Function HoldEnsure(cmd, res, tag)
+    Dim md, lab, idx, w
+    HoldEnsure = True
+    If Not gHoldOn Then Exit Function
+    md = LSValue(0, "ShutterMode")
+    lab = MotorLabel(gHoldMotor)
+    If CStr(md) = CStr(LS_SHUTTER_MANUAL) And CStr(lab) = CStr(gHoldLabel) Then Exit Function
+    res(tag & "_was_mode") = md
+    res(tag & "_was_label") = lab
+    On Error Resume Next
+    idx = LS_SHUTTER_MANUAL
+    LabSpec.PutValue 0, "ShutterMode", idx
+    Err.Clear
+    On Error GoTo 0
+    HoldEnsure = ShutterTo(gHoldMotor, True, cmd, res, tag)
+    res(tag & "_reopened") = 1
+    w = ParseNum(GetP(cmd, "hold_reopen_wait_s", "0"))
+    If HoldEnsure And w > 0 Then
+        gBlocking = "shutter_hold" : gBlockingS = w + 5 : Beat "busy", True
+        If Not WaitStoppable(w) Then
+            gBlocking = "" : gBlockingS = 0
+            HoldEnsure = False
+            res(tag & "_label") = "stopped while settling"
+            Exit Function
+        End If
+        gBlocking = "" : gBlockingS = 0
+        res(tag & "_wait_s") = w
+    End If
+End Function
 
 Sub HoldRelease(why)
     Dim m, i

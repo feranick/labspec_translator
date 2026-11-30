@@ -3704,7 +3704,42 @@ def test_28_22_fixes(monkeypatch):
         xcal.clear()
 
 
+def test_focus_scan_dark_says_no_light_and_centres_on_the_current_z():
+    """Nicola, 2026-11-30: a fine scan read <= 4 counts at every step (the held shutter had closed): 'no light', not
+    'no peak'; and after a +4 um move the next scan was still centred on the old focus."""
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    (bdir / "sim_no_light").write_text("1")
+    try:
+        r = run_inline({"f": {"kind": "focus", "sample": {"name": "Si"}, "setup": SETUP}})["studies"]["f"]
+    finally:
+        (bdir / "sim_no_light").unlink()
+    assert r["focus"].get("no_light") and r["unreliable_because"][0].startswith("no light"), r["unreliable_because"]
+    assert "shutter closed or laser off" in r["focus"]["why"]           # said after the one 4x exposure retry
+    st = run_inline({"m": {"kind": "move", "sample": {"name": "Si"}, "move": {"dz_um": 4.0, "snapshot": False}},
+                     "f": {"kind": "focus", "sample": {"name": "Si"}, "setup": SETUP}})
+    f_ = st["studies"]["f"]["focus"]
+    z_after_move = st["studies"]["m"]["move"]["z_um"]
+    assert f_["scan_centre_um"] == pytest.approx(z_after_move, abs=0.05) and "current" in f_["scan_centre_from"], f_
+    assert f_.get("request_focus_before_um") is not None
+    assert F.validate({"f": {"kind": "focus", "sample": {"name": "Si"}, "setup": SETUP,
+                             "focus": {"scan": {"centre": "focus"}}}})["f"]["ok"]
 
 
-
-
+def test_a_held_shutter_found_closed_is_opened_again(tmp_path):
+    """Nicola, 2026-11-30: a hold carried into the next study read the shutter 'Off' (shutter_held 1): the bridge
+    now opens it again, at the hold's renewal and before every held acquisition, and the result says so."""
+    _profile_with_shutter(tmp_path)
+    bdir = config.active_bridge_dir()
+    a = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+         "acquire": {"center_cm1": 520.7, "exposure_s": 0.2, "shutter": "hold"}}
+    (bdir / "sim_hold_found_closed").write_text("renew")
+    st = run_inline({"a": a, "b": dict(a)})
+    b = st["studies"]["b"]
+    assert b["shutter_hold"]["found_closed_and_reopened"] == 1, b["shutter_hold"]
+    assert any("opened it again" in w for w in b["warnings"]), b["warnings"]
+    (bdir / "sim_hold_found_closed").write_text("acq")
+    st = run_inline({"a": a})
+    a_ = st["studies"]["a"]
+    assert a_["shutter_hold"]["found_closed_and_reopened"] == 1 and any("before an acquisition" in w
+                                                                        for w in a_["warnings"]), a_["warnings"]

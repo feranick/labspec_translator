@@ -631,6 +631,7 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
 
 FOCUS_MIN_COUNTS = 300          # per step at the best: below this, warn and retry once at 4x exposure
 FOCUS_MIN_COUNTS_HARD = 100     # per step hard floor: below this even after retry, stay at z0 (do not move Z)
+FOCUS_DARK_COUNTS = 10.0        # the line at most this at every step, and the spectra flat: no light reached the detector
 FOCUS_MIN_MEDIAN_RATIO = 1.5    # best step must be >= 1.5x the scan median (clear single peak) before moving Z
 FOCUS_MIN_CONTRAST_SIGMA = 4.0  # the change with Z must be this many times one step's noise
 
@@ -699,7 +700,7 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
     nm = round(shift_to_nm(line, laser), 4)
     z_settle_s = (_z_settle_override if _z_settle_override is not None
                   else float((prof.get("timing") or {}).get("z_settle_s", 0.3) or 0.0))
-    z_asked, zs, vals, counts, sigmas = [], [], [], [], []
+    z_asked, zs, vals, counts, sigmas, raw_max, sh_labels, dark_lim = [], [], [], [], [], [], [], []
     e_gain = max(float((prof.get("detector") or {}).get("e_per_count", 1.0) or 1.0), 1e-6)
     for i, dz in enumerate(offs):
         target_z = round(float(z0) + float(dz), 3)
@@ -723,6 +724,12 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
         ns = spectra.noise_sigma(y)
         ns = 0.0 if ns is None or not math.isfinite(ns) else ns
         counts.append(round(float(h), 1))
+        # the spectrum's spread (a dark one is flat: bias and noise only, whatever LabSpec's offset)
+        ya_ = np.asarray(y, float)
+        raw_max.append(round(float(np.percentile(ya_, 98) - np.percentile(ya_, 2)), 1) if ya_.size else 0.0)
+        dark_lim.append(max(30.0, 8.0 * ns))
+        if r.get("hold_after_acq_shutter_label") not in (None, ""):
+            sh_labels.append(str(r.get("hold_after_acq_shutter_label")))
         sigmas.append(round(math.sqrt(max(h, 0.0) / e_gain + ns ** 2), 2))
         vals.append(h / float(sc["exposure_s"]))
     zs_a, v = np.array(zs), np.array(vals)
@@ -739,6 +746,24 @@ def focus_scan(ctx: Ctx, study: dict, laser: float, z0: float | None, sd: Path, 
     noise_counts = float(np.median(sigmas)) if sigmas else 0.0
     res["contrast_over_noise"] = round(span_counts / noise_counts, 2) if noise_counts else None
     max_cnt = max(counts or [0])
+    # no light at all (2026-11-30: a held shutter closed between studies; the fine scan read <= 4 counts at every
+    # step, 520 a minute earlier at the same Z): not "no peak", and no longer exposure retried
+    res["spread_counts_per_step"] = raw_max
+    no_light = (bool(raw_max) and max_cnt <= FOCUS_DARK_COUNTS
+                and float(np.median(raw_max)) <= float(np.median(dark_lim)))
+    # dark after the 4x exposure retry (or with nothing to retry): a very weak line looks the same at first
+    if no_light and (_exp_retried or max_cnt <= 0 or float(sc["exposure_s"]) * 4.0 > 10.0):
+        shut_ = next((l_ for l_ in sh_labels if l_.lower() != str((prof.get("shutter") or {}).get("on", "On")).lower()),
+                     None)
+        res.update(no_light=True,
+                   why=(f"no light: the line read at most {max_cnt:.0f} counts at every step and the spectra were "
+                        "flat (shutter closed or laser off? or a far too weak signal: filter, exposure"
+                        + (f" the laser shutter read '{shut_}'" if shut_ else "") + "); kept starting Z"))
+        warnings.append("focus scan: " + res["why"])
+        res["z_now"] = move_z(ctx, z0, "focus scan: back to the start (no light)", focusing=True)
+        res["z_left_at"] = "the starting Z (no light)"
+        write_json(sd / "focus_scan.json", clean(res))
+        return res
     low_cnt = max_cnt < FOCUS_MIN_COUNTS
     too_few = max_cnt < FOCUS_MIN_COUNTS_HARD
     if low_cnt:
@@ -1133,11 +1158,23 @@ def run_focus(name: str, study: dict, ctx: Ctx) -> dict:
     su = _setup(name, study, ctx, warnings, unreliable, checks, 1)
     _progress(sd, stage="focusing")
     z0 = _f(su["after"].get("z_um"))
-    if (study.get("focus") or {}).get("autofocus") == "camera":
-        fs = camera_focus(ctx, study, ctx.z_focus if ctx.z_focus is not None else z0, sd / "focus", warnings)
+    # the scan's centre: where Z is now (Nicola, 2026-11-30: after a move of +4 um the scan was still centred on the
+    # request's focus, 58.9 um); focus.scan.centre 'focus' keeps the request's focus
+    want_c = str(((study.get("focus") or {}).get("scan") or {}).get("centre", "current"))
+    if want_c == "focus" and ctx.z_focus is not None:
+        zc, zc_from = ctx.z_focus, "the request's focus (focus.scan.centre 'focus')"
+    elif z0 is not None:
+        zc, zc_from = z0, "the current Z read back"
     else:
-        fs = focus_scan(ctx, study, su["laser"], ctx.z_focus if ctx.z_focus is not None else z0, sd / "focus",
-                        warnings)
+        zc, zc_from = ctx.z_focus, "the request's focus (Z could not be read)"
+    if (study.get("focus") or {}).get("autofocus") == "camera":
+        fs = camera_focus(ctx, study, zc, sd / "focus", warnings)
+    else:
+        fs = focus_scan(ctx, study, su["laser"], zc, sd / "focus", warnings)
+    fs["scan_centre_um"] = zc
+    fs["scan_centre_from"] = zc_from
+    if ctx.z_focus is not None and zc is not None and abs(float(zc) - float(ctx.z_focus)) > 0.05:
+        fs["request_focus_before_um"] = ctx.z_focus
     if fs.get("found") and fs.get("method") == "camera":
         ctx.z_focus = fs["z_um"]
         _focus_here(ctx)
@@ -1152,7 +1189,7 @@ def run_focus(name: str, study: dict, ctx: Ctx) -> dict:
             fs["axial_resolution"] = {"key": k, "fwhm_um": fs["axial_fwhm_um"],
                                       "baseline_um": rec["baseline"].get("fwhm_um"), "measurements": rec["n"]}
     else:
-        unreliable.append(f"no clear focus: {fs.get('why')}")
+        unreliable.append(fs["why"] if fs.get("no_light") else f"no clear focus: {fs.get('why')}")
     result = study_envelope(
         "focus", study, ctx, t_start,
         reliable=fs.get("found", False) and not unreliable,

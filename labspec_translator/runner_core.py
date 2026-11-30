@@ -335,6 +335,11 @@ class Ctx:
             if self.holding:
                 params.setdefault("settle_s", 0.0)       # the shutter is held open: no pause needed
                 params["held_expected"] = 1              # the bridge reads the hold back after it, or says it is gone
+                # the bridge opens a held shutter found closed before the exposure, then waits the laser's settle
+                # (2026-11-30: a hold carried into the next study read 'Off'; the fine scan read <= 4 counts)
+                for k_, v_ in shutter_args(self.prof).items():
+                    params.setdefault(k_, v_)
+                params.setdefault("hold_reopen_wait_s", self._reopen_wait_s())
             # a pause after the previous spectrum (TESTING T3.21: the spectra after the first in a request were
             # shifted and broadened)
             params.setdefault("settle_s", plan.settle_s(self.prof, self.optics[0]))
@@ -376,6 +381,15 @@ class Ctx:
                                                        "hold_after_acq_shutter_label", "max_counts")
                             if r.get(k) not in (None, ""))
                   + (f" error={r.get('error')}" if r.get("error") else ""))
+        for tag_ in ("hold_before_acq", "hold_renew"):
+            if r.get(f"{tag_}_reopened") not in (None, "", 0, "0"):
+                self.hold_log.append({"reopened": True, "found_closed": True,
+                                      "previous_release": f"the held shutter read '{r.get(f'{tag_}_was_label')}' "
+                                                          f"(ShutterMode {r.get(f'{tag_}_was_mode')}) "
+                                                          + ("before an acquisition" if tag_ == "hold_before_acq"
+                                                             else "when the hold was carried into this study"),
+                                      "reopened_label": r.get(f"{tag_}_label"),
+                                      "settle_wait_s": _f(r.get(f"{tag_}_wait_s"))})
         if self.holding and (verb not in HOLD_VERBS or laser_off or (verb == "shutter_hold" and params.get("state") == "off")):
             self.holding = False                 # the bridge let it go (bridge_main.vbs, LaserGuard)
             self.hold_log.append({"released": True, "by": verb})
@@ -430,6 +444,14 @@ class Ctx:
         if self.holding and LASER_MAY_BE_ON not in msg:
             return LASER_MAY_BE_ON + " " + msg
         return msg
+
+    def _reopen_wait_s(self) -> float:
+        """The laser's settle after a held shutter is opened again (its hold open wait)."""
+        try:
+            return float(plan.hold_open_s(self.prof, self.optics[0] if self.optics else None,
+                                          getattr(self, "study_kind", None)))
+        except (KeyError, TypeError, ValueError):
+            return 0.0
 
     def _hold_on(self) -> None:
         """The laser shutter held open (ShutterMode manual) before this study's next acquisition, as HORIBA's
@@ -1054,9 +1076,11 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
     if ctx.holding:
         if ctx.hold_wanted:
             # held from the previous study (same laser): this study's own time limit for it
-            r_ = ctx.call("shutter_hold", timeout_s=30, state="on", max_s=ctx.hold_max_s, idle_s=ctx.hold_idle_s,
-                          **motor_args(ctx.prof))
-            if str(r_.get("renewed", "1")) == "1" or not r_.get("ok"):
+            r_ = ctx.call("shutter_hold", timeout_s=60 + ctx._reopen_wait_s(), state="on", max_s=ctx.hold_max_s,
+                          idle_s=ctx.hold_idle_s, hold_reopen_wait_s=ctx._reopen_wait_s(), **motor_args(ctx.prof))
+            if r_.get("hold_renew_reopened") not in (None, "", 0, "0"):
+                pass                             # found closed and opened again: said by Ctx.call (hold_log)
+            elif str(r_.get("renewed", "1")) == "1" or not r_.get("ok"):
                 ctx.hold_log.append({"continued": True, "from_previous_study": True, "ok": bool(r_.get("ok"))})
             else:
                 # the bridge had let it go in between (no command for idle_s while the previous study was analysed,
@@ -1089,12 +1113,18 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
         if ctx.hold_log:
             holds = [h for h in ctx.hold_log if "held" in h]
             for h in ctx.hold_log:
-                if h.get("reopened"):
+                if h.get("found_closed"):
+                    res.setdefault("warnings", []).append(
+                        f"{h.get('previous_release')}: the bridge opened it again"
+                        + (f" and let the laser settle {h['settle_wait_s']:g} s" if h.get("settle_wait_s") else "")
+                        + " (a mode hop is possible: see the laser line)")
+                elif h.get("reopened"):
                     res.setdefault("warnings", []).append(
                         f"the shutter hold from the previous study had been released by the bridge "
                         f"({h.get('previous_release')}): the shutter closed and opened again before this study (a mode "
                         "hop is possible: see the laser line)")
             res["shutter_hold"] = {"held": bool(holds) or any(h.get("continued") for h in ctx.hold_log),
+                                   "found_closed_and_reopened": sum(1 for h in ctx.hold_log if h.get("found_closed")),
                                    "times_held": len(holds),
                                    "continued_from_previous_study": any(h.get("continued") for h in ctx.hold_log),
                                    "kept_for_next_study": any(h.get("kept_for_next_study") for h in ctx.hold_log),

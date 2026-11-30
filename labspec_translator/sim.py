@@ -291,7 +291,15 @@ class SimLabSpec:
         motor = p.get("m_laser_shutter", "")
         if motor not in self.m:
             return {"ok": 0, "error": "shutter_hold needs the laser shutter's motor (m_laser_shutter)"}
-        if getattr(self, "held", False):         # already held: the bridge only renews its time limit
+        if getattr(self, "held", False):         # already held: the bridge only renews its time limit ...
+            fc = self.dir / "sim_hold_found_closed"
+            if fc.exists() and fc.read_text().strip() in ("", "renew"):
+                # ... and opens it again when something closed it (bridge HoldEnsure; 2026-11-30)
+                fc.unlink()
+                return {"held": 1, "renewed": 1, "hold_renew_was_label": "Off", "hold_renew_was_mode": 1,
+                        "hold_renew_reopened": 1, "hold_renew_label": "On",
+                        **({"hold_renew_wait_s": float(p["hold_reopen_wait_s"])}
+                           if float(p.get("hold_reopen_wait_s", 0) or 0) > 0 else {})}
             return {"held": 1, "renewed": 1}
         old = self.m[motor]["i"]
         lab = self._shutter_to(motor, True, p)
@@ -1122,6 +1130,8 @@ class SimLabSpec:
             holds = (self.dir / "sim_acq_holds").exists()
             if (self.dir / "sim_shutter_ignored").exists():     # it reads Off, but the beam still passes
                 laser_off = False
+        if (self.dir / "sim_no_light").exists():                # no light reaches the detector (shutter closed, laser off)
+            laser_off = True
         exp = float(p.get("exposure_s", 1.0))
         # LabSpec's AutoExposure (sim_autoexposure): the bridge switches it off for a fixed exposure, unless it
         # cannot (sim_ae_sticky): then LabSpec uses its own exposure
@@ -1241,10 +1251,20 @@ class SimLabSpec:
                    if laser_off_asked else {}),
                 **({"spectro_asked_nm": f_nm, "spectro_nm": f_nm} if abs(t_nm - f_nm) < 1e-9 else {}),
                 "spectro_after_data": round(self._placed_centre(f_nm, t_nm), 4),
+                **self._hold_ensure_sim(p),
                 **({"hold_after_acq_held": "yes", "hold_after_acq_shutter_mode": 1, "hold_after_acq_shutter_label": "On"}
                    if getattr(self, "held", False) else
                    {"hold_after_acq_held": "not held", "hold_after_acq_last_release": getattr(self, "hold_last_why", "")}
                    if str(p.get("held_expected", "0")) == "1" else {})}
+
+    def _hold_ensure_sim(self, p) -> dict:
+        """The bridge's HoldEnsure before an acquisition: a held shutter found closed (sim_hold_found_closed 'acq')."""
+        fc = self.dir / "sim_hold_found_closed"
+        if not getattr(self, "held", False) or not fc.exists() or fc.read_text().strip() != "acq":
+            return {}
+        fc.unlink()
+        return {"hold_before_acq_was_label": "Off", "hold_before_acq_was_mode": 1, "hold_before_acq_reopened": 1,
+                "hold_before_acq_label": "On"}
 
     def _placed_centre(self, from_nm: float, to_nm: float) -> float:
         """Where the spectrometer is after an acquisition: From for one window; for a range LabSpec places the window

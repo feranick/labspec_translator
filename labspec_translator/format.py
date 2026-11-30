@@ -24,7 +24,7 @@ MOVE_KEYS = {"x_um", "y_um", "to_um", "dz_um", "stay", "snapshot", "travel", "fo
 SPOT_KEYS = {"method", "feature_um", "refine", "range_um", "step_um", "line_cm1", "window_cm1", "exposure_s",
              "acq_exposure_s", "remember"}
 SPOT_METHODS = ("auto", "shutter", "acquisition", "raman")
-SCAN_KEYS = {"range_um", "step_um", "line_cm1", "window_cm1", "exposure_s", "from_below"}
+SCAN_KEYS = {"range_um", "step_um", "line_cm1", "window_cm1", "exposure_s", "from_below", "centre"}
 ALIGN_KEYS = {"guided", "focus_guide"}
 GUIDE_KEYS = {"instruction", "mode", "target", "line_cm1", "center_cm1", "window_cm1", "exposure_s", "max_s",
               "stable_n", "drop_frac"}
@@ -1034,6 +1034,8 @@ def _validate_scan(sc: dict, prof: dict, errors: list):
         if v is not None and (not _num(v) or not lo <= v <= hi):
             errors.append(f"focus.scan.{k}: between {lo:g} and {hi:g}"
                           + (" (2 x limits.max_dz_um)" if k == "range_um" else ""))
+    if sc.get("centre") is not None and sc["centre"] not in ("current", "focus"):
+        errors.append("focus.scan.centre: 'current' (the Z now, default) or 'focus' (the request's focus)")
     if sc.get("line_cm1") is not None and not _num(sc["line_cm1"]):
         errors.append("focus.scan.line_cm1: a number (cm-1)")
     if sc.get("from_below") is not None:
