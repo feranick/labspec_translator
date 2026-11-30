@@ -466,12 +466,35 @@ def clearance_store(new: dict | None = None) -> dict:
     return store.read("objective_clearance.json") or {}
 
 
-def clearance_um(objective) -> float | None:
+def clearance_um(objective, prof: dict | None = None) -> float | None:
+    """The objective's clearance at focus: measured (`ls6t instrument clearance`) first, else the profile's
+    objectives_clearance_um (a person's value, e.g. judged by eye), matched by name or magnification."""
     if objective is None:
         return None
     rec = clearance_store().get(str(objective))
     try:
-        return float(rec["clearance_um"]) if rec and rec.get("clearance_um") else None
+        if rec and rec.get("clearance_um"):
+            return float(rec["clearance_um"])
+    except (TypeError, ValueError):
+        pass
+    pc = (prof or {}).get("objectives_clearance_um") or {}
+    v = pc.get(str(objective))
+    if v is None:
+        mag = objective_mag(objective)
+        v = next((v_ for k_, v_ in pc.items() if mag is not None and objective_mag(k_) == mag), None)
+    try:
+        return float(v) if v else None
+    except (TypeError, ValueError):
+        return None
+
+
+def z_travel_cap_um(prof: dict, objective) -> float | None:
+    """limits.z_travel_um_by_objective for this objective's magnification (x100: 100 um), or None."""
+    caps = (prof.get("limits") or {}).get("z_travel_um_by_objective") or {}
+    mag = objective_mag(objective) if objective is not None else 100
+    v = caps.get(str(mag)) if mag is not None else None
+    try:
+        return float(v) if v not in (None, "") else None
     except (TypeError, ValueError):
         return None
 
@@ -557,7 +580,13 @@ def z_limits(prof: dict, objective, purpose: str | None = None) -> dict:
     toward = min(max_dz, frac * wd) if wd else min(max_dz, frac * WD_BY_MAG_UM[100])
     toward_from = "working distance"
     # the clearance measured with this objective on a flat sample can only make it smaller
-    cl = clearance_um(objective)
+    cl = clearance_um(objective, prof)
+    cap = z_travel_cap_um(prof, objective)
+    if cap is not None:
+        # +-cap around the focus for this magnification, whatever the purpose (Nicola, 2026-11-30: x100, 100 um)
+        away = min(away, cap)
+        if cap < toward:
+            toward, toward_from = cap, f"limits.z_travel_um_by_objective ({cap:g} um)"
     if cl:
         cfrac = float(lim.get("clearance_fraction", CLEARANCE_FRACTION))
         if cfrac * cl < toward:
@@ -567,7 +596,7 @@ def z_limits(prof: dict, objective, purpose: str | None = None) -> dict:
     mag = objective_mag(objective) if objective is not None else 100
     valid = fv.get(str(mag)) if mag is not None else fv.get("100")
     return {"objective": objective, "purpose": purpose, "working_distance_um": wd, "toward_um": round(toward, 1),
-            "toward_from": toward_from, "clearance_um": cl,
+            "toward_from": toward_from, "clearance_um": cl, "travel_cap_um": cap,
             "away_um": away, "toward_sign": sign if known else None,
             "focus_valid_xy_um": float(valid) if valid is not None else None}
 
@@ -681,7 +710,9 @@ def z_check(zl: dict, dz: float) -> str | None:
         return (f"{dz:+g} µm from the focus is toward the sample by {abs(dz):g} µm: above {zl['toward_um']:g} µm for "
                 f"{obj} (working distance ~{zl['working_distance_um']:g} µm; limits.{key})")
     if dz * s < 0 and abs(dz) > zl["away_um"]:
-        return f"{dz:+g} µm from the focus, away from the sample: above limits.max_dz_um = {zl['away_um']:g} µm"
+        return (f"{dz:+g} µm from the focus, away from the sample: above {zl['away_um']:g} µm ("
+                + (f"limits.z_travel_um_by_objective for {obj}" if zl.get("travel_cap_um") is not None
+                   and zl["away_um"] <= zl["travel_cap_um"] else "limits.max_dz_um") + ")")
     return None
 
 
@@ -886,6 +917,60 @@ def marked_setup_steps(study: dict, prof: dict, current: dict | None) -> list[di
     return out
 
 
+MOVE_TIMES = "move_times.json"
+MOVE_TIMES_KEEP = 5
+
+
+def _pos_key(v) -> str:
+    try:
+        return f"{float(v):g}"
+    except (TypeError, ValueError):
+        return str(v)
+
+
+def note_move_time(role, from_v, to_v, seconds) -> None:
+    """A set-up move's measured duration, per motor and direction (Nicola, 2026-11-30: the hole back to 100 took
+    3.7-4.1 s, to 300 1.2-1.6 s, against a fixed 2 s): the last MOVE_TIMES_KEEP kept, their median used by
+    setup_parts. The objective (a person turns it) is not learned."""
+    if not role or role == "objective" or seconds in (None, "") or from_v in (None, ""):
+        return
+    try:
+        from . import store
+        d = store.read(MOVE_TIMES) or {}
+        k = f"{role}:{_pos_key(from_v)}->{_pos_key(to_v)}"
+        d[k] = ([float(x) for x in d.get(k) or []] + [round(float(seconds), 2)])[-MOVE_TIMES_KEEP:]
+        store.write(MOVE_TIMES, d)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def learned_move_s(role, from_v, to_v) -> float | None:
+    if from_v in (None, ""):
+        return None
+    try:
+        from . import store
+        v = (store.read(MOVE_TIMES) or {}).get(f"{role}:{_pos_key(from_v)}->{_pos_key(to_v)}")
+    except (OSError, ValueError):
+        return None
+    return round(float(np.median(v)), 2) if v else None
+
+
+SLOW_MOVE_FACTOR = 2.0
+
+
+def slow_move(role, from_v, to_v, seconds) -> str | None:
+    """A set-up move that took more than SLOW_MOVE_FACTOR x the median of its recent ones (Nicola, 2026-11-30), or
+    None (none learned yet, or within it)."""
+    med = learned_move_s(role, from_v, to_v)
+    try:
+        sec = float(seconds)
+    except (TypeError, ValueError):
+        return None
+    if med and sec > SLOW_MOVE_FACTOR * med and sec - med > 1.0:
+        return f"took {sec:.1f} s, more than {SLOW_MOVE_FACTOR:g} x its usual {med:.1f} s (the median of its recent moves)"
+    return None
+
+
 def setup_parts(study: dict, prof: dict, current: dict | None = None) -> dict:
     """The set-up time by part (s), from the profile's timing: each motor the study sets (an upper value: LabSpec
     skips one already in place), the objective (on a manual turret, the operator's time to turn it), and the
@@ -893,14 +978,23 @@ def setup_parts(study: dict, prof: dict, current: dict | None = None) -> dict:
     run a minute, filter ~1 s, pinhole 2-6 s, slit 2-3 s: set timing.* to them (ls6t profile set)."""
     t = prof["timing"]
     out = {"commands": round(t["command_s"] * 2, 2)}
-    grating_s = float(t["grating_s"]) + float(t.get("grating_settle_s", 15.0) or 0.0)
+    grating_s = float(t["grating_s"]) + float(t.get("grating_settle_s", 3.0) or 0.0)
     cost = {"laser_nm": ("laser", t["laser_s"]), "grating": ("grating", grating_s),
             "objective": ("objective", t["objective_s"]), "filter": ("filter", t["move_s"]),
             "hole_um": ("hole", t["move_s"]), "slit_um": ("slit", t["move_s"]),
             "laser_pol": ("laser_pol", t["move_s"]), "raman_pol": ("raman_pol", t["move_s"])}
     for st in setup_steps(study, prof):
         name, sec = cost.get(st.get("role"), (st.get("role"), t["move_s"]))
+        if not already_set(st, current) and current and st.get("role") != "objective":
+            # measured for this motor and direction, when ls6t has made this move before
+            lm_ = learned_move_s(st.get("role"), current.get(st.get("role")), st.get("value"))
+            if lm_ is not None:
+                sec = lm_
         out[name] = 0.0 if already_set(st, current) else sec
+        if st.get("role") == "grating" and out[name] > 0:
+            # LabSpec's first spectrometer move after a grating change (~53 s on the XploRA, 30 Nov), inside the
+            # first spectrum's landing
+            out["spectrometer_after_grating"] = float(t.get("spectro_after_grating_s", 53.0) or 0.0)
     return out
 
 

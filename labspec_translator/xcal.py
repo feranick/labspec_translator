@@ -169,7 +169,7 @@ def store(laser_nm, grating, a: float, b: float, reference: str, lines: list, re
           centre_nm=None, laser_line_cm1=None, laser_line_fwhm_cm1=None, placement: str | None = None,
           pool: str = "per_centre", repeats: dict | None = None, range_cm1=None,
           cm1_per_px: float | None = None, zero_mode: str | None = None, shutter: str | None = None,
-          hole_um=None, objective=None, setup: dict | None = None) -> dict:
+          hole_um=None, objective=None, setup: dict | None = None, labspec_params: dict | None = None) -> dict:
     """Keeps the correction per window centre (2026-11-24: two Si calibrations a minute apart, in two windows, gave
     -0.72 and -2.40 cm-1: each had overwritten the other)."""
     d = load()
@@ -188,6 +188,10 @@ def store(laser_nm, grating, a: float, b: float, reference: str, lines: list, re
         rec["hole_um"] = float(hole_um)       # the confocal hole and the objective it was measured with: Si moves
     if objective:                             # 0.5-0.7 cm-1 between holes 100 and 300 (Nicola, 2026-11-27)
         rec["objective"] = str(objective)
+    if labspec_params:
+        # LabSpec's own calibration for this grating when this was measured (AF, BF, ...): a later difference means
+        # LabSpec was recalibrated since, and the correction is stale (Nicola, 2026-11-30)
+        rec["labspec_params"] = dict(labspec_params)
     if shutter:
         rec["shutter"] = shutter              # 'held' (the laser settled) or 'auto' (cycling): for the drift learning
     if zero_mode:

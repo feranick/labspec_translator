@@ -500,6 +500,11 @@ Sub VStatus(cmd, res)
     res("x_um") = MotorValue(GetP(cmd, "m_x", "X"))
     res("y_um") = MotorValue(GetP(cmd, "m_y", "Y"))
     res("z_um") = MotorValue(GetP(cmd, "m_z", "Z"))
+    ' the stage's absolute position (LabSpec's motor table lists Xabs / Yabs), whatever its "XY coordinates: Relative /
+    ' Absolute" setting makes X / Y show (2026-11-30: -809.4, 84.0 in the morning, -16.8, 5.5 after a restart, Relative)
+    res("x_abs_um") = MotorValue(GetP(cmd, "m_x_abs", "Xabs"))
+    res("y_abs_um") = MotorValue(GetP(cmd, "m_y_abs", "Yabs"))
+    res("xy_coordinates_raw") = LSValue(0, "XYAbsRel")
     res("exposure_s") = LSValue(0, "LabSpecExposureTime")
     res("accumulations") = LSValue(0, "LabSpecAccumulation")
     res("auto_exposure") = TplGet("AutoExposure", res, "ae_status")
@@ -587,6 +592,25 @@ Sub VRunVbs(cmd, res)
     res("seconds") = Secs(Elapsed(t0))
     res("path") = path
     BeatNow
+End Sub
+
+' LabSpec's AutoCalibration status, read only (its help: GET_AUTOCALIB_STATUS = 1, without AUTOCALIB_MESSAGE): the
+' code and LabSpec's status text (Nicola, 2026-11-30: last run 23 Nov, EXPIRED, offset shift 44). Nothing runs: the
+' mode is the literal 1 (no value from the command reaches it), the one VAutoCal polls with during a run; starting
+' (0, 2) is VAutoCal's alone, behind the profile and the operator's Yes
+Sub VAutoCalStatus(cmd, res)
+    Dim st, ret
+    st = ""
+    On Error Resume Next
+    ret = LabSpec.AutoCalibration(1, st)
+    If Err.Number <> 0 Then
+        Fail res, ErrText("AutoCalibration (status)")
+        Err.Clear
+        Exit Sub
+    End If
+    On Error GoTo 0
+    res("code") = ret
+    res("status") = CStr(st)
 End Sub
 
 '' LabSpec's own AutoCalibration routine, called directly (LabSpec's help, VBS: AutoCalibration(Mode, Status):
@@ -3198,6 +3222,11 @@ Function HoldEnsure(cmd, res, tag)
     If CStr(md) = CStr(LS_SHUTTER_MANUAL) And CStr(lab) = CStr(gHoldLabel) Then Exit Function
     res(tag & "_was_mode") = md
     res(tag & "_was_label") = lab
+    ' how long the hold had been in place and how long nothing had come (Nicola, 2026-11-30: closures at ~11:20 with
+    ' nobody at the instrument, and at 14:49 after a door test): logged with every one found
+    res(tag & "_hold_age_s") = Secs(Elapsed(gHoldT0))
+    res(tag & "_since_last_cmd_s") = Secs(Elapsed(gLastCmdEnd))
+    If gLastAcqEnd >= 0 Then res(tag & "_since_last_acq_s") = Secs(Elapsed(gLastAcqEnd))
     On Error Resume Next
     idx = LS_SHUTTER_MANUAL
     LabSpec.PutValue 0, "ShutterMode", idx
@@ -3421,6 +3450,7 @@ Sub HandleFile(path)
             Case "calib_params": VCalibParams cmd, res
             Case "run_vbs": VRunVbs cmd, res
             Case "autocal": VAutoCal cmd, res
+            Case "autocal_status": VAutoCalStatus cmd, res
             Case "map_native": VMapNative cmd, res
             Case "config": VConfig cmd, res
             Case "last_error": res("info") = LabSpecError()

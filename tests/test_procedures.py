@@ -2330,17 +2330,18 @@ def test_landing_threshold_reads_the_profile_and_one_step_cannot_hide_itself():
     """Nicola, 2026-11-25 (.25.15 at 1200): the threshold came from "this calibration's repeats" though the profile
     held still/moved values; and the laser line's SD (0.35) from 5 repeats with the step in them hid the step
     (repeat 2: laser line -0.59, Si -0.80, not followed). Now: laser_line_sd_cm1 (profile or learned), else the
-    profile's still_sd_cm1 standing in, else the repeats' MAD."""
+    profile's still_sd_cm1 standing in (until .30.6), else the repeats' MAD."""
     import labspec_translator.runner as R
     from labspec_translator import store
     store.write("spectro_repeatability.json", {})
     prof = P.load()
     prof["spectrometer"]["repeatability"] = {"637.75@1200": {"still_sd_cm1": 0.15, "moved_sd_cm1": 0.25}}
     th = R.landing_threshold(prof, 637.75, 1200)
-    assert "still_sd_cm1" in th["from"] and th["threshold_cm1"] == 0.5
+    # still_sd_cm1 no longer stands in (Nicola, 2026-11-30: an inflated 0.45 gave 1.35 cm-1): the default 0.2
+    assert th["from"] == "default" and th["threshold_cm1"] == 0.6, th
     # a value learned before .25.18 (all repeats, steps included: 0.353) is not used
     store.write("spectro_repeatability.json", {"637.75@1200": {"laser_line_sd_cm1": 0.353}})
-    assert "still_sd_cm1" in R.landing_threshold(prof, 637.75, 1200)["from"]
+    assert R.landing_threshold(prof, 637.75, 1200)["from"] == "default"
     R.learn_laser_line_sd(637.75, 1200, "centred", 0.12, "a series (the spectrometer still)")
     th = R.landing_threshold(prof, 637.75, 1200)
     assert th["laser_line_sd_used_cm1"] == 0.12 and "measured" in th["from"]
@@ -3588,16 +3589,17 @@ def test_part1_28_15_fixes(monkeypatch):
 
 
 def test_grating_settle_and_spectro_approach_breakdown():
-    """2026.11.28.17: move_extra passes post_settle_s from timing.grating_settle_s (default 15 s) for grating moves,
+    """2026.11.28.17: move_extra passes post_settle_s from timing.grating_settle_s (default 3 s since .30.6) for grating moves,
     and bridge_main.vbs + PHASES break down t_spectro_approach_s into readback, call, and wait."""
     import labspec_translator.runner_core as RC
     prof = P.load()
-    assert prof["timing"]["grating_settle_s"] == 15.0
+    assert prof["timing"]["grating_settle_s"] == 3.0
     ex = RC.move_extra(prof, prof["motors"]["grating"])
-    assert ex.get("post_settle_s") == 15.0, ex
+    assert ex.get("post_settle_s") == 3.0, ex
     # plan.setup_parts / plan.estimate includes grating_settle_s when grating changes, 0 when already set
     st_g = {"kind": "spectrum", "setup": {"laser_nm": 532, "grating": 1200}, "acquire": {"center_cm1": 520.7}}
-    assert plan.setup_parts(st_g, prof)["grating"] == pytest.approx(prof["timing"]["grating_s"] + 15.0)
+    assert plan.setup_parts(st_g, prof)["grating"] == pytest.approx(prof["timing"]["grating_s"] + 3.0)
+    assert plan.setup_parts(st_g, prof)["spectrometer_after_grating"] == 53.0     # LabSpec's first move after it
     assert plan.setup_parts(st_g, prof, {"grating": 1200})["grating"] == 0.0
     ex_other = RC.move_extra(prof, prof["motors"]["filter"])
     assert "post_settle_s" not in ex_other, ex_other
@@ -3741,6 +3743,10 @@ def test_a_held_shutter_found_closed_is_opened_again(tmp_path):
     st = run_inline({"a": a, "b": dict(a)})
     b = st["studies"]["b"]
     assert b["shutter_hold"]["found_closed_and_reopened"] == 1, b["shutter_hold"]
+    # each one logged with how long the hold had been in place and how long nothing had come (Nicola, 2026-11-30)
+    lines_ = (config.home() / "shutter_found_closed.jsonl").read_text().splitlines()
+    assert lines_ and json.loads(lines_[-1])["since_last_cmd_s"] == 3.5 and json.loads(lines_[-1])["hold_age_s"] == 12.0
+    assert any("after the previous command" in w for w in b["warnings"]), b["warnings"]
     assert any("opened it again" in w for w in b["warnings"]), b["warnings"]
     (bdir / "sim_hold_found_closed").write_text("acq")
     st = run_inline({"a": a})
@@ -3761,8 +3767,10 @@ def test_double_landing_after_a_grating_return_by_default():
     assert R.grating_landing_pending()
     sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
           "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}
-    run_inline({"s": sp})                       # the grating is already 1800 here: set by the earlier call
+    s_ = run_inline({"s": sp})["studies"]["s"]   # the grating is already 1800 here: set by the earlier call
     assert not R.grating_landing_pending()
+    ph_ = s_["timing"]["acquire_phases_s"]       # the second landing's jog timed on its own (Nicola, 2026-11-30)
+    assert "t_spectro_reland_s" in ph_ and "t_reland_jog_call_s" in ph_ and "t_reland_jog_s" in ph_, ph_
     assert api._move_timing({"seconds": 15.4, "post_settle_s": "15.0"})["post_settle_s"] == 15.0
     # the bridge never skips a double landing when the read-back is already on target
     vbs = (Path(R.__file__).parent / "vbs" / "bridge_main.vbs").read_text(encoding="utf-8")
@@ -3818,3 +3826,138 @@ def test_landing_threshold_capped_and_calibration_relative_to_the_laser_line():
     assert "laser line" in (c3["calibration"]["repeats"].get("relative_not_used_because") or ""), \
         c3["calibration"]["repeats"]
     xcal.clear()
+
+
+def test_z_offsets_refused_after_a_labspec_restart_until_a_focus(monkeypatch):
+    """Nicola, 2026-11-30: after a LabSpec restart Z reads from a new zero. Z offsets wait for a focus found in the new
+    session; a focus study (or autofocus) clears it."""
+    import labspec_translator.runner as R
+    from labspec_translator import bridge as B
+    R.store.write(R.LABSPEC_SESSION, {"started": "2026-11-30 09:00:00", "previous": None, "focus_found": True})
+    monkeypatch.setattr(B, "session_context", lambda: {"labspec_started": "2026-11-30 13:38:00"})
+    S.ensure(config.active_bridge_dir())
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+          "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}, "points": [{"dz_um": 2.0}]}
+    s = run_inline({"s": sp})["studies"]["s"]
+    txt = json.dumps({k: s.get(k) for k in ("why", "unreliable_because", "warnings")})
+    assert "Z offsets" in txt and "refused" in txt, txt[:1500]
+    st = run_inline({"f": {"kind": "focus", "sample": {"name": "Si"}, "setup": SETUP}, "s": sp})
+    assert st["studies"]["f"]["focus"]["found"]
+    s2 = st["studies"]["s"]
+    assert "refused" not in json.dumps(s2.get("unreliable_because")), s2.get("unreliable_because")
+    assert R.labspec_restart_note() is None
+    R.store.write(R.LABSPEC_SESSION, {})
+
+
+def test_set_up_move_times_learned_per_direction():
+    """Nicola, 2026-11-30: the hole back to 100 took 3.7-4.1 s, to 300 1.2-1.6 s, against a fixed 2 s in estimates."""
+    from labspec_translator import store
+    store.write(plan.MOVE_TIMES, {})
+    S.ensure(config.active_bridge_dir())
+    assert api.set_instrument({"hole_um": 100})["ok"]
+    assert api.set_instrument({"hole_um": 300})["ok"]
+    assert api.set_instrument({"hole_um": 100})["ok"]
+    d = store.read(plan.MOVE_TIMES)
+    assert "hole_um:300->100" in d and "hole_um:100->300" in d, d
+    plan.note_move_time("hole_um", 300, 100, 4.0)
+    parts = plan.setup_parts({"kind": "spectrum", "setup": dict(SETUP, hole_um=100)}, P.load(), {"hole_um": 300})
+    assert parts["hole"] == plan.learned_move_s("hole_um", 300, 100), parts
+    store.write(plan.MOVE_TIMES, {})
+
+
+def test_stage_frame_relative_or_absolute_with_every_result():
+    """Nicola, 2026-11-30: LabSpec's "XY coordinates: Relative" showed -16.8, 5.5 in the afternoon for a spot at
+    -809.4, 84.0 in the morning. Every result says in which coordinates its XY are, with the absolute position
+    (Xabs / Yabs) per spectrum; Z's zero resets on a restart, said too."""
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+          "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}
+    s = run_inline({"s": sp})["studies"]["s"]
+    assert s["stage_frame"]["xy_coordinates"] == "absolute", s["stage_frame"]
+    (bdir / "sim_xy_relative").write_text("-792.6,78.5")
+    try:
+        st = run_inline({"s": sp})
+    finally:
+        (bdir / "sim_xy_relative").unlink()
+    s = st["studies"]["s"]
+    fr = s["stage_frame"]
+    assert fr["xy_coordinates"] == "relative" and fr["xy_origin_offset_um"] == [-792.6, 78.5], fr
+    assert "resets on a LabSpec restart" in fr["z_coordinates"]
+    pt = s["spectra"][0]["stage"]
+    assert pt["x_abs_um"] == pytest.approx(pt["x_um"] - 792.6, abs=1e-3), pt
+    start = json.loads((Path(st["request"]) / "start.json").read_text())
+    assert start["stage_frame"]["xy_coordinates"] == "relative"
+
+
+def test_z_travel_cap_per_objective_and_profile_clearance():
+    """Nicola, 2026-11-30: x100_VIS at focus on the Si wafer, the gap a bit under 1 mm by eye: Z travel +-100 um
+    around the focus for x100 whatever limits.max_dz_um says (a person raises the cap to override), and the clearance
+    kept in the profile."""
+    prof = P.load()
+    prof["limits"]["max_dz_um"] = 500.0
+    zl = plan.z_limits(prof, "x100_VIS")
+    assert zl["travel_cap_um"] == 100.0 and zl["away_um"] == 100.0 and zl["toward_um"] <= 100.0, zl
+    assert "z_travel_um_by_objective" in (plan.z_check(dict(zl, toward_sign=1), -150.0) or "")
+    assert plan.z_limits(prof, "x50")["away_um"] == 500.0
+    prof["limits"]["z_travel_um_by_objective"]["100"] = 300.0           # a person overrides
+    assert plan.z_limits(prof, "x100_VIS")["away_um"] == 300.0
+    prof["objectives_clearance_um"] = {"x100_VIS": 900.0}
+    assert plan.clearance_um("x100_VIS", prof) == 900.0 and plan.clearance_um("x100", prof) == 900.0
+    assert plan.z_limits(prof, "x100_VIS")["clearance_um"] == 900.0
+
+
+def test_afternoon_30_nov_fallback_restart_term_slow_move_and_labspec_recalibration(monkeypatch):
+    """Nicola, 2026-11-30 afternoon: (1) the landing threshold fell back to still_sd_cm1 0.45 (1.35 cm-1): the default
+    0.2 now, capped; (3) a correction from before a LabSpec restart gets its own uncertainty term; (8) a set-up move
+    over 2x its median is warned; (9) LabSpec's own calibration is kept with each correction and a later change flags
+    it stale; LabSpec's AutoCalibration status is readable."""
+    import labspec_translator.runner as R
+    from labspec_translator import store, xcal
+    store.write("spectro_repeatability.json", {"785@1200": {"still_sd_cm1": 0.45}})
+    t_ = R.landing_threshold(P.load(), 785, 1200)
+    assert t_["laser_line_sd_used_cm1"] == 0.2 and t_["from"] == "default", t_
+    t2 = R.landing_threshold(P.load(), 785, 1200, fallback_sd=0.45)
+    assert t2["laser_line_sd_used_cm1"] == 0.2 and t2["capped_from_cm1"] == 0.45, t2
+    store.write("spectro_repeatability.json", {})
+    # (8)
+    store.write(plan.MOVE_TIMES, {"hole_um:300->100": [1.4, 1.5, 1.3]})
+    assert plan.slow_move("hole_um", 300, 100, 4.0) and plan.slow_move("hole_um", 300, 100, 1.6) is None
+    store.write(plan.MOVE_TIMES, {})
+    # (9) + (3)
+    xcal.clear()
+    S.ensure(config.active_bridge_dir())
+    cal = {"kind": "calibration", "sample": {"name": "Si"}, "setup": dict(SETUP),
+           "acquire": {"center_cm1": 520.7, "exposure_s": 0.5}, "calibration": {"adjust": "ls6t"},
+           "video": {"before": False}}
+    run_inline({"c": cal})
+    d = xcal.load()
+    rec_ = next(iter(d.values()))
+    assert rec_.get("labspec_params"), rec_
+    for v_ in d.values():                      # as if LabSpec's calibration had been different then
+        v_["labspec_params"] = dict(v_["labspec_params"], **{k_: float(x_) + 1.0 for k_, x_ in v_["labspec_params"].items()
+                                                              if isinstance(x_, (int, float)) and k_ not in ("SpMin", "SpMax")})
+        for e_ in (v_.get("by_centre") or {}).values():
+            e_["labspec_params"] = v_["labspec_params"]
+            e_["time"] = "2026-11-30T09:00:00"
+        v_["time"] = "2026-11-30T09:00:00"
+    xcal._save(d)
+    monkeypatch.setattr(R, "labspec_started_time", lambda: ("2026-11-30 13:38:00", time.mktime(time.strptime(
+        "2026-11-30T13:38:00", "%Y-%m-%dT%H:%M:%S"))), raising=False)
+    import labspec_translator.runner_core as RC
+    monkeypatch.setattr(RC, "labspec_started_time", lambda: ("2026-11-30 13:38:00", time.mktime(time.strptime(
+        "2026-11-30T13:38:00", "%Y-%m-%dT%H:%M:%S"))))
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP), "acquire": {"center_cm1": 520.7,
+                                                                                         "exposure_s": 0.5}}
+    s = run_inline({"s": sp})["studies"]["s"]
+    cu = s["checks"]["zero"]["correction_used"]
+    assert cu.get("labspec_recalibrated_since"), cu
+    assert any("LabSpec was recalibrated" in w for w in s["warnings"])
+    assert (cu.get("expected_uncertainty_parts") or {}).get("labspec_restart") == 1.0, cu
+    xcal.clear()
+    st_ = api.instrument("autocal_status")
+    assert st_["ok"] and "EXPIRED" in st_["status"] and st_["labspec_calibration_unchanged"] is True, st_
+    # the status read takes nothing from the command: mode 1 only (GET_AUTOCALIB_STATUS), never 0 or 2 (a run)
+    vbs = (Path(R.__file__).parent / "vbs" / "bridge_main.vbs").read_text(encoding="utf-8")
+    body = vbs.split("Sub VAutoCalStatus(cmd, res)")[1].split("End Sub")[0]
+    assert "LabSpec.AutoCalibration(1, st)" in body and "GetP(" not in body and body.count("AutoCalibration(") == 1

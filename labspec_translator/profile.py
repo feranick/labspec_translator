@@ -54,6 +54,10 @@ DEFAULT_PROFILE: dict = {
                  "1800": {"window_nm": 26.0}, "2400": {"window_nm": 19.5}},
     "filters": {"100%": 100.0, "50%": 50.0, "25%": 25.0, "10%": 10.0, "1%": 1.0, "0.1%": 0.1},
     "objectives": ["x10", "x50", "x100"],
+    # the gap between the objective and a flat sample at focus, as a person measured or judged it (µm), per objective
+    # (Nicola, 2026-11-30: x100_VIS on the Si wafer, a bit under 1 mm by eye): the toward limit never uses more than
+    # limits.clearance_fraction of it; `ls6t instrument clearance` measures it (that measurement comes first)
+    "objectives_clearance_um": {},
     "manual_objective": True,      # LabSpec asks the operator to turn the turret
     # after ls6t's own question, the move is sent with MOTOR_NO_MESSAGE so LabSpec does not ask again (false: it does)
     "suppress_labspec_prompt": True,
@@ -73,12 +77,15 @@ DEFAULT_PROFILE: dict = {
               "retract_for_objective_change": False},     # lower the stage by limits.retract_um before a lens change
     "limits": {"max_xy_um": 5000.0,          # farthest a study may move from the home spot (the distance, not per axis)
                "max_dz_um": 100.0,           # farthest from the operator's focus (Z is always relative)
+               # Z travel around the focus per magnification, both ways and for every purpose but the opt-in retracts
+               # (Nicola, 2026-11-30: x100, +-100 um); a person raises it to override (ls6t profile set)
+               "z_travel_um_by_objective": {"100": 100.0},
                "max_exposure_s": 600.0, "max_accumulations": 500, "max_points": 10000,
                "max_minutes": 480.0, "max_filter_pct": 100.0, "sensitive_max_filter_pct": 10.0,
                "max_laser_on_s": 60.0},     # longest the laser may be left on for viewing (instrument laser_on)
     # measured on the XploRA (2026-11-21): laser 1.6-2.8 s, grating 0.1-0.3 s (5 s kept: whether the turret turns
     # then is still to see, TESTING T3.16), filter ~1 s, pinhole 2-6 s, slit 2-3 s; the objective: the operator
-    "timing": {"acquire_settle_s": 0.0, "status_before_each": False, "held_overhead_s": 1.0, "command_s": 0.3, "move_s": 2.0, "laser_s": 3.0, "grating_s": 5.0, "grating_settle_s": 15.0, "objective_s": 20.0,
+    "timing": {"acquire_settle_s": 0.0, "status_before_each": False, "held_overhead_s": 1.0, "command_s": 0.3, "move_s": 2.0, "laser_s": 3.0, "grating_s": 5.0, "grating_settle_s": 3.0, "spectro_after_grating_s": 53.0, "objective_s": 20.0,
                "xy_um_per_s": 2000.0, "xy_settle_s": 0.3, "z_settle_s": 0.3, "autofocus_s": 10.0, "readout_s": 0.5,
                "window_move_s": 2.0},
     # video snapshots: where the beam really is relative to LabSpec's laser position (µm, measured: TESTING T5b),

@@ -377,7 +377,7 @@ class Bridge:
                 d["ok"] = d.get("ok") == "1"
                 if verb == "status":
                     # normalize numeric motor read-backs ('300', '500 µm', '1200', '637.75') to int/float
-                    for k_ in ("hole_um", "slit_um", "grating", "laser_nm"):
+                    for k_ in ("hole_um", "slit_um", "grating", "laser_nm", "x_abs_um", "y_abs_um"):
                         if d.get(k_) not in (None, ""):
                             d[k_] = num_val(d[k_])
                 d["seconds"] = round(time.monotonic() - t0, 3)

@@ -252,6 +252,8 @@ class Ctx:
         self.start: dict = {}
         self.home_xy: tuple = (None, None)   # where offsets start: the operator's spot, or where a 'move' stayed
         self.z_focus = None                 # the focus: the operator's, or the last autofocus / focus scan
+        self.restart_pending = None         # LabSpec restarted and no focus found since: Z offsets refused
+        self.stage_frame = None             # X / Y relative or absolute (Xabs / Yabs), read at the request's start
         self.saved_config = None            # LabSpec's configuration saved at the start (session.restore_config)
         self.confirmed = False
         self.calls: list = []                  # every bridge command: verb, seconds, the bridge's own t_*_s phases
@@ -383,13 +385,32 @@ class Ctx:
                   + (f" error={r.get('error')}" if r.get("error") else ""))
         for tag_ in ("hold_before_acq", "hold_renew"):
             if r.get(f"{tag_}_reopened") not in (None, "", 0, "0"):
-                self.hold_log.append({"reopened": True, "found_closed": True,
-                                      "previous_release": f"the held shutter read '{r.get(f'{tag_}_was_label')}' "
-                                                          f"(ShutterMode {r.get(f'{tag_}_was_mode')}) "
-                                                          + ("before an acquisition" if tag_ == "hold_before_acq"
-                                                             else "when the hold was carried into this study"),
-                                      "reopened_label": r.get(f"{tag_}_label"),
-                                      "settle_wait_s": _f(r.get(f"{tag_}_wait_s"))})
+                idle_ = {k_: _f(r.get(f"{tag_}_{k_}")) for k_ in ("hold_age_s", "since_last_cmd_s", "since_last_acq_s")
+                         if _f(r.get(f"{tag_}_{k_}")) is not None}
+                ent_ = {"reopened": True, "found_closed": True,
+                        "previous_release": f"the held shutter read '{r.get(f'{tag_}_was_label')}' "
+                                            f"(ShutterMode {r.get(f'{tag_}_was_mode')}) "
+                                            + ("before an acquisition" if tag_ == "hold_before_acq"
+                                               else "when the hold was carried into this study")
+                                            + (f", {idle_['since_last_cmd_s']:.0f} s after the previous command"
+                                               if idle_.get("since_last_cmd_s") is not None else "")
+                                            + (f" (held for {idle_['hold_age_s']:.0f} s)"
+                                               if idle_.get("hold_age_s") is not None else ""),
+                        "reopened_label": r.get(f"{tag_}_label"),
+                        "settle_wait_s": _f(r.get(f"{tag_}_wait_s")), **idle_}
+                self.hold_log.append(ent_)
+                # every one kept, to find what closes a held shutter (Nicola, 2026-11-30: ~11:20 with nobody at the
+                # instrument, 14:49 after a door test)
+                try:
+                    with open(config.home() / "shutter_found_closed.jsonl", "a", encoding="utf-8") as fh_:
+                        fh_.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "request": self.folder.name,
+                                              "study_kind": getattr(self, "study_kind", None), "when": tag_,
+                                              "was_label": r.get(f"{tag_}_was_label"),
+                                              "was_mode": r.get(f"{tag_}_was_mode"),
+                                              "laser_nm": self.optics[0] if self.optics else None, **idle_},
+                                             default=str) + "\n")
+                except OSError:
+                    pass
         if self.holding and (verb not in HOLD_VERBS or laser_off or (verb == "shutter_hold" and params.get("state") == "off")):
             self.holding = False                 # the bridge let it go (bridge_main.vbs, LaserGuard)
             self.hold_log.append({"released": True, "by": verb})
@@ -520,6 +541,8 @@ PHASES = (("t_motors_before_s", "waiting for motors before the spectrometer move
           ("t_spectro_call_s", "MoveMotor Spectro (to the window's centre)"),
           ("t_spectro_wait_s", "until the spectrometer reported idle"),
           ("t_spectro_reland_s", "second landing (jog + approach + land) after a grating change"),
+          ("t_reland_jog_call_s", "the second landing's jog: MoveMotor itself (LabSpec holding the script)"),
+          ("t_reland_jog_s", "the second landing's jog: call + wait"),
           ("t_motors_after_s", "until every motor reported idle"),
           ("t_flush_s", "collecting earlier results from LabSpec"),
           ("t_settle_s", "pause between spectra (settle_s, when the shutter is not held) and discarded settle/warm-up acquisitions"),
@@ -737,13 +760,18 @@ def run_request(folder: Path | str) -> dict:
         if ping.get("halted") == "1":
             raise Stop("the bridge is halted by the operator: resume with `ls6t instrument resume` (LabSpec then asks the operator to confirm)", "operator")
         st = ctx.call("status", timeout_s=15, **motor_args(prof))
+        ctx.stage_frame = stage_frame(st)
         ctx.start = {k: _f(st.get(k)) for k in ("x_um", "y_um", "z_um")}
         ctx.start["laser_nm"] = _f(st.get("laser_nm"))
         ctx.home_xy = (ctx.start["x_um"], ctx.start["y_um"])
         ctx.z_focus = ctx.start["z_um"]
+        try:
+            ctx.restart_pending = labspec_restart_note()
+        except Exception:  # noqa: BLE001 - a note only
+            ctx.restart_pending = None
         ctx.focus_xy = ctx.home_xy
         ctx.objective = st.get("objective")
-        write_json(folder / "start.json", {"status": st, "time": time.time()})
+        write_json(folder / "start.json", {"status": st, "time": time.time(), "stage_frame": ctx.stage_frame})
         if prof.get("session", {}).get("restore_config"):
             ini = folder / "labspec_before.ini"
             r = ctx.call("config", timeout_s=60, action="save", path=str(ini))
@@ -887,6 +915,7 @@ def _setup(name: str, study: dict, ctx: Ctx, warnings: list, unreliable: list, c
     kind = study.get("kind", "spectrum")
     before = ctx.call("status", timeout_s=15, **motor_args(prof))
     rs_ = labspec_restart_note()
+    ctx.restart_pending = rs_
     if rs_ and rs_ not in warnings:
         warnings.append(rs_)
     readback = []
@@ -934,6 +963,12 @@ def _setup(name: str, study: dict, ctx: Ctx, warnings: list, unreliable: list, c
         from .api import _move_timing
         readback.append({"motor": step["motor"], "asked": step["value"], "got": _readback_got(step, r),
                          "ok": bool(r["ok"] and ok), "error": r.get("error") or None, **_move_timing(r)})
+        if r.get("ok") and ok:
+            slow_ = plan.slow_move(step.get("role"), before.get(step.get("role")), step["value"], r.get("seconds"))
+            if slow_:
+                readback[-1]["slow"] = slow_
+                warnings.append(f"{step['motor']} {before.get(step.get('role'))} -> {step['value']}: {slow_}")
+            plan.note_move_time(step.get("role"), before.get(step.get("role")), step["value"], r.get("seconds"))
         if p["motor"] == prof["motors"]["grating"] and r.get("ok") and not ok:
             # once more, after selecting the laser again, then stop: a study on the wrong grating is wrong
             # (2026-11-23: after a scripted visit to 785 nm LabSpec kept refusing 2400 (its range ends at 690 nm) and
@@ -1147,6 +1182,12 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
                 res.setdefault("warnings", []).append(
                     f"the laser shutter was held {len(holds)} times in this study: another command (a snapshot, an "
                     "autofocus, the operator's question) let it go in between, and LabSpec closed and opened it")
+        f = ctx.folder / name / f"{name}.json"
+        if f.exists():
+            write_json(f, clean(res))
+    if isinstance(res, dict) and getattr(ctx, "stage_frame", None):
+        # every result says in which coordinates its XY and Z are (Nicola, 2026-11-30)
+        res["stage_frame"] = ctx.stage_frame
         f = ctx.folder / name / f"{name}.json"
         if f.exists():
             write_json(f, clean(res))
@@ -1460,6 +1501,7 @@ def axial_shape(zs, v, zb) -> dict | None:
 def _focus_here(ctx: Ctx) -> None:
     """The focus was just found here: offsets toward the sample are measured from this spot's focus again."""
     _focus_found_this_session()
+    ctx.restart_pending = None
     ctx.focus_stale = False
     s = _stage_now(ctx)
     if s.get("x_um") is not None:
@@ -1475,6 +1517,11 @@ def _z_guard(ctx: Ctx, target: float, what: str, focusing: bool, purpose: str | 
         return
     zl = plan.z_limits(ctx.prof, ctx.objective, purpose or getattr(ctx, "z_purpose", None))
     dz = float(target) - float(ctx.z_focus)
+    if not focusing and purpose != "travel" and abs(dz) > 0.05 and getattr(ctx, "restart_pending", None):
+        # LabSpec restarted: its Z reads from a new zero (Nicola, 2026-11-30: Z read 0 with the stage at the focus);
+        # Z offsets wait for a focus found in this LabSpec session (measuring in place, and moves, still work)
+        raise Stop(f"{what}: {ctx.restart_pending}. Z offsets ({dz:+.2f} µm) are refused until then: run a 'focus' "
+                   "study (or a study with focus.autofocus) first", "study")
     err = plan.z_check(zl, dz)
     if err:
         raise Stop(f"{what}: {err}", "study")
@@ -1706,6 +1753,34 @@ def _return_home(ctx: Ctx) -> dict:
 
 # --------------------------------------------------------------------------------------------- guided adjustment
 
+def stage_frame(st: dict) -> dict:
+    """In which coordinates LabSpec reports the stage (Nicola, 2026-11-30: "XY coordinates: Relative / Absolute" in
+    Acquisition > XYZ stage, on Relative; -809.4, 84.0 in the morning, -16.8, 5.5 after a restart): X / Y against the
+    absolute Xabs / Yabs. Z has no absolute counterpart: its zero resets on a LabSpec restart."""
+    x, y = _f(st.get("x_um")), _f(st.get("y_um"))
+    xa, ya = _f(st.get("x_abs_um")), _f(st.get("y_abs_um"))
+    out: dict = {"z_coordinates": "LabSpec's Z: its zero resets on a LabSpec restart (stored Z values hold within one "
+                                  "LabSpec session; across sessions only differences, such as a gap, carry over)"}
+    if st.get("xy_coordinates_raw") not in (None, ""):
+        out["xy_coordinates_raw"] = st.get("xy_coordinates_raw")
+    if None in (x, y, xa, ya):
+        out["xy_coordinates"] = "unknown (no absolute position read: motors Xabs / Yabs)"
+        return out
+    ox, oy = round(xa - x, 3), round(ya - y, 3)
+    out.update(xy_coordinates="absolute" if abs(ox) < 0.05 and abs(oy) < 0.05 else "relative",
+               xy_origin_offset_um=[ox, oy], x_abs_um=xa, y_abs_um=ya)
+    return out
+
+
+def abs_xy(ctx, x, y) -> dict:
+    """A stage XY in absolute coordinates, from the request's frame (its X / Y origin offset)."""
+    fr = getattr(ctx, "stage_frame", None) or {}
+    off = fr.get("xy_origin_offset_um")
+    if not off or x is None or y is None:
+        return {}
+    return {"x_abs_um": round(float(x) + off[0], 3), "y_abs_um": round(float(y) + off[1], 3)}
+
+
 def study_envelope(kind: str, study: dict, ctx: Ctx, t_start: float, *, ok: bool = True,
                    complete: bool = True, reliable: bool = True, unreliable: list | None = None,
                    warnings: list | None = None, checks: dict | None = None,
@@ -1904,9 +1979,11 @@ def move_extra(prof: dict, motor: str, confirmed_now: bool = False) -> dict:
     if motor == prof["motors"].get("grating"):
         # read until it is the grating asked (a passing grating can read still for 1.5 s: 2026-11-23),
         # then settle for timing.grating_settle_s because LabSpec reports idle/new value in ~0.3 s while the turret
-        # is still physically turning
+        # is still physically turning. 3 s since 2026.11.30.6 (was 15): LabSpec's first spectrometer move after a
+        # grating change takes ~53 s whatever the wait before it (Nicola, 30 Nov: 52.84 s after 15 s, 52.86 after 60),
+        # and the double landing always makes that move
         out.update(until_target=1, until_target_s=120, until_target_stable_s=10)
-        gs = float((prof.get("timing") or {}).get("grating_settle_s", 15.0) or 0.0)
+        gs = float((prof.get("timing") or {}).get("grating_settle_s", 3.0) or 0.0)
         if gs > 0:
             out["post_settle_s"] = gs
     if confirmed_now and motor == prof["motors"].get("objective") and prof.get("suppress_labspec_prompt", True):

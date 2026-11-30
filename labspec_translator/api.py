@@ -898,6 +898,20 @@ def _instrument(action, camera, setup, seconds, um=None) -> dict:
             return labspec_calibration(b)
         if action == "autocal_info":
             return autocal_info()
+        if action == "autocal_status":
+            # LabSpec's AutoCalibration status text, read only (GET_AUTOCALIB_STATUS without a message): nothing runs
+            # LabSpec's own calibration read before and after: the proof, each time, that nothing was recalibrated
+            cal0 = labspec_calibration(b)
+            r = b.call("autocal_status", timeout_s=30)
+            cal1 = labspec_calibration(b)
+            same_ = (cal0.get("gratings") == cal1.get("gratings")) if cal0.get("ok") and cal1.get("ok") else None
+            return {"ok": bool(r.get("ok")), "code": r.get("code"), "status": r.get("status"),
+                    "labspec_calibration_unchanged": same_,
+                    **({"warning": "LabSpec's calibration CHANGED across the status read: tell the maintainer; every "
+                                   "stored correction may be stale"} if same_ is False else {}),
+                    **({"error": r.get("error")} if r.get("error") else {}),
+                    "note": "LabSpec's own text (last run, CALIBRATED / NOT CALIBRATED / EXPIRED, shifts); to confirm "
+                            "on the instrument that this read starts nothing (TESTING T9.36)"}
         if action == "autocal_run":
             return autocal_run()
         if action == "shutter_test":
@@ -929,7 +943,7 @@ def _instrument(action, camera, setup, seconds, um=None) -> dict:
     except BridgeError as exc:
         return {"ok": False, "error": str(exc)}
     raise ValueError(f"action {action!r}: status, set, laser_on, laser_off, camera_on, camera_off, calibration, "
-                     "autocal_info, autocal_run, shutter_test, shutter_verify, discover, resume, end_bridge or last_error")
+                     "autocal_info, autocal_status, autocal_run, shutter_test, shutter_verify, discover, resume, end_bridge or last_error")
 
 
 def profile_propose(dump=None) -> dict:
@@ -1622,8 +1636,13 @@ def clearance(b: Bridge) -> dict:
         return {"ok": False, "error": err + "; nothing stored", **out}
     store_ = plan.clearance_store()
     prev = store_.get(str(obj))
+    from .bridge import session_context as _sc
     store_[str(obj)] = {"clearance_um": gap, "z_focus_um": z_focus, "z_closest_um": z_close, "nominal_wd_um": wd,
-                        "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
+                        "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                        # Z in LabSpec's frame of that session (its zero resets on a restart): only the gap carries
+                        # over to later sessions (Nicola, 2026-11-30)
+                        "z_frame": {"labspec_started": _sc().get("labspec_started"),
+                                    "carries_over": "clearance_um only"}}
     plan.clearance_store(store_)
     zl = plan.z_limits(prof, obj)
     out.update(ok=True, stored=True, previous=prev, toward_limit_um=zl["toward_um"], toward_from=zl["toward_from"],
@@ -1919,7 +1938,13 @@ def set_instrument(setup: dict) -> dict:
                                                                      **runner.move_extra(prof, motor, False)), value)
                 got = r.get("label") if mode == "label" else r.get("value")
                 ok = bool(r.get("ok")) and P.same_position(got, value)
+            slow_ = None
+            if r.get("ok") and ok and what != "objective":
+                role_ = {"laser": "laser_nm"}.get(what, what)
+                slow_ = plan.slow_move(role_, cur, value, r.get("seconds"))
+                plan.note_move_time(role_, cur, value, r.get("seconds"))
             done.append({"set": what, "asked": value, "got": got, "ok": ok, "error": r.get("error") or None,
+                         **({"slow": slow_} if slow_ else {}),
                          **_move_timing(r), **({"retried_after_laser_reselect": retried} if retried else {})})
             if r.get("ok") and what == "grating":
                 runner.note_grating_set(value, got, "instrument set")

@@ -93,16 +93,13 @@ def landing_threshold(prof: dict, laser, grating, placement: str = "centred", fa
     if sd is not None:
         src = ("profile: laser_line_sd_cm1" if isinstance(own_, dict) and own_.get("laser_line_sd_cm1") is not None
                else f"measured: laser_line_sd_cm1 (learned from {rep.get('laser_line_sd_from') or '?'})")
-    if sd is None and rep.get("still_sd_cm1"):
-        # no laser-line scatter known yet: the Si line's scatter without moves stands in (Nicola, 2026-11-25: the
-        # profile's still/moved values were ignored and 5 repeats with a step in them set the threshold)
-        sd = rep["still_sd_cm1"]
-        src = f"{rep.get('source')}: still_sd_cm1 (Si without moves, standing in for the laser line's own scatter)"
+    # no stand-in from still_sd_cm1 (Si without moves): it was inflated (Nicola, 2026-11-30, 785: 0.45 -> a 1.35 cm-1
+    # threshold, no landing step could be followed); the default instead, and every fallback capped
     if sd is None:
         sd, src = ((fallback_sd, "this calibration's repeats (the tightest 3 of them: a last resort)") if fallback_sd
                    else (LL_SD_DEFAULT_CM1, "default"))
     capped = None
-    if not src.startswith("profile") and float(sd) > LL_SD_CAP_CM1:
+    if not str(src).startswith("profile: laser_line_sd") and float(sd) > LL_SD_CAP_CM1:
         # a learned scatter that grew with unfollowed landing jitter raises the threshold, and fewer steps are then
         # followed (Nicola, 2026-11-30: 0.17 -> 0.25 -> 0.43 -> 0.41 -> 0.33; a 0.72 step against 0.738 not followed)
         capped, sd = float(sd), LL_SD_CAP_CM1

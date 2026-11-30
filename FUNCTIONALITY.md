@@ -242,7 +242,7 @@ enclosure whose interlock turns the laser off with a door open, a person may wai
 `ls6t profile set safety.interlocked_enclosure true` and `ls6t profile set safety.laser_go_ahead false` (both are
 needed). `instrument shutter-verify` then runs without the question too. Every other question stays. LabSpec's
 script interface has no interlock call; `motors.safety_shutter` (a "SafetyShutter" motor, if this instrument has
-one) is read in `instrument status`.
+one) is read in `instrument status`. On the XploRA (TESTING T9.26, 30 Nov) no status field changes with the doors open or closed: ls6t cannot see the interlock and relies on the profile. A held shutter has been found closed both after a door test and with nobody at the instrument; it is opened again before the next spectrum (`shutter_hold.found_closed_and_reopened`) and each case is logged with its idle times (`shutter_found_closed.jsonl`).
 
 ---
 
@@ -256,6 +256,7 @@ one) is read in `instrument status`.
 | Beam offsets per objective and laser | `spot.json` | `spot` studies, lit snapshots | the marker, `move.to_um` |
 | Spectral corrections per laser, grating, objective and confocal hole (from .27.8) | `xcal.json` | `calibration` with `adjust: ls6t` | later spectra's Raman shift |
 | Si width per laser, grating and objective | `si_width.json` | stored calibrations, healthy laser checks | the multimode tests at that objective |
+| Set-up move durations per motor and direction (the last 5) | `move_times.json` | set-up moves (studies, `instrument set`) | time estimates |
 | When ls6t last selected each laser | `laser_selected.json` | laser changes (requests, `instrument set`) | the settling wait (`lasers.<k>.change_settle_s`, 120 s default) before calibrations and laser checks |
 | Laser shutter verifications per laser | `shutter_verified.json` | `instrument shutter-verify`, on a pass only | every use of the shutter (refused without a valid record) |
 | White-light backgrounds | `backgrounds\` | `background` studies | `acquire.subtract_background` |

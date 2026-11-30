@@ -98,7 +98,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("instrument")
     s.add_argument("action", choices=["status", "set", "discover", "resume", "last-error", "snapshot", "config",
                                       "camera-on", "camera-off", "laser-on", "laser-off", "calibration",
-                                      "autocal-info", "autocal-run", "end-bridge", "video-scale", "shutter-test",
+                                      "autocal-info", "autocal-status", "autocal-run", "end-bridge", "video-scale", "shutter-test",
                                       "shutter-verify", "clearance"])
     s.add_argument("--motor", help="shutter-test: the laser shutter's motor (default: the profile's, or discovery's "
                                    "candidate)")

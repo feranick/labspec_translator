@@ -247,6 +247,19 @@ class SimLabSpec:
                 "labspec_version": "6.6 (simulated)", "halted": int(self.halted), "warmup": self.warm,
                 "template_test": f"return=1, value=, autoexposure={int((self.dir / 'sim_autoexposure').exists())}"}
 
+    def _abs_xy(self) -> dict:
+        """Xabs / Yabs: the stage's absolute position; X / Y show it relative to an origin with LabSpec's "XY
+        coordinates: Relative" (sim_xy_relative 'dx,dy': the origin's offset)."""
+        f = self.dir / "sim_xy_relative"
+        dx = dy = 0.0
+        if f.exists():
+            try:
+                dx, dy = (float(v) for v in f.read_text().strip().split(","))
+            except ValueError:
+                pass
+        return {"x_abs_um": round(float(self.m["X"]["value"]) + dx, 3), "y_abs_um": round(float(self.m["Y"]["value"]) + dy, 3),
+                "xy_coordinates_raw": 1 if f.exists() else 0}
+
     def v_status(self, p):
         las, _ = self._cur("Laser")
         gr, _ = self._cur("Grating")
@@ -255,7 +268,8 @@ class SimLabSpec:
         return {"system": "XploRA", "detector_temp_c": self.temp_c, "laser_nm": las, "grating": gr,
                 "filter": fil, "objective": obj, "hole_um": self.m["Hole"]["value"],
                 "slit_um": self.m["Slit"]["value"], "x_um": self.m["X"]["value"], "y_um": self.m["Y"]["value"],
-                "z_um": self.m["Z"]["value"], "exposure_s": self.exposure, "accumulations": self.accumulations,
+                "z_um": self.m["Z"]["value"], **self._abs_xy(),
+                "exposure_s": self.exposure, "accumulations": self.accumulations,
                 "shutter_mode": 0, "halted": int(self.halted), "last_error": self.last_error,
                 "auto_exposure": int((self.dir / "sim_autoexposure").exists()),
                 **({"laser_shutter_label": self.m["Shutter"]["labels"][self.m["Shutter"]["i"]]}
@@ -297,6 +311,7 @@ class SimLabSpec:
                 # ... and opens it again when something closed it (bridge HoldEnsure; 2026-11-30)
                 fc.unlink()
                 return {"held": 1, "renewed": 1, "hold_renew_was_label": "Off", "hold_renew_was_mode": 1,
+                        "hold_renew_hold_age_s": 12.0, "hold_renew_since_last_cmd_s": 3.5,
                         "hold_renew_reopened": 1, "hold_renew_label": "On",
                         **({"hold_renew_wait_s": float(p["hold_reopen_wait_s"])}
                            if float(p.get("hold_reopen_wait_s", 0) or 0) > 0 else {})}
@@ -355,6 +370,10 @@ class SimLabSpec:
             pass
         self.autocal_runs = getattr(self, "autocal_runs", 0) + 1
         return {"code": 0, "status": "AutoCalibration done (simulated)", "seconds": "30"}
+
+    def v_autocal_status(self, p):
+        """LabSpec's AutoCalibration status (read only)."""
+        return {"code": 0, "status": "Last AutoCalibration 2026-11-23 (simulated): EXPIRED; offset shift 44"}
 
     def v_run_vbs(self, p):
         """LabSpec's AutoCalibration: in the simulator it corrects the spectral zero (removes sim_xshift)."""
@@ -1252,7 +1271,8 @@ class SimLabSpec:
                 **({"spectro_asked_nm": f_nm, "spectro_nm": f_nm} if abs(t_nm - f_nm) < 1e-9 else {}),
                 "spectro_after_data": round(self._placed_centre(f_nm, t_nm), 4),
                 **self._hold_ensure_sim(p),
-                **({"spectro_double_landed": 1, "t_spectro_reland_s": 0.01}
+                **({"spectro_double_landed": 1, "t_spectro_reland_s": 0.01, "t_reland_jog_call_s": 0.004,
+                    "t_reland_jog_s": 0.005}
                    if str(p.get("spectro_double_land", "0")) == "1" else {}),
                 **({"hold_after_acq_held": "yes", "hold_after_acq_shutter_mode": 1, "hold_after_acq_shutter_label": "On"}
                    if getattr(self, "held", False) else
@@ -1266,6 +1286,7 @@ class SimLabSpec:
             return {}
         fc.unlink()
         return {"hold_before_acq_was_label": "Off", "hold_before_acq_was_mode": 1, "hold_before_acq_reopened": 1,
+                "hold_before_acq_hold_age_s": 30.0, "hold_before_acq_since_last_cmd_s": 0.4,
                 "hold_before_acq_label": "On"}
 
     def _placed_centre(self, from_nm: float, to_nm: float) -> float:

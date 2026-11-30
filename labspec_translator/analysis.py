@@ -42,6 +42,7 @@ FOLLOW_MIN_CM1 = 3.0     # 'correct' applies a laser-line step only above this (
 STALE_DRIFT_CM1 = 0.5        # the laser line this far from the calibration's: the correction is stale (warned)
 UNCONFIRMED_MIN_CM1 = 5.0    # with no Raman peak to confirm it, only a step above this (flagged unconfirmed)
 LASER_LINE_MAX_WIDTH = 2.0   # a calibration's laser line wider than this x its reference line: not a reference
+LABSPEC_RESTART_TERM_CM1 = 1.0   # expected-uncertainty term for a correction measured before a LabSpec restart
 MULTIMODE_WIDTH_RATIO = 1.3  # the reference line this much wider than at the calibration: the laser multimode
 
 
@@ -522,13 +523,22 @@ def _analyse_zero_and_bg(study, per_point, prof, laser, rng, warnings, unreliabl
             corr = dict(corr, before_labspec_restart=before_restart,
                         **({"labspec_started": ls_started} if before_restart else {}))
             if before_restart:
+                # the zero moved across restarts (Nicola, 2026-11-30: 785 -0.49, 532 +1.17 cm-1): a term of its own in
+                # the expected uncertainty (checks.labspec_restart_term_cm1)
+                rt_ = float((prof.get("checks") or {}).get("labspec_restart_term_cm1", LABSPEC_RESTART_TERM_CM1))
+                parts_r = dict(corr.get("expected_uncertainty_parts") or {})
+                parts_r["labspec_restart"] = rt_
+                corr = dict(corr, expected_uncertainty_parts=parts_r, expected_uncertainty_cm1=_u_total(parts_r),
+                            expected_uncertainty_from=(str(corr.get("expected_uncertainty_from") or "")
+                                                       + f"; measured before a LabSpec restart ({rt_:g} cm-1: the zero "
+                                                         "moved 0.5-1.2 cm-1 across restarts)").lstrip("; "))
                 warnings.append(f"the spectral correction ({corr['time']}) was measured before LabSpec restarted "
                                 f"({ls_started}): the zero can shift across a LabSpec restart; calibrate again")
             zs = checks["zero"] = dict(zs, correction_used={**{k: corr.get(k) for k in (
                 "a", "b", "time", "centre_nm", "interpolated_between_nm", "centre_far", "laser_line_cm1", "placement",
                 "range_match", "range_cm1", "pooled", "pooled_from", "repeats", "expected_uncertainty_cm1",
                 "expected_uncertainty_from", "expected_uncertainty_parts", "age_min", "window_distance_nm", "hole_um",
-                "objective", "labspec_started", "focus_sensitive")
+                "objective", "labspec_started", "focus_sensitive", "labspec_params")
                 if corr.get(k) is not None}, "before_labspec_restart": before_restart, "key": xcal.key(laser, grating, setup_),
                 **({"age_h": round(xcal.age_h(corr), 2)} if xcal.age_h(corr) is not None else {})},
                 note="offset_cm1 is the last calibration check of this laser, grating, objective and hole (any "
@@ -2466,7 +2476,7 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
 
 
 def store_pending(res: dict, warnings: list, unreliable: list, prof: dict | None = None, objective=None,
-                  hole=None) -> None:
+                  hole=None, labspec_params: dict | None = None) -> None:
     """A calibration's correction, stored only when the study ended reliable; otherwise nothing is stored, the
     correction in use stays, and stored_as / outcome say so (Nicola, 2026-11-25)."""
     from . import xcal
@@ -2569,7 +2579,8 @@ def store_pending(res: dict, warnings: list, unreliable: list, prof: dict | None
                 # applied once enough good pairs exist (DRIFT_MIN_PAIRS)
                 zd["applied"] = zd["learned_zero_drift_cm1_per_h"] is not None
             res["zero_drift_since_last"] = zd
-    st = xcal.store(*pend["args"], **pend["kw"], hole_um=_f(hole), objective=objective, setup=setup_)
+    st = xcal.store(*pend["args"], **pend["kw"], hole_um=_f(hole), objective=objective, setup=setup_,
+                    labspec_params=labspec_params)
     si_ = next((l_ for l_ in (pend["args"][5] or []) if l_.get("fwhm_cm1")
                 and abs(float(l_.get("reference_cm1") or 0) - 520.7) < 20), None)
     if si_:

@@ -21,7 +21,8 @@ from .runner_core import (
     BLOCK_BY_HAND, Ctx, Stop, _acq_timeout, _af_bound, _band_said, _check_abs, _eta, _f,
     _finish, _focus_here, _jsonable, _live_view, _objective_source, _paint_band, _progress,
     _retract_before_xy, _setup, _shutter_gate, _snapshot, _video_focus_after_travel, _warmup,
-    _z_direct, ae_record, axial_shape, clean, grating_guard, grating_landing_pending, header_ics_denoise, motor_args,
+    _z_direct, abs_xy, ae_record, axial_shape, clean, grating_guard, grating_landing_pending, header_ics_denoise,
+    motor_args,
     move_extra, move_z, note_laser_selected, optics_record, settle_reason, shutter_args,
     shutter_report, study_envelope, timing, travel_xy, warmup_s, write_json,
 )
@@ -306,7 +307,7 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
             if k == 0:
                 grating_guard(prof, study, after, laser, rng, out, checks, warnings, r)
             rec = {"point": k, "offset": {"x_um": p["x_um"], "y_um": p["y_um"], "dz_um": p["dz_um"]},
-                   "stage": {"x_um": ax, "y_um": ay, "z_um": zcur}, "file": str(out),
+                   "stage": {"x_um": ax, "y_um": ay, "z_um": zcur, **abs_xy(ctx, ax, ay)}, "file": str(out),
                    "native": params.get("native"), "id": r.get("id"), "t": round(time.time() - t_start, 3),
                    "exposure_s": _f(r.get("exposure_s")), "accumulations": _f(r.get("accumulations")),
                    "detector_temp_c": _f(r.get("detector_temp_c")), "ics": ctx.last_ics,
@@ -565,9 +566,25 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                     from .analysis import note_si_width
                     note_si_width(laser, _f(after.get("grating")), after.get("objective"), hc_post["si_fwhm_cm1"],
                                   hc_post.get("si_eta"), "a refocused calibration", after.get("hole_um"))
+    lsp_now = None
+    cu_ls = ((checks.get("zero") or {}).get("correction_used") or {})
+    if (result.get("calibration") and result["calibration"].get("_pending_store")) or cu_ls.get("labspec_params"):
+        lsp_now = _labspec_params(ctx)      # LabSpec's own calibration for this grating, read only
+    if cu_ls.get("labspec_params") and lsp_now and kind != "calibration":
+        # the correction was measured with LabSpec's calibration as it was then; LabSpec recalibrated since (its
+        # AutoCalibration, or by hand): the correction is stale (Nicola, 2026-11-30)
+        ch_ = {k_: [v_, lsp_now.get(k_)] for k_, v_ in cu_ls["labspec_params"].items()
+               if k_ not in ("SpMin", "SpMax") and isinstance(v_, (int, float))
+               and isinstance(lsp_now.get(k_), (int, float)) and abs(float(v_) - float(lsp_now[k_])) > 1e-9}
+        if ch_:
+            cu_ls["labspec_recalibrated_since"] = ch_
+            warnings.append("LabSpec's own calibration for this grating changed since the correction was measured ("
+                            + ", ".join(f"{k_} {a_:g} -> {b_:g}" for k_, (a_, b_) in ch_.items())
+                            + "): LabSpec was recalibrated (its AutoCalibration, or by hand); the correction is stale: "
+                              "calibrate again")
     if result.get("calibration"):
         store_pending(result["calibration"], warnings, unreliable, prof, objective=after.get("objective"),
-                      hole=after.get("hole_um"))
+                      hole=after.get("hole_um"), labspec_params=lsp_now)
         cr_ = result["calibration"]
         zw_ = cr_.pop("_zero_mode_would", None)
         if isinstance(cr_.get("applies_to"), dict) and laser:
