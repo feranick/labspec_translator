@@ -2088,7 +2088,11 @@ def test_calibration_anchored_to_the_laser_line_removes_landing_scatter():
     assert c["calibration"]["zero_mode"] == "absolute"
     # a threshold from the calibration's own repeats: warned, and nothing learned from them (.25.18)
     assert any("own repeats" in w for w in c["warnings"])
-    assert R.spectro_repeatability(P.load(), 532, 1800).get("laser_line_sd_cm1") is None
+    # learned from Si - laser line (the landing common to both removed, a followed step too), not from the laser line
+    # alone (Nicola, 2026-11-30: that held unfollowed landing jitter, 0.17 -> 0.43)
+    rp_ = R.spectro_repeatability(P.load(), 532, 1800)
+    assert rp_.get("laser_line_sd_cm1") is not None and rp_["laser_line_sd_cm1"] < 0.1, rp_
+    assert "Si - laser line" in rp_.get("laser_line_sd_from", ""), rp_
     # a series (the spectrometer still) learns the laser line's jitter
     (bdir / "sim_landing").write_text("0")
     ser = {"kind": "series", "sample": {"name": "Si"}, "setup": dict(SETUP),
@@ -3763,3 +3767,38 @@ def test_double_landing_after_a_grating_return_by_default():
     # the bridge never skips a double landing when the read-back is already on target
     vbs = (Path(R.__file__).parent / "vbs" / "bridge_main.vbs").read_text(encoding="utf-8")
     assert 'GetP(cmd, "spectro_double_land", "0") <> "1" Then' in vbs
+
+
+def test_landing_threshold_capped_and_calibration_relative_to_the_laser_line():
+    """Nicola, 2026-11-30 (532): Si and the laser line moved together, SD 0.294; Si - laser line 523.96, 524.00,
+    524.05, 523.76, 524.15 (SD 0.15); the learned laser-line scatter had grown 0.17 -> 0.43 with unfollowed landing
+    jitter, so a 0.72 step against 0.738 was not followed. The learned value is capped (0.2) and the repeats are judged
+    relative to the laser line when that is clearly tighter."""
+    import labspec_translator.runner as R
+    from labspec_translator import store, xcal
+    store.write("spectro_repeatability.json", {"532@1800": {"laser_line_sd_cm1": 0.43, "laser_line_sd_v": R.LL_SD_VERSION}})
+    t_ = R.landing_threshold(P.load(), 532, 1800)
+    assert t_["laser_line_sd_used_cm1"] == 0.2 and t_["capped_from_cm1"] == 0.43 and t_["threshold_cm1"] == 0.6, t_
+    store.write("spectro_repeatability.json", {"532@1800": {"laser_line_sd_cm1": 0.4, "laser_line_sd_v": 2}})
+    assert R.spectro_repeatability(P.load(), 532, 1800).get("laser_line_sd_cm1") is None     # an old version: dropped
+    store.write("spectro_repeatability.json", {})
+    xcal.clear()
+    bdir = config.active_bridge_dir()
+    sim = S.ensure(bdir)
+    (bdir / "sim_laser_line").write_text("1")
+    (bdir / "sim_landing").write_text("0.0,0.45,-0.35,0.3,-0.4,0.2,-0.2")
+    sim._landing_n = 0
+    cal = {"kind": "calibration", "sample": {"name": "Si"}, "setup": dict(SETUP),
+           "acquire": {"center_cm1": 250, "exposure_s": 1},
+           "calibration": {"adjust": "ls6t", "repeats": 5}, "video": {"before": False}}
+    try:
+        c = run_inline({"c": cal})["studies"]["c"]
+    finally:
+        (bdir / "sim_landing").unlink(missing_ok=True)
+        (bdir / "sim_laser_line").unlink(missing_ok=True)
+    rp = c["calibration"]["repeats"]
+    rel = rp.get("relative_to_laser_line")
+    assert rel and rel["sd_relative_cm1"] < 0.7 * rel["sd_absolute_cm1"], rp
+    assert rp["sd_cm1"] < 0.2 and c["calibration"].get("zero_mode") in ("absolute", None), rp
+    assert abs(rp["median_cm1"]) < 0.3, rp
+    xcal.clear()

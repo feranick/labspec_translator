@@ -63,7 +63,10 @@ LANDING_K = 3.0               # a landing step: the laser line off the calibrati
 LANDING_MIN_CM1 = 0.5         # and at least this
 BROAD_LANDING_MIN_CM1 = 1.0   # with a broad laser line (600 gr/mm, ~22 cm-1): large steps only
 LL_SD_DEFAULT_CM1 = 0.2       # the laser line's own scatter until learned (637.75 @ 1200, 2026-11-25: ~0.2)
-LL_SD_VERSION = 2             # learned laser_line_sd_cm1 values from 2026.11.25.18 on (older ones are ignored)
+LL_SD_VERSION = 3             # learned laser_line_sd_cm1 values from 2026.11.30.4 on (older ones are dropped: they held
+#                               landing jitter, 0.17 -> 0.43, Nicola 2026-11-30)
+LL_SD_CAP_CM1 = 0.2           # a learned laser-line scatter is used up to this (a person's profile value is not capped)
+RELATIVE_GAIN = 0.7           # calibration repeats judged relative to the laser line when that scatters under this x
 CREEP_CAP_CM1 = 2.0           # the zero's creep counted into the expected uncertainty, at most
 WINDOW_SAME_NM = 0.05          # within this of the calibration's centre: the same window
 WINDOW_PAIR_MIN_NM = 1.0       # two calibrations this far apart (or more) give a window rate (closer: noise)
@@ -98,8 +101,14 @@ def landing_threshold(prof: dict, laser, grating, placement: str = "centred", fa
     if sd is None:
         sd, src = ((fallback_sd, "this calibration's repeats (the tightest 3 of them: a last resort)") if fallback_sd
                    else (LL_SD_DEFAULT_CM1, "default"))
+    capped = None
+    if not src.startswith("profile") and float(sd) > LL_SD_CAP_CM1:
+        # a learned scatter that grew with unfollowed landing jitter raises the threshold, and fewer steps are then
+        # followed (Nicola, 2026-11-30: 0.17 -> 0.25 -> 0.43 -> 0.41 -> 0.33; a 0.72 step against 0.738 not followed)
+        capped, sd = float(sd), LL_SD_CAP_CM1
     return {"threshold_cm1": round(max(LANDING_MIN_CM1, LANDING_K * float(sd)), 3),
-            "laser_line_sd_used_cm1": round(float(sd), 3), "from": src}
+            "laser_line_sd_used_cm1": round(float(sd), 3), "from": src,
+            **({"capped_from_cm1": round(capped, 3), "cap_cm1": LL_SD_CAP_CM1} if capped is not None else {})}
 
 
 

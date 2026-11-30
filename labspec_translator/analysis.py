@@ -18,7 +18,7 @@ from .calibration_learn import (
     BROAD_LANDING_MIN_CM1, COARSE_CM1_PER_PX, CREEP_CAP_CM1, CREEP_T, CREEP_VERSION,
     DRIFT_MIN_PAIRS, DRIFT_RAMAN_FRACTION, DRIFT_VERSION, FIRST_LANDING_MIN_N,
     JUMP_AGE_CAP_CM1, JUMP_AGE_CM1_PER_H, JUMP_CONFIRM_MIN_CM1, LANDING_K,
-    LANDING_MIN_CM1, LL_SD_DEFAULT_CM1, LL_SD_VERSION, OUTLIER_K, STEP_T, TREND_T,
+    LANDING_MIN_CM1, LL_SD_DEFAULT_CM1, LL_SD_VERSION, OUTLIER_K, RELATIVE_GAIN, STEP_T, TREND_T,
     UNFOLLOWED_MIN_CM1, WIDTH_CHANGE_FRAC, WINDOW_PAIR_MAX_H, WINDOW_PAIR_MIN_NM, WINDOW_SAME_NM,
     WINDOW_TERM_CAP_CM1, _anchor_repeats, _clean_rep_entry, _cm1_per_px, _common_creep,
     _landing_steps, _learn_first_landing, _repeat_offsets, _robust_sd, _tight_sd,
@@ -2116,6 +2116,20 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
         anc_why_not = anc.get("why_not") if anc else None
         if anc_why_not:
             anc = None
+        rel_ = None
+        if amode == "auto" and lst is not None and lst.get("offs_eff") is not None and not lst.get("creep"):
+            # judged relative to the laser line when that is clearly tighter (Nicola, 2026-11-30, 532: Si and the
+            # laser line moved together, SD 0.294 absolute, Si - laser line 523.96 ... 524.15, SD 0.15); stored as an
+            # absolute correction at the laser line's median (zero_mode absolute: later spectra need no laser line)
+            cand_ = _R._anchor_repeats(repeats, offs, lines, cal, b)
+            if cand_ and not cand_.get("why_not"):
+                rv_ = [v for v in cand_["relative"] if v is not None]
+                av_ = [o for o in (lst.get("offs_eff") or []) if o is not None]
+                if len(rv_) >= 3 and len(av_) >= 3:
+                    sr_, sa_ = _robust_sd(rv_), _robust_sd(av_)
+                    if sr_ < RELATIVE_GAIN * sa_:
+                        rel_ = dict(cand_, sd_relative_cm1=round(sr_, 3), sd_absolute_cm1=round(sa_, 3))
+                        stt = cand_["stats"]
         if anc:
             # 2026-11-25, 637.75 @ 1200: Si 521.41, 520.10, 519.62, 519.82, 519.58 (SD 0.76) but Si - laser line
             # 524.43, 524.44, 524.36, 524.51, 524.42 (SD 0.06): the scatter is the spectrometer's landing, common to
@@ -2125,8 +2139,8 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
         if len(use) >= 2:
             centre_o = float(stt["centre"])
             sd = float(np.std(use, ddof=1))
-            if anc:
-                ll_ref_c = anc["laser_line_cm1"]
+            if anc or rel_:
+                ll_ref_c = (anc or rel_)["laser_line_cm1"]
                 a = -(centre_o + ll_ref_c)                    # true = a + (measured - (LL - LL_ref)), b = 1
                 centre_o = centre_o + ll_ref_c                # the offset with the laser line where it was
             else:
@@ -2136,7 +2150,8 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
             rep_info = {"n": len(use), "n_total": len(offs),
                         "offsets_cm1": [None if o is None else round(o, 3) for o in offs],
                         "median_cm1": round(centre_o, 3),
-                        "mean_cm1": round(float(np.mean(use)) + (anc["laser_line_cm1"] if anc else 0.0), 3),
+                        "mean_cm1": round(float(np.mean(use)) + ((anc or rel_)["laser_line_cm1"] if (anc or rel_)
+                                                                 else 0.0), 3),
                         "sd_cm1": round(sd, 3), "sem_cm1": round(sd / math.sqrt(len(use)), 3),
                         "spectrometer_moved": moved, "outliers": stt["outliers"], "settled": stt["settled"]}
             if anc:
@@ -2152,6 +2167,15 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
                 rep_info["absolute_outliers"] = stt_abs["outliers"]
             elif lst is not None:
                 rep_info["landing_steps"] = {k_: v_ for k_, v_ in lst.items() if k_ not in ("offs_eff", "ll_sd")}
+                if rel_:
+                    rep_info["relative_to_laser_line"] = {
+                        "laser_line_cm1": round(rel_["laser_line_cm1"], 3),
+                        "relative_cm1": [None if v is None else round(v, 3) for v in rel_["relative"]],
+                        "sd_relative_cm1": rel_["sd_relative_cm1"], "sd_absolute_cm1": rel_["sd_absolute_cm1"],
+                        "why": (f"Si and the laser line moved together: relative to the laser line the repeats scatter "
+                                f"{rel_['sd_relative_cm1']:g} cm-1, against {rel_['sd_absolute_cm1']:g} on their own "
+                                f"(under {RELATIVE_GAIN:g} x): the median is taken relative to it, and stored as an "
+                                "absolute correction at the laser line's median")}
                 if lst.get("creep"):
                     # the laser line and the Raman lines crept together past the threshold: not settled, as a step
                     # of that size would be (Nicola, 2026-11-27)
@@ -2160,12 +2184,17 @@ def _calibration_result(study, prof, rec, ref_lines, laser, grating, rng, reques
                                     f"repeats and the Raman lines {lst['creep']['raman_cm1']:+.2f} with it (over the "
                                     f"{lst['creep']['threshold_cm1']:g} cm-1 landing threshold): the laser was not "
                                     "settled")
-                if lst.get("ll_sd") is not None and lst.get("n_quiet", 0) >= 3 and \
-                        "this calibration's repeats" not in str((lst.get("threshold") or {}).get("from")):
-                    # learned per laser@grating, but never from repeats that set their own threshold (a step left
-                    # in would raise it: 2026-11-25, 0.353 at 1200)
-                    learn_laser_line_sd(laser, grating, "labspec" if lab_placed_ else "centred", lst["ll_sd"],
-                                        "calibration repeats without steps")
+                # the laser line's own scatter from Si - laser line (the spectrometer's landing, common to both,
+                # removed), never from the laser line alone: that held the landing jitter not followed, and the
+                # learned value grew (Nicola, 2026-11-30: 0.17 -> 0.43)
+                llp_ = [(o, float((r_.get("laser_line") or {})["position_cm1"])) for o, r_ in zip(offs, repeats)
+                        if o is not None and (r_.get("laser_line") or {}).get("ok")
+                        and (r_.get("laser_line") or {}).get("position_cm1") is not None
+                        and not (r_.get("laser_line") or {}).get("suspect")]
+                if len(llp_) >= 3 and not lst.get("creep") and not (lst.get("threshold") or {}).get("broad_line_minimum"):
+                    learn_laser_line_sd(laser, grating, "labspec" if lab_placed_ else "centred",
+                                        _robust_sd([o - l_ for o, l_ in llp_]),
+                                        "calibration repeats: Si - laser line (the landing removed)")
                 if "this calibration's repeats" in str((lst.get("threshold") or {}).get("from")):
                     warnings.append("the landing threshold came from this calibration's own repeats (nothing better "
                                     "known for this laser and grating: set spectrometer.repeatability."
