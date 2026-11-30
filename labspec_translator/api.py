@@ -1548,11 +1548,12 @@ def _grating_short(b: Bridge, prof: dict, asked, got, r: dict) -> str:
 
 def _move_timing(r: dict) -> dict:
     """How long a move took: seconds (the whole bridge call), move_call_s (MoveMotor itself), wait_s (until the motor
-    reported idle), all_wait_s (until every motor did), settle_s (until the read-back showed the position asked);
+    reported idle), all_wait_s (until every motor did), settle_s (until the read-back showed the position asked),
+    post_settle_s (the wait after it: timing.grating_settle_s for the grating turret);
     settle_stable / settle_timeout when it never did."""
     out = {"seconds": r.get("seconds")}
-    for k in ("move_call_s", "wait_s", "all_wait_s", "settle_s", "settle_stable", "settle_timeout", "blocking",
-              "until_target_s", "until_target_timeout", "until_target_stable"):
+    for k in ("move_call_s", "wait_s", "all_wait_s", "settle_s", "post_settle_s", "settle_stable", "settle_timeout",
+              "blocking", "until_target_s", "until_target_timeout", "until_target_stable"):
         if r.get(k) not in (None, ""):
             out[k] = float(r[k]) if k.endswith("_s") else True
     if r.get("move_id") not in (None, ""):

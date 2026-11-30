@@ -1252,6 +1252,8 @@ class SimLabSpec:
                 **({"spectro_asked_nm": f_nm, "spectro_nm": f_nm} if abs(t_nm - f_nm) < 1e-9 else {}),
                 "spectro_after_data": round(self._placed_centre(f_nm, t_nm), 4),
                 **self._hold_ensure_sim(p),
+                **({"spectro_double_landed": 1, "t_spectro_reland_s": 0.01}
+                   if str(p.get("spectro_double_land", "0")) == "1" else {}),
                 **({"hold_after_acq_held": "yes", "hold_after_acq_shutter_mode": 1, "hold_after_acq_shutter_label": "On"}
                    if getattr(self, "held", False) else
                    {"hold_after_acq_held": "not held", "hold_after_acq_last_release": getattr(self, "hold_last_why", "")}

@@ -3743,3 +3743,23 @@ def test_a_held_shutter_found_closed_is_opened_again(tmp_path):
     a_ = st["studies"]["a"]
     assert a_["shutter_hold"]["found_closed_and_reopened"] == 1 and any("before an acquisition" in w
                                                                         for w in a_["warnings"]), a_["warnings"]
+
+
+def test_double_landing_after_a_grating_return_by_default():
+    """Nicola, 2026-11-30: after returns from 600 and 1800 the spectrum landed +1.08 / +0.92 cm-1 off with the
+    read-back on target; landed again -0.08 / -0.35. The double landing is on by default, also after a grating set by
+    an earlier request or `instrument set`, and the grating's post-move settle is reported."""
+    import labspec_translator.runner as R
+    assert P.load()["spectrometer"]["double_landing_after_grating"] is True
+    S.ensure(config.active_bridge_dir())
+    assert api.set_instrument({"grating": 1200})["ok"]
+    assert api.set_instrument({"grating": 1800})["ok"]
+    assert R.grating_landing_pending()
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+          "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}
+    run_inline({"s": sp})                       # the grating is already 1800 here: set by the earlier call
+    assert not R.grating_landing_pending()
+    assert api._move_timing({"seconds": 15.4, "post_settle_s": "15.0"})["post_settle_s"] == 15.0
+    # the bridge never skips a double landing when the read-back is already on target
+    vbs = (Path(R.__file__).parent / "vbs" / "bridge_main.vbs").read_text(encoding="utf-8")
+    assert 'GetP(cmd, "spectro_double_land", "0") <> "1" Then' in vbs

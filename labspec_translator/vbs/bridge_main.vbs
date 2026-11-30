@@ -1561,7 +1561,9 @@ Sub VAcquireInner(cmd, res)
             End If
         End If
     End If
-    If f > 0 And f = t And GetP(cmd, "center_move", "1") = "1" And IsNumeric(cur) And cur <> "" And GetP(cmd, "spectro_force", "0") <> "1" Then
+    ' a double landing is never skipped: after a grating return the read-back shows the target while LabSpec's own
+    ' repositioning left backlash it cannot show (Nicola, 2026-11-30: +1.08 / +0.92 cm-1 with spectro_before_nm on target)
+    If f > 0 And f = t And GetP(cmd, "center_move", "1") = "1" And IsNumeric(cur) And cur <> "" And GetP(cmd, "spectro_force", "0") <> "1" And GetP(cmd, "spectro_double_land", "0") <> "1" Then
         If Abs(CDbl(cur) - f) <= ParseNum(GetP(cmd, "spectro_tol_nm", "0.01")) Then
             res("spectro_nm") = cur
             res("spectro_asked_nm") = f
@@ -1610,7 +1612,9 @@ Sub VAcquireInner(cmd, res)
             apJog = ParseNum(GetP(cmd, "spectro_jog_nm", "3"))
             If apJog = 0 Then apJog = 3
             r = BlockingMove(spm, f + apJog, "", LS_MOTOR_VALUE)
+            res("t_reland_jog_call_s") = Secs(Elapsed(tp))
             waitedS = WaitMotor(spm, gNoId, 120, res)
+            res("t_reland_jog_s") = Secs(Elapsed(tp))
             apVal = ParseNum(GetP(cmd, "spectro_approach_nm", "0"))
             If apVal <> 0 And apJog <> apVal Then
                 r = BlockingMove(spm, f + apVal, "", LS_MOTOR_VALUE)

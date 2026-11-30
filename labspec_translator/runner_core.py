@@ -395,6 +395,8 @@ class Ctx:
             self.hold_log.append({"released": True, "by": verb})
         if verb == "acquire" and r["ok"] and params.get("out"):
             self._exposure_used(r, params)
+            if str(r.get("spectro_double_landed", "")) == "1":
+                note_landed()
         if not r["ok"]:
             if r.get("stopped_by") == "operator" or r.get("halted") == "1":
                 raise Stop("stopped by the operator in LabSpec", "operator")
@@ -1782,13 +1784,37 @@ BLOCK_BY_HAND = ("THE LASER IS NOT TURNED OFF BY ls6t: without a confirmed laser
 
 def note_grating_set(asked, got, by: str) -> None:
     """The last grating change ls6t made, for the warm-up log (LS6T_HOME/last_grating_set.json): study setups too,
-    not only `instrument set` (2026-11-23)."""
+    not only `instrument set` (2026-11-23). 'landed' false until a spectrum has landed the spectrometer twice after it
+    (spectrometer.double_landing_after_grating)."""
     try:
         p = config.home() / "last_grating_set.json"
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(
-            {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "asked": asked, "got": got, "by": by}), encoding="utf-8")
+            {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "asked": asked, "got": got, "by": by, "landed": False}),
+            encoding="utf-8")
     except OSError:
+        pass
+
+
+def grating_landing_pending() -> bool:
+    """A grating change (here or by an earlier request, `instrument set` too) not yet followed by a double landing
+    (Nicola, 2026-11-30: after returns from 600 and 1800 the spectrum landed +1.08 / +0.92 cm-1 off, -0.08 / -0.35 once
+    landed again; the read-back showed the target)."""
+    try:
+        d = json.loads((config.home() / "last_grating_set.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return d.get("landed") is False
+
+
+def note_landed() -> None:
+    try:
+        p = config.home() / "last_grating_set.json"
+        d = json.loads(p.read_text(encoding="utf-8"))
+        if d.get("landed") is False:
+            d.update(landed=True, landed_time=time.strftime("%Y-%m-%dT%H:%M:%S"))
+            p.write_text(json.dumps(d), encoding="utf-8")
+    except (OSError, ValueError):
         pass
 
 

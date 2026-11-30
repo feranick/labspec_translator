@@ -21,7 +21,7 @@ from .runner_core import (
     BLOCK_BY_HAND, Ctx, Stop, _acq_timeout, _af_bound, _band_said, _check_abs, _eta, _f,
     _finish, _focus_here, _jsonable, _live_view, _objective_source, _paint_band, _progress,
     _retract_before_xy, _setup, _shutter_gate, _snapshot, _video_focus_after_travel, _warmup,
-    _z_direct, ae_record, axial_shape, clean, grating_guard, header_ics_denoise, motor_args,
+    _z_direct, ae_record, axial_shape, clean, grating_guard, grating_landing_pending, header_ics_denoise, motor_args,
     move_extra, move_z, note_laser_selected, optics_record, settle_reason, shutter_args,
     shutter_report, study_envelope, timing, travel_xy, warmup_s, write_json,
 )
@@ -261,8 +261,11 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                 params["spectro_force"] = 1
                 params["spectro_jog_nm"] = float(jog_) if jog_ not in (None, "") else (
                     abs(appr_) + 1.0 if appr_ else 3.0)
-            if k == 0 and grating_changed and (prof.get("spectrometer") or {}).get("double_landing_after_grating"):
-                # double landing after a grating change: land once from home/re-index, then jog + approach + land
+            if k == 0 and (grating_changed or grating_landing_pending()) and \
+                    (prof.get("spectrometer") or {}).get("double_landing_after_grating", True):
+                # double landing after a grating change (this study's, or an earlier one not yet landed twice): land
+                # once, then jog + approach + land, even when the read-back is already on target (Nicola, 2026-11-30:
+                # +1.08 / +0.92 cm-1 after returns from 600 / 1800, -0.08 / -0.35 landed again)
                 jog_ = (prof.get("spectrometer") or {}).get("repeat_jog_nm")
                 params["spectro_double_land"] = 1
                 params.setdefault("spectro_jog_nm", float(jog_) if jog_ not in (None, "") else (
