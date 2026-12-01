@@ -539,3 +539,40 @@ without the session cookie, `/` only says "Open the panel with the link from the
 401; STOP and answers also need the page's own header, so a form on another site cannot send them. Answering the
 operator's question from there still needs `operator.panel_answers`. The installer's end-processes step ends this
 panel with ls6t's other processes.
+
+## The go-ahead from the chat (`operator.chat_answers`)
+
+On by default, as on phnt, where it works well alongside the panel; a person turns it off with `ls6t profile set
+operator.chat_answers false`. A request's questions (the first laser exposure, notices) are answerable in the chat: `study_status` shows `awaiting_confirmation` with the
+question, its choices and a `question_id`; the LLM shows you the question word for word and passes on your own
+answer with the tool `confirm`, never one of its own. LabSpec shows the question in a non-blocking window ("Answer in
+the chat (Yes / No)"; closing it answers No: the Yes comes from the chat or the panel), and the panel answers too when `operator.panel_answers` is on: the
+first answer counts. Install the new bridge (`ls6t bridge install`, then start `ls6t_bridge.vbs` in LabSpec) so it
+records `answered_in: the chat`.
+
+## A shared facility PC: user mode, step 1 (policy and admin page)
+
+The user-mode brief (1 Dec 2026) is built in five steps; this is step 1. Steps 2-5 (the session server and pairing,
+the client for users' computers, the per-machine installer, the acceptance tests U0-U7) follow.
+
+1. **Make the facility folder**, in a console run as Administrator: `ls6t admin init`. It makes
+   `C:\ProgramData\ls6t` with `facility.json` and `policy.json` (nobody allowed yet, your account in `admins`), and
+   copies your account's profile, learned corrections, references and logs there (nothing is overwritten). From then
+   on every Windows account on the PC uses that folder for the profile, the instrument lock, the bridge folder and
+   the learned data; requests and spectra stay in each account's own `ls6t_runs`. Reinstall the bridge
+   (`ls6t bridge install`) so LabSpec's script points at the shared bridge folder.
+2. **Set the policy**: `ls6t admin` (as Administrator) opens the admin page: the limits for every account (never
+   above the profile's), the defaults, each account (allowed, study kinds, unsupervised, longest request and session,
+   its own lower caps, a contact), the admins, and the usage (filter, CSV for billing). Every change is checked,
+   written atomically and logged. From your own computer: `ls6t admin --ssh USER@PC`.
+3. **What a user gets**: validation applies the account's effective limits (the lowest of the profile's, the
+   policy's and its own: laser power is the highest filter), refuses kinds it may not run, requests longer than its
+   longest request, and every request when the account is not allowed or the policy is missing or invalid. A request
+   keeps the limits it was validated with while it runs. Users cannot change the profile. Each request adds a line to
+   `usage\<account>.jsonl` (account, start, end, minutes, time spent acquiring, kinds, outcome).
+4. **Who is admin**: accounts listed in the policy's `admins` (e.g. the SSH accounts of the people who run the PC),
+   and any Administrator running elevated. Only an elevated Administrator writes the policy.
+
+Until the per-machine installer (step 4) sets the folder's permissions, other accounts cannot write the lock and the
+learned data in `C:\ProgramData\ls6t`: try user mode with a second account only after step 4. The limits are
+guardrails on what an LLM does through ls6t, not a security boundary: anyone with a Windows login can use LabSpec.

@@ -34,6 +34,7 @@ gMoveN = 0
 gBlocking = ""
 
 Dim gInbox, gOutbox, gHb, gStopFlag, gHalted, gQuit, gLastBeat, gLastPopup, gPopupOpen, gViews, gStoppedBy
+Dim gAnswerBy
 Dim gVerb, gSeq, gLastSeq, gChunk
 Dim gLaserOpen, gLaserT0, gLaserS, gLaserMotor, gLaserOldMode, gLaserOffLabel, gLaserBy
 Dim gHoldOn, gHoldMotor, gHoldOldMode, gHoldOldIdx, gHoldT0, gHoldMaxS   ' the shutter held open across spectra
@@ -3114,27 +3115,32 @@ End Sub
 Function ReadPanelAnswer()
     Dim f, kv
     ReadPanelAnswer = ""
+    gAnswerBy = ""
     f = LS6T_BRIDGE_DIR & "\answer.txt"
     If Not fso.FileExists(f) Then Exit Function
     On Error Resume Next
     Set kv = ReadKV(f)
     fso.DeleteFile f, True
     If Err.Number = 0 Then
-        If GetP(kv, "seq", "") = gSeq Then ReadPanelAnswer = LCase(GetP(kv, "answer", ""))
+        If GetP(kv, "seq", "") = gSeq Then
+            ReadPanelAnswer = LCase(GetP(kv, "answer", ""))
+            gAnswerBy = LCase(GetP(kv, "by", "panel"))
+        End If
     End If
     Err.Clear
     On Error GoTo 0
 End Function
 
 Sub VAskRemote(cmd, res, yesWord, noWord)
-    Dim t0, a, who, tmo, r, txt
+    Dim t0, a, who, tmo, r, txt, where
     tmo = ParseNum(GetP(cmd, "timeout_s", "3600"))
+    where = GetP(cmd, "answer_where", "the ls6t panel")
     txt = Replace(GetP(cmd, "text", "ls6t: continue?"), "#", " ")
     On Error Resume Next
     If gPopupOpen Then LabSpec.Message "#", LS_MB_NON_BLOCKING
     gPopupOpen = False
     Err.Clear
-    LabSpec.Message txt & vbCrLf & vbCrLf & "Answer in the ls6t panel (Yes / No). Closing this window answers No." & _
+    LabSpec.Message txt & vbCrLf & vbCrLf & "Answer in " & where & " (Yes / No). Closing this window answers No." & _
                     "#ls6t: a question#No", LS_MB_NON_BLOCKING
     If Err.Number <> 0 Then
         Err.Clear
@@ -3148,7 +3154,7 @@ Sub VAskRemote(cmd, res, yesWord, noWord)
         a = ReadPanelAnswer()
         If a <> "" Then
             If a = "yes" Or a = "ok" Then res("answer") = yesWord Else res("answer") = noWord
-            res("answered_in") = "the ls6t panel"
+            If gAnswerBy = "chat" Then res("answered_in") = "the chat" Else res("answered_in") = "the ls6t panel"
             Exit Do
         End If
         r = LabSpec.Message("", LS_MB_NON_BLOCKING)

@@ -16,6 +16,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("LS6T_HOME", str(tmp_path / "home"))
     monkeypatch.delenv("LS6T_PROFILE", raising=False)
     monkeypatch.delenv("LS6T_MAX_MINUTES", raising=False)
+    monkeypatch.setenv("LS6T_FACILITY", "")            # no facility folder unless a test makes one
     monkeypatch.setenv("LS6T_CONFIRM", "request")
     yield
     S.stop_all()

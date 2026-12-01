@@ -4,6 +4,7 @@
 |---|---|---|
 | LS6T_OUT | request folders | ~/ls6t_runs |
 | LS6T_HOME | profile, bridge folder, instrument lock | ~/ls6t |
+| LS6T_FACILITY | the shared folder of a facility PC (user mode): it replaces LS6T_HOME once `ls6t admin init` made it; "" turns it off | Windows: %ProgramData%\ls6t |
 | LS6T_BRIDGE_DIR | the folder the LabSpec bridge script watches | $LS6T_HOME/bridge |
 | LS6T_PROFILE | the machine profile (a person edits its limits) | $LS6T_HOME/profile.json |
 | LS6T_MODE | labspec (the instrument) or sim (the built-in simulator) | labspec |
@@ -25,7 +26,29 @@ def _path(var: str, default: Path) -> Path:
     return Path(v).expanduser() if v else default
 
 
+def facility_dir() -> Path | None:
+    """Where a facility PC keeps what belongs to the instrument (the profile, the instrument lock, the bridge folder,
+    the learned corrections and references, the policy, the usage logs): one folder for every Windows account
+    (2026-12-01, the user-mode brief). None: no facility folder configured."""
+    v = os.environ.get("LS6T_FACILITY")
+    if v is not None:
+        return Path(v).expanduser() if v.strip() else None
+    if os.name == "nt":
+        return Path(os.environ.get("ProgramData") or r"C:\ProgramData") / "ls6t"
+    return None
+
+
+def facility_active() -> bool:
+    """A facility folder made by `ls6t admin init` (its facility.json): ls6t then runs in facility mode."""
+    f = facility_dir()
+    return f is not None and (f / "facility.json").exists()
+
+
 def home() -> Path:
+    """The instrument's folder: the facility folder in facility mode (LS6T_HOME is then ignored: every account must
+    share the lock, the profile and the learned data), else LS6T_HOME (~/ls6t). Requests stay per account (out_dir)."""
+    if facility_active():
+        return facility_dir()
     return _path("LS6T_HOME", Path.home() / "ls6t")
 
 
@@ -116,4 +139,4 @@ def settings() -> dict:
     return {"LS6T_MODE": mode(), "LS6T_OUT": str(out_dir()), "LS6T_HOME": str(home()),
             "LS6T_BRIDGE_DIR": str(active_bridge_dir()), "LS6T_PROFILE": str(profile_path()),
             "LS6T_CONFIRM": confirm_policy(), "LS6T_HEARTBEAT_S": heartbeat_s(),
-            "LS6T_MAX_MINUTES": max_minutes_env()}
+            "LS6T_MAX_MINUTES": max_minutes_env(), "LS6T_FACILITY": str(facility_dir()) if facility_active() else None}

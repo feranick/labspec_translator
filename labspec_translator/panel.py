@@ -46,18 +46,24 @@ def question(req: Path | None, hb: dict | None) -> dict | None:
     w = runner.read_json(req / "waiting.json", None)
     if not w:
         return None
-    prof_ok = False
+    prof_ok = chat_ok = False
     try:
         from . import profile as P
-        prof_ok = bool((P.load().get("operator") or {}).get("panel_answers"))
+        op_ = P.load().get("operator") or {}
+        prof_ok, chat_ok = bool(op_.get("panel_answers")), bool(op_.get("chat_answers"))
     except Exception:  # noqa: BLE001
         pass
     q = {"verb": w.get("verb"), "text": w.get("text"), "since": w.get("since"),
          "waiting_s": round(time.time() - float(w.get("since") or time.time()), 1),
          "choices": w.get("choices") or (["yes", "no"] if w.get("verb") == "confirm" else ["ok", "cancel"]),
-         "answer_in": w.get("answer_in") or "LabSpec", "panel_answers": prof_ok and "panel" in str(w.get("answer_in"))}
+         "answer_in": w.get("answer_in") or "LabSpec", "panel_answers": prof_ok and "panel" in str(w.get("answer_in")),
+         "chat_answers": chat_ok and "the chat" in str(w.get("answer_in"))}
     if hb and hb.get("verb") == w.get("verb") and hb.get("seq"):
         q["seq"] = str(hb["seq"])
+    if not q["chat_answers"]:
+        q["why_not_in_chat"] = ("answer it in LabSpec or the panel (answers from the chat are off: a person turns them "
+                                "on with `ls6t profile set operator.chat_answers true`)" if not chat_ok else
+                                "answer it in LabSpec (this question was asked before chat answers were turned on)")
     if not q["panel_answers"]:
         q["why_not_here"] = ("answer it in LabSpec (answers from the panel are off: a person turns them on with "
                              "`ls6t profile set operator.panel_answers true`)" if not prof_ok else
@@ -111,7 +117,8 @@ def state(read_status: bool = True, last_status: dict | None = None) -> dict:
 
 
 def act(cmd: dict) -> dict:
-    """STOP (as `ls6t cancel`) or an answer to the question the request waits for."""
+    """STOP (as `ls6t cancel`) or an answer to the question the request waits for ({"op": "answer", "answer", "seq",
+    "by": "panel" (default) or "chat"}: each needs its own setting, operator.panel_answers / chat_answers)."""
     op = str((cmd or {}).get("op") or "")
     lock = runner.read_json(runner.lock_path(), None)
     req = _active_request(lock)
@@ -129,15 +136,19 @@ def act(cmd: dict) -> dict:
         ans = str(cmd.get("answer") or "").lower()
         if not q:
             return {"ok": False, "error": "no question is waiting"}
-        if not q.get("panel_answers"):
+        by = "chat" if str(cmd.get("by") or "panel") == "chat" else "panel"
+        if by == "panel" and not q.get("panel_answers"):
             return {"ok": False, "error": q.get("why_not_here") or "answer it in LabSpec"}
-        if ans not in ("yes", "no", "ok", "cancel"):
-            return {"ok": False, "error": "answer: yes or no"}
+        if by == "chat" and not q.get("chat_answers"):
+            return {"ok": False, "error": q.get("why_not_in_chat") or "answer it in LabSpec"}
+        if ans not in (q.get("choices") or ("yes", "no", "ok", "cancel")):
+            return {"ok": False, "error": "answer: " + " or ".join(q.get("choices") or ("yes", "no"))}
         if not q.get("seq") or str(cmd.get("seq") or "") != q["seq"]:
             return {"ok": False, "error": "that question is no longer the one waiting: look again"}
         # written as the bridge's other files (UTF-16 with a BOM: LabSpec's script reads them in Unicode mode)
-        _write_atomic(b.dir / "answer.txt", encode({"seq": q["seq"], "answer": ans, "time": f"{time.time():.3f}"}))
-        return {"ok": True, "answered": ans, "question": q.get("text")}
+        _write_atomic(b.dir / "answer.txt", encode({"seq": q["seq"], "answer": ans, "by": by,
+                                                       "time": f"{time.time():.3f}"}))
+        return {"ok": True, "answered": ans, "question": q.get("text"), "request": req.name}
     return {"ok": False, "error": f"unknown op {op!r}: stop or answer"}
 
 

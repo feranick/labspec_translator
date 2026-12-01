@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, BRIDGE_PROTOCOL, config, plan, runner, spectra
+from . import __version__, BRIDGE_PROTOCOL, config, facility, plan, runner, spectra
 from . import format as F
 from . import profile as P
 from . import shutter as SH
@@ -79,6 +79,21 @@ def tool_status() -> dict:
         out["settings_error"] = str(exc)
         return out
     try:
+        acc = facility.access()
+        if acc["facility"]:
+            # a facility PC: who this is, and for a user its limits (the policy the admin set)
+            if acc["mode"] == "user":
+                pol, probs = facility.load_policy()
+                if pol is None:
+                    acc["policy_problems"] = probs[:5]
+                else:
+                    eff = facility.effective(pol, acc["user"])
+                    acc["allowed"], acc["kinds"] = eff.get("allowed"), eff.get("kinds")
+                    acc["limits"], acc["unsupervised"] = eff.get("limits"), eff.get("unsupervised")
+            out["facility"] = acc
+    except Exception as exc:  # noqa: BLE001 - only reported
+        out["facility"] = {"error": f"{type(exc).__name__}: {exc}"}
+    try:
         import numpy
         import scipy
         out["numpy"], out["scipy"] = numpy.__version__, scipy.__version__
@@ -130,15 +145,40 @@ def study_format() -> dict:
     return F.study_format(status=tool_status())
 
 
+def _validate(studies: dict) -> tuple[dict, dict]:
+    """F.validate with the facility policy of this account (facility.for_request): its limits applied to the
+    profile, its kinds, whether it may run at all, its longest request. Single and admin: as before."""
+    fr = facility.for_request(studies if isinstance(studies, dict) else {})
+    v = F.validate(studies, fr["profile"])
+    if fr["mode"] != "user" or not isinstance(studies, dict) or "_" in v and len(v) == 1:
+        return v, fr
+    total = sum(r.get("estimate", {}).get("minutes", 0) or 0 for r in v.values())
+    eff = fr.get("effective") or {}
+    hours = eff.get("request_hours_max")
+    over = []
+    if isinstance(hours, (int, float)) and total > hours * 60:
+        over = [f"facility policy: the request takes about {total:.0f} min, above the longest request allowed for "
+                f"{fr['user']} ({hours:g} h): split it, or {facility.NOT_ADMIN}"]
+    for name, r in v.items():
+        # a limit the policy lowered: said, so the LLM does not look for the profile's value
+        r["errors"] = [e + f" (with {fr['user']}'s facility limits: study_format status.facility.limits)"
+                       if ("limits." in e or "max_filter_pct" in e) else e for e in (r.get("errors") or [])]
+        extra = fr["errors"] + fr["study_errors"].get(name, []) + over
+        if extra:
+            r["errors"] = extra + list(r.get("errors") or [])
+            r["ok"] = False
+    return v, fr
+
+
 def validate(studies: dict) -> dict:
-    return F.validate(studies)
+    return _validate(studies)[0]
 
 
 def inputs(study: dict, name: str = "study") -> dict:
     """What a study would send to the bridge, without running it. Nothing is sent, so a profile not yet reviewed is
     a note here, not a refusal (the study itself is refused until the review): this is when it is most useful."""
     prof = P.load()
-    v = F.validate({name: study})[name]
+    v = _validate({name: study})[0][name]
     gate = P.review_gate(prof) if prof.get("measured") else None
     errors = [e for e in v["errors"] if not (gate and e == gate)]
     if errors:
@@ -521,7 +561,7 @@ def start(studies: dict, inline: bool = False, order: list | None = None) -> dic
         if sorted(map(str, order)) != sorted(studies) or len(set(order)) != len(order):
             return {"ok": False, "errors": {"order": [f"order must name every study once: {', '.join(studies)}"]}}
         studies = {n: studies[n] for n in order}
-    v = F.validate(studies)
+    v, fr = _validate(studies)
     bad = {n: r["errors"] for n, r in v.items() if not r["ok"]}
     if bad:
         log_rejected("run_studies", {"studies": list(studies)}, bad)
@@ -530,7 +570,13 @@ def start(studies: dict, inline: bool = False, order: list | None = None) -> dic
     req = {"translator": __version__, "mode": config.mode(), "bridge_dir": str(config.active_bridge_dir()),
            "created": time.time(), "studies": list(studies), "estimate_min": {n: v[n]["estimate"]["minutes"]
                                                                               for n in studies},
-           "stop_sim": not inline}
+           "stop_sim": not inline, "user": fr["user"], "access": fr["mode"]}
+    if fr["mode"] == "user":
+        # the limits it was validated with: the runner keeps them for the whole request (a lowered limit applies
+        # to the next request, not this one)
+        eff = fr.get("effective") or {}
+        req["policy"] = {"limits": eff.get("limits"), "kinds": eff.get("kinds"),
+                         "unsupervised": eff.get("unsupervised"), "request_hours_max": eff.get("request_hours_max")}
     runner.write_json(folder / "request.json", req)
     runner.write_json(folder / "studies.json", studies)
     runner.write_json(folder / "validation.json", v)
@@ -589,6 +635,17 @@ def _state(folder: Path) -> dict:
                           + (f". runner.log: {tail}" if tail else ""))
             runner.write_json(folder / "state.json", st)
             runner.free_lock_of(folder)         # its runner is gone: the instrument is free (2026-11-25)
+            if config.facility_active():        # its usage line, which the runner could not write
+                rq = runner.read_json(folder / "request.json", {}) or {}
+                t0 = float(st.get("started") or rq.get("created") or time.time())
+                facility.record_usage({
+                    "user": rq.get("user"), "access": rq.get("access"), "request": folder.name, "folder": str(folder),
+                    "start": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)),
+                    "end": time.strftime("%Y-%m-%dT%H:%M:%S"), "minutes": round((time.time() - t0) / 60, 2),
+                    "acquisition_s": None, "kinds": sorted({str((s or {}).get("kind", "spectrum")) for s in
+                                                            (runner.read_json(folder / "studies.json", {}) or {}).values()
+                                                            if isinstance(s, dict)}),
+                    "studies": len(runner.read_json(folder / "studies.json", {}) or {}), "outcome": "interrupted"})
             for n in runner.read_json(folder / "studies.json", {}):
                 res = folder / n / f"{n}.json"
                 if not res.exists():
@@ -604,6 +661,40 @@ def waiting_for(folder) -> str | None:
         return None
     return (f"the operator's go-ahead in LabSpec ({time.time() - float(w.get('since', time.time())):.0f} s so far)"
             + (f": {w['text']}" if w.get("text") else ""))
+
+
+def _chat_question(folder: Path) -> dict | None:
+    """The operator's question this request waits for, when it can be answered from the chat (operator.chat_answers)
+    and the bridge is in it now (its seq: the question_id)."""
+    try:
+        from . import panel as PN
+        from .bridge import Bridge
+        q = PN.question(Path(folder), Bridge().heartbeat())
+    except Exception:  # noqa: BLE001
+        return None
+    return q if q and q.get("chat_answers") and q.get("seq") else None
+
+
+def confirm(request: str, answer: str, question_id: str) -> dict:
+    """The person's answer, given in the chat, to the question the request waits for (study_status
+    awaiting_confirmation). Only with operator.chat_answers (a person's setting); only the request holding the
+    instrument; question_id must name the question still waiting."""
+    folder = _resolve(request)
+    from . import panel as PN
+    lock = runner.read_json(runner.lock_path(), None)
+    active = PN._active_request(lock)
+    if active is None or Path(active).resolve() != folder.resolve():
+        return {"ok": False, "error": f"{folder.name} is not the request holding the instrument: nothing of it waits "
+                                      "for an answer", "request": str(folder)}
+    if not (folder / "waiting.json").exists():
+        return {"ok": False, "error": "no question is waiting in this request (answered already, or not asked yet): "
+                                      "call study_status", "request": str(folder)}
+    r = PN.act({"op": "answer", "answer": str(answer or "").strip().lower(), "seq": str(question_id or ""),
+                "by": "chat"})
+    r["request"] = str(folder)
+    r["next"] = ("call study_status (the bridge takes the answer within a second)" if r.get("ok") else
+                 "call study_status and show the person the question waiting now")
+    return r
 
 
 def status(request: str, wait_s: float = 0) -> dict:
@@ -638,7 +729,16 @@ def status(request: str, wait_s: float = 0) -> dict:
         # every study has its result; the request is still closing (the shutter, the return to the start spot,
         # LabSpec's configuration): said, not a silent 'running' (T9.23 run 2)
         out["stage"] = "finishing: the studies are done; the request is closing (shutter, start spot)"
-    if wt:
+    q = _chat_question(folder) if wt else None
+    if q:
+        out["awaiting_confirmation"] = {"question": q.get("text"), "choices": q.get("choices"),
+                                        "question_id": q["seq"], "waiting_s": q.get("waiting_s"),
+                                        "also_answerable_in": q.get("answer_in")}
+        out["next"] = ("show the person awaiting_confirmation.question word for word and ask for their answer; call "
+                       "confirm(request, answer, question_id) only with the person's own answer, never on your own. "
+                       "They may answer in LabSpec or the panel instead: if you can keep working while they read it, "
+                       "call study_status with wait_s 50 (again while it is not final)")
+    elif wt:
         out["next"] = ("waiting for the operator's go-ahead in LabSpec (a person at the instrument answers the "
                        "question there; LS6T_CONFIRM sets when ls6t asks): tell the user, then call study_status "
                        "again")
@@ -2406,7 +2506,11 @@ def profile_set(key: str, value_json: str) -> dict:
     was_auto = bool(prof.pop("auto", None))
     if was_auto:
         prof["source"] = str(prof.get("source", "")).replace("automatic", "changed by a person; first automatic", 1)
-    out = {"ok": True, "key": key, "old": old, "new": value, "profile": str(P.save(prof))}
+    try:
+        saved = P.save(prof)
+    except PermissionError as exc:
+        return {"ok": False, "key": key, "error": str(exc)}
+    out = {"ok": True, "key": key, "old": old, "new": value, "profile": str(saved)}
     if note:
         out["repaired"] = note
     if was_auto:

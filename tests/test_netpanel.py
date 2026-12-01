@@ -177,6 +177,7 @@ def test_a_yes_from_the_page_reaches_the_request(net):
     w = {"for": "operator", "verb": "confirm", "text": "ls6t: about to expose ... Continue?", "since": time.time(),
          "answer_in": "the ls6t panel or LabSpec", "choices": ["yes", "no"]}
     _fake_request(w)
+    (config.active_bridge_dir() / "sim_remote_wait").write_text("1")      # the sim operator is away from LabSpec
     got = {}
     th = threading.Thread(target=lambda: got.update(Bridge().call("confirm", timeout_s=60, remote=1,
                                                                   text=w["text"])), daemon=True)

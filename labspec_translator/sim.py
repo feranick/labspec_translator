@@ -746,8 +746,13 @@ class SimLabSpec:
             res.update(extended=1, extended_returned=0, extended_s=round(9 * 0.5, 2))
         return res
 
+    def _remote_waits(self, p) -> bool:
+        """A remote question (panel or chat answers) waits for that answer only with sim_remote_wait; otherwise the
+        simulator's operator answers in LabSpec as usual (chat answers are on by default: 2026-12-01)."""
+        return str(p.get("remote", "0")) == "1" and (self.dir / "sim_remote_wait").exists()
+
     def v_notice(self, p):
-        if str(p.get("remote", "0")) == "1":
+        if self._remote_waits(p):
             return self._ask_remote(p, "ok", "cancel")
         if (self.dir / "sim_notice_cancel").exists():
             return {"answer": "cancel"}
@@ -960,7 +965,8 @@ class SimLabSpec:
 
     def _ask_remote(self, p, yes: str, no: str) -> dict:
         """The bridge's VAskRemote: waits for the panel's answer.txt naming this command's seq, ls6t's stop, or the
-        timeout (scaled)."""
+        timeout (scaled). Used only with sim_remote_wait (a person away from LabSpec): otherwise the simulator's
+        operator answers in LabSpec at once, as for a question asked there (_remote_waits)."""
         t0 = time.monotonic()
         tmo = float(p.get("timeout_s", 3600) or 3600)
         f = self.dir / "answer.txt"
@@ -973,7 +979,8 @@ class SimLabSpec:
                     kv = {}
                 if str(kv.get("seq", "")) == str(self.seq):
                     a = str(kv.get("answer", "")).lower()
-                    return {"answer": yes if a in ("yes", "ok") else no, "answered_in": "the ls6t panel",
+                    by = "the chat" if str(kv.get("by", "")).lower() == "chat" else "the ls6t panel"
+                    return {"answer": yes if a in ("yes", "ok") else no, "answered_in": by,
                             "answer_after_s": round(time.monotonic() - t0, 2)}
             who = self._stop_check()
             if who:
@@ -983,7 +990,7 @@ class SimLabSpec:
             time.sleep(0.05)
 
     def v_confirm(self, p):
-        if str(p.get("remote", "0")) == "1":
+        if self._remote_waits(p):
             return self._ask_remote(p, "yes", "no")
         # sim_operator_dz: the operator moves Z by this much by hand before answering a question that asks for it
         # (the objective clearance: "move Z TOWARD the sample by hand")

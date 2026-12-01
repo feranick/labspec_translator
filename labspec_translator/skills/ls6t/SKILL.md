@@ -59,6 +59,12 @@ retry at once. For two calibrations meant to measure drift, wait at least 30 min
   reliable, and why. List the warnings in one line each.
 - Never invent a number.
 
+## A question waiting
+
+- If `study_status` shows `awaiting_confirmation`, show its question to the user word for word and
+  ask for their answer. Call `confirm(request, answer, question_id)` only with the answer they gave,
+  never on your own. They may answer in LabSpec or the panel instead: then call `study_status` again.
+
 ## The panel on the person's own computer
 
 - Only when the person asks to open the ls6t panel in their own browser: call `panel_access`. Give

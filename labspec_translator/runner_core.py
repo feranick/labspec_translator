@@ -256,6 +256,7 @@ class Ctx:
         self.stage_frame = None             # X / Y relative or absolute (Xabs / Yabs), read at the request's start
         self.saved_config = None            # LabSpec's configuration saved at the start (session.restore_config)
         self.confirmed = False
+        self.acq_s = 0.0                    # time spent acquiring (exposure x accumulations; native maps: the call)
         self.calls: list = []                  # every bridge command: verb, seconds, the bridge's own t_*_s phases
         self.holding = False                   # the laser shutter held open for a study's spectra
         self.keep_hold = False                 # and kept into the next study (same laser, holds too)
@@ -350,14 +351,17 @@ class Ctx:
         if verb in OPERATOR_VERBS:
             # answered in ls6t's panel too (operator.panel_answers, a person's setting): LabSpec then shows the
             # question in a non-blocking window and the bridge waits for either (Nicola, 2026-12-01)
-            panel_ = bool((self.prof.get("operator") or {}).get("panel_answers"))
-            if panel_:
+            op_ = self.prof.get("operator") or {}
+            panel_, chat_ = bool(op_.get("panel_answers")), bool(op_.get("chat_answers"))
+            where_ = " or ".join(w_ for w_, on_ in (("the ls6t panel", panel_), ("the chat", chat_)) if on_)
+            if where_:
                 params["remote"] = 1
+                params["answer_where"] = where_
             # the request waits for a person at LabSpec: study_status and the flat tools say so (2026-11-25: an
             # unattended small-model client saw a silent 'setup' while the go-ahead dialog waited)
             try:
                 write_json(wf, {"for": "operator", "verb": verb, "text": str(params.get("text", ""))[:1200],
-                                "since": time.time(), "answer_in": "the ls6t panel or LabSpec" if panel_ else "LabSpec",
+                                "since": time.time(), "answer_in": f"{where_} or LabSpec" if where_ else "LabSpec",
                                 "choices": ["yes", "no"] if verb == "confirm" else ["ok", "cancel"]})
             except OSError:
                 pass
@@ -367,6 +371,12 @@ class Ctx:
             rec.update({k: _f(v) for k, v in r.items() if k.startswith("t_") and k.endswith("_s") and _f(v) is not None})
             if verb in ("acquire", "map_native"):
                 rec["shutter"] = "held" if (self.holding and not laser_off) else "auto"
+                if not laser_off and r.get("ok", True) not in (0, "0", False):
+                    if verb == "acquire":
+                        self.acq_s += (_f(r.get("exposure_s")) or _f(params.get("exposure_s")) or 0.0) * \
+                            (_f(params.get("accumulations")) or 1.0)
+                    else:
+                        self.acq_s += rec["s"]
             if verb == "move" and params.get("motor"):
                 rec["motor"] = params["motor"]
             if str(r.get("spectro_skipped", "")) == "1":
@@ -833,6 +843,10 @@ def run_request(folder: Path | str) -> dict:
     studies = read_json(folder / "studies.json", {})
     req = read_json(folder / "request.json", {})
     prof = P.load()
+    if isinstance(req.get("policy"), dict) and req["policy"].get("limits"):
+        # a facility account's request: the limits it was validated with, for its whole run (facility.py)
+        from . import facility
+        prof = facility.apply_limits(prof, req["policy"]["limits"])
     started = time.time()
     state = {"state": "running", "started": started, "pid": os.getpid()}
     bridge_dir = Path(req.get("bridge_dir") or config.active_bridge_dir())
@@ -977,6 +991,16 @@ def run_request(folder: Path | str) -> dict:
         _release_lock(folder)
         state["seconds"] = round(time.time() - started, 1)
         write_json(folder / "state.json", state)
+        if config.facility_active():
+            from . import facility
+            facility.record_usage({
+                "user": req.get("user"), "access": req.get("access"), "request": folder.name, "folder": str(folder),
+                "start": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(started)),
+                "end": time.strftime("%Y-%m-%dT%H:%M:%S"), "minutes": round((time.time() - started) / 60, 2),
+                "acquisition_s": round(getattr(ctx, "acq_s", 0.0) or 0.0, 1) if ctx is not None else 0.0,
+                "kinds": sorted({str((s or {}).get("kind", "spectrum")) for s in studies.values()
+                                 if isinstance(s, dict)}),
+                "studies": len(studies), "outcome": state.get("state")})
         if sim is not None and req.get("stop_sim", True):
             sim.stop()
     return state

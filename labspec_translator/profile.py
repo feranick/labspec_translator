@@ -36,8 +36,11 @@ DEFAULT_PROFILE: dict = {
     # LabSpec optional (Nicola, 2026-11-27); set by a person: ls6t profile set safety.interlocked_enclosure true
     "safety": {"interlocked_enclosure": False, "laser_go_ahead": True},
     # the operator's questions (go-ahead, notices) answerable in ls6t's panel (`ls6t panel --web`, also over SSH) as
-    # well as in LabSpec: LabSpec then shows them in a non-blocking window (closing it answers No). A person's setting
-    "operator": {"panel_answers": False},
+    # well as in LabSpec: LabSpec then shows them in a non-blocking window (closing it answers No). A person's setting.
+    # chat_answers: answerable in the chat too (the MCP tool `confirm`, called by the LLM only with the person's own
+    # answer, never its own). On by default, as on phnt where it works well alongside the panel (Nicola, 2026-12-01);
+    # LabSpec then shows its question in a non-blocking window, where closing it answers No
+    "operator": {"panel_answers": False, "chat_answers": True},
     # the laser shutter's positions (OLConfig on the XploRA: Off / On); ls6t moves it by label and reads it back
     # (2026-11-23: moved by value 0, unchecked, it did not block the beam). by: label or value
     "shutter": {"off": "Off", "on": "On", "by": "label", "verify_max_days": 30, "max_leak_frac": 0.005},
@@ -419,6 +422,11 @@ def load(path: Path | None = None) -> dict:
 def save(prof: dict, path: Path | None = None) -> Path:
     from .io_util import replace_retry
     p = Path(path) if path else config.profile_path()
+    if config.facility_active() and p.resolve() == config.profile_path().resolve():
+        from . import facility
+        if facility.access()["mode"] == "user":
+            raise PermissionError("the profile of a facility PC is changed by its admin only: ask the instrument's "
+                                  "admin")
     p.parent.mkdir(parents=True, exist_ok=True)
     # 'problems' is what load() found, never part of the file (2026-11-25: profile set saved it, and the next load
     # still reported a problem the set had just fixed)

@@ -1,0 +1,264 @@
+"""User mode, step 1 (the brief of 2026-12-01): the facility folder, the policy and each account's effective limits,
+the refusals, the usage log and its CSV, the admin page (admin-only writes, the HTTP checks, the SSH feed)."""
+import csv
+import http.client
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from helpers import SETUP, run_inline
+from labspec_translator import adminpanel as AP, api, config, facility as FA, profile as P
+from labspec_translator import sim as S
+
+ROOT = Path(__file__).resolve().parents[1]
+ME = FA.current_user()
+
+
+@pytest.fixture
+def fac(tmp_path, monkeypatch):
+    """A facility folder made by `ls6t admin init` (as an Administrator), with a profile and a learned file copied
+    from this account's LS6T_HOME."""
+    home = Path(os.environ["LS6T_HOME"])
+    home.mkdir(parents=True, exist_ok=True)
+    P.save(P.load())
+    (home / "xcal.json").write_text("{}")
+    monkeypatch.setenv("LS6T_FACILITY", str(tmp_path / "facility"))
+    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    r = FA.init()
+    assert r["ok"] and r["made"] and r["policy_made"], r
+    assert "profile.json" in r["copied"] and "xcal.json" in r["copied"]
+    assert config.home() == tmp_path / "facility" and config.facility_active()
+    return tmp_path / "facility"
+
+
+def _as_user(monkeypatch, **mine):
+    """This account as a facility user (not elevated, not in admins), with these settings of its own."""
+    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    pol = json.loads(FA.policy_path().read_text())
+    pol["admins"] = []
+    pol["users"] = {ME.upper(): mine} if mine else {}           # accounts match whatever their case
+    assert FA.save_policy(pol, "test")["ok"]
+    monkeypatch.setattr(FA, "is_windows_admin", lambda: False)
+    assert FA.access()["mode"] == "user"
+
+
+def _spectrum(filter_="10%", kind="spectrum", **acq):
+    sp = {"kind": kind, "sample": {"name": "Si"}, "setup": dict(SETUP, filter=filter_),
+          "acquire": dict({"center_cm1": 520.7, "exposure_s": 0.2}, **acq)}
+    return sp
+
+
+def test_no_facility_means_single_mode():
+    assert not config.facility_active() and FA.access()["mode"] == "single"
+    assert "facility" not in api.tool_status()
+    assert api.validate({"s": _spectrum()})["s"]["ok"]
+
+
+def test_init_and_modes(fac, monkeypatch):
+    pol = json.loads(FA.policy_path().read_text())
+    assert pol["admins"] == [ME] and pol["defaults"]["allowed"] is False
+    assert pol["limits"]["acq_s_max"] == P.load()["limits"]["max_exposure_s"]          # from the profile
+    assert FA.access()["mode"] == "admin" and FA.access()["why"].startswith("listed")
+    assert FA.init()["made"] is False                                                   # again: nothing replaced
+    _as_user(monkeypatch)
+    st = api.tool_status()["facility"]
+    assert st["mode"] == "user" and st["allowed"] is False
+
+
+def test_effective_limits_are_the_lowest(fac):
+    prof = P.load()
+    mx = FA.instrument_max(prof)
+    pol = {"version": 1, "limits": {"laser_power_pct_max": 50, "acq_s_max": 120}, "users": {
+        "LAB\\Jdoe": {"allowed": True, "kinds": ["spectrum", "map"], "request_hours_max": 2,
+                      "limits": {"laser_power_pct_max": 25, "acq_s_max": 300}}},
+        "defaults": {"allowed": False, "kinds": ["spectrum"]}, "admins": []}
+    assert FA.check_policy(pol, prof) == []
+    e = FA.effective(pol, "lab\\JDOE", prof)                 # the account's case does not matter
+    assert e["allowed"] and e["kinds"] == ["spectrum", "map"] and e["listed"]
+    assert e["limits"]["laser_power_pct_max"] == 25           # the user's own, lower
+    assert e["limits"]["acq_s_max"] == 120                    # the policy's, lower than the user's 300
+    assert e["limits"]["map_points_max"] == mx["map_points_max"]   # the instrument's, nothing lower
+    assert e["request_hours_max"] == 2
+    other = FA.effective(pol, "LAB\\someone", prof)
+    assert not other["allowed"] and other["kinds"] == ["spectrum"] and other["session_hours_max"] == 4
+    p2 = FA.apply_limits(prof, e["limits"])
+    assert p2["limits"]["max_filter_pct"] == 25 and p2["limits"]["max_exposure_s"] == 120
+    assert all(las["max_filter_pct"] <= 25 for las in p2["lasers"].values())
+    assert p2["limits"]["max_minutes"] == min(prof["limits"]["max_minutes"], 2 * 60)    # its longest request
+    assert prof["limits"]["max_filter_pct"] != 25                          # the profile itself is untouched
+
+
+def test_policy_checks(fac):
+    prof = P.load()
+    mx = FA.instrument_max(prof)
+    bad = {"version": 1, "limits": {"acq_s_max": mx["acq_s_max"] + 1, "watts": 3}, "defaults": {"kinds": ["x-ray"]},
+           "users": {"a": {"allowed": "yes", "email": "nope"}}, "admins": "me"}
+    errs = " | ".join(FA.check_policy(bad, prof))
+    for frag in ("above the instrument's own maximum", "limits.watts", "unknown ['x-ray']", "allowed: bool",
+                 "email: an address", "admins: a list"):
+        assert frag in errs, (frag, errs)
+
+
+def test_user_refusals(fac, monkeypatch):
+    _as_user(monkeypatch)                                                    # not allowed (the defaults)
+    v = api.validate({"s": _spectrum()})
+    assert not v["s"]["ok"] and "not allowed to run the Raman" in v["s"]["errors"][0]
+    r = api.start({"s": _spectrum()})
+    assert not r["ok"] and "not allowed" in r["errors"]["s"][0]
+    _as_user(monkeypatch, allowed=True, kinds=["spectrum"], limits={"laser_power_pct_max": 5},
+             request_hours_max=0.01)
+    v = api.validate({"s": _spectrum("10%")})["s"]
+    assert not v["ok"] and any("max_filter_pct" in e and "facility limits" in e for e in v["errors"]), v["errors"]
+    v = api.validate({"s": _spectrum("1%"), "m": _spectrum("1%", kind="map")})
+    assert not v["m"]["ok"] and "kind 'map' is not allowed" in v["m"]["errors"][0]
+    _as_user(monkeypatch, allowed=True, kinds=["spectrum"], limits={"laser_power_pct_max": 5},
+             request_hours_max=0.001)
+    v = api.validate({"s": _spectrum("1%", accumulations=20, exposure_s=5)})["s"]
+    assert not v["ok"] and any("longest request" in e for e in v["errors"]), v["errors"]
+    # the profile cannot be changed by a user (only its admin)
+    r = api.profile_set("limits.max_points", "5")
+    assert not r["ok"] and "admin" in r["error"]
+    # a missing or broken policy refuses everything
+    FA.policy_path().write_text("{not json")
+    v = api.validate({"s": _spectrum("1%")})["s"]
+    assert not v["ok"] and v["errors"][0].startswith("facility policy:")
+    FA.policy_path().unlink()
+    assert not api.validate({"s": _spectrum("1%")})["s"]["ok"]
+
+
+def test_a_users_run_keeps_its_limits_and_is_logged(fac, monkeypatch):
+    _as_user(monkeypatch, allowed=True, kinds=["spectrum"], limits={"laser_power_pct_max": 10})
+    S.ensure(config.active_bridge_dir())
+    res = run_inline({"s": _spectrum("10%")})
+    assert res["state"] == "done" and res["studies"]["s"]["reliable"], res.get("studies")
+    req = json.loads((Path(res["request"]) / "request.json").read_text())
+    assert req["user"] == ME and req["access"] == "user" and req["policy"]["limits"]["laser_power_pct_max"] == 10
+    rows = FA.read_usage(user=ME.lower())
+    assert len(rows) == 1 and rows[0]["outcome"] == "done" and rows[0]["kinds"] == ["spectrum"]
+    assert rows[0]["acquisition_s"] > 0 and rows[0]["request"] == Path(res["request"]).name
+    assert (fac / "usage").is_dir() and len(list((fac / "usage").glob("*.jsonl"))) == 1
+    text = FA.usage_csv(rows)
+    got = list(csv.DictReader(io.StringIO(text)))
+    assert list(got[0]) == FA.CSV_COLUMNS and got[0]["user"] == ME and got[0]["outcome"] == "done"
+    assert FA.read_usage(since="2999-01-01") == [] and FA.read_usage(user="nobody") == []
+
+
+def test_admin_only_writes(fac, monkeypatch):
+    r = AP.act({"op": "set_limits", "limits": {"laser_power_pct_max": 40, "acq_s_max": 60}})
+    assert r["ok"], r
+    assert json.loads(FA.policy_path().read_text())["limits"] == {"laser_power_pct_max": 40, "acq_s_max": 60}
+    r = AP.act({"op": "set_limits", "limits": {"acq_s_max": 1e9}})
+    assert not r["ok"] and "above the instrument's own maximum" in r["errors"][0]
+    r = AP.act({"op": "set_user", "user": "LAB\\jdoe", "settings": {"allowed": True, "kinds": ["spectrum"],
+                                                                     "limits": {"laser_power_pct_max": "", "acq_s_max": "30"},
+                                                                     "email": "jdoe@lab.example", "request_hours_max": ""}})
+    assert r["ok"], r
+    u = json.loads(FA.policy_path().read_text())["users"]["LAB\\jdoe"]
+    assert u == {"allowed": True, "kinds": ["spectrum"], "limits": {"acq_s_max": 30.0}, "email": "jdoe@lab.example"}
+    assert AP.act({"op": "remove_user", "user": "lab\\JDOE"})["ok"]
+    assert json.loads(FA.policy_path().read_text())["users"] == {}
+    assert [x["change"][:6] for x in FA.policy_log()][:3] == ["user l", "user L", "limits"]
+    # listed as admin but not elevated: reads, cannot write
+    monkeypatch.setattr(FA, "is_windows_admin", lambda: False)
+    d = AP.data()
+    assert d["ok"] and d["writable"] is False
+    r = AP.act({"op": "set_limits", "limits": {"acq_s_max": 10}})
+    assert not r["ok"] and "Administrator" in r["error"]
+    # a user: refused altogether
+    pol = json.loads(FA.policy_path().read_text())
+    pol["admins"] = []
+    FA.policy_path().write_text(json.dumps(pol))
+    assert not AP.data()["ok"] and "ask the instrument's admin" in AP.data()["error"]
+    assert not AP.act({"op": "set_admins", "admins": ME})["ok"]
+
+
+def _http(srv, method, path, body=None, host=None, headers=None):
+    c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+    h = {"Host": host or f"127.0.0.1:{srv.port}"}
+    h.update(headers or {})
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        h["Content-Type"] = "application/json"
+    c.request(method, path, body=data, headers=h)
+    r = c.getresponse()
+    raw = r.read()
+    c.close()
+    return r, raw
+
+
+def test_admin_page_over_http(fac):
+    srv = AP.AdminServer(AP.LocalAdmin(), 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        k = srv.key
+        r, page = _http(srv, "GET", f"/{k}/")
+        assert r.status == 200 and b"facility admin" in page and b'"X-Ls6t":"1"' in page
+        r, raw = _http(srv, "GET", f"/{k}/data")
+        d = json.loads(raw)
+        assert d["ok"] and d["writable"] and set(d["limit_text"]) == set(FA.LIMITS) and "for_users" in d
+        # refused: another key, another Host, a POST without the header or from another origin
+        assert _http(srv, "GET", f"/{k[:-1]}{'A' if k[-1] != 'A' else 'B'}/data")[0].status == 403
+        assert _http(srv, "GET", f"/{k}/data", host=f"evil.example:{srv.port}")[0].status == 403
+        body = {"op": "set_limits", "limits": {"acq_s_max": 90}}
+        assert _http(srv, "POST", f"/{k}/act", body)[0].status == 403
+        assert _http(srv, "POST", f"/{k}/act", body, headers={"X-Ls6t": "1",
+                                                              "Origin": "http://evil.example"})[0].status == 403
+        assert "acq_s_max\": 90" not in FA.policy_path().read_text()
+        r, raw = _http(srv, "POST", f"/{k}/act", body, headers={"X-Ls6t": "1"})
+        assert r.status == 200 and json.loads(raw)["ok"]
+        assert json.loads(FA.policy_path().read_text())["limits"] == {"acq_s_max": 90}
+        FA.record_usage({"user": "LAB\\a", "request": "run_x", "start": "2026-12-01T10:00:00",
+                         "end": "2026-12-01T10:05:00", "minutes": 5, "acquisition_s": 12.5, "kinds": ["spectrum"],
+                         "studies": 1, "outcome": "done"})
+        r, raw = _http(srv, "GET", f"/{k}/usage.csv?since=2026-12-01&until=2026-12-01")
+        assert r.status == 200 and "attachment" in r.getheader("Content-Disposition")
+        rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
+        assert rows and rows[0]["user"] == "LAB\\a" and rows[0]["acquisition_s"] == "12.5"
+        assert json.loads(_http(srv, "GET", f"/{k}/data?user=nobody")[1])["usage"] == []
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_admin_feed_over_a_local_process(fac):
+    """`ls6t admin --ssh` uses `ls6t admin-feed` on the PC: here as a local process (as over ssh)."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT)] + [p for p in sys.path if p])
+    argv = [sys.executable, "-m", "labspec_translator.cli", "admin-feed"]
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, cwd=str(ROOT))
+    hello = json.loads(p.stdout.readline())
+    assert "admin_feed" in hello["state"]
+    p.stdin.write(json.dumps({"op": "data", "id": "a1"}) + "\n")
+    p.stdin.flush()
+    while True:
+        msg = json.loads(p.stdout.readline())
+        if "reply" in msg:
+            break
+    assert msg["id"] == "a1" and msg["reply"]["ok"] and msg["reply"]["access"]["mode"] == "admin", msg
+    p.stdin.close()
+    p.wait(10)
+    ra = AP.RemoteAdmin("test-pc", argv=argv)
+    try:
+        r = ra.act({"op": "set_limits", "limits": {"accumulations_max": 7}})
+        assert r["ok"], r
+        assert json.loads(FA.policy_path().read_text())["limits"] == {"accumulations_max": 7}
+        assert ra.act({"op": "data"})["policy"]["limits"]["accumulations_max"] == 7
+    finally:
+        ra.close()
+
+
+def test_cli_admin_refuses_users(fac, monkeypatch, capsys):
+    from labspec_translator import cli
+    _as_user(monkeypatch)
+    assert cli.main(["admin", "--no-browser"]) == 1
+    assert "ask the instrument's admin" in capsys.readouterr().out
+    monkeypatch.setenv("LS6T_FACILITY", "")
+    assert cli.main(["admin", "--no-browser"]) == 1
+    assert "admin init" in capsys.readouterr().out

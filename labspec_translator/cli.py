@@ -181,6 +181,16 @@ def main(argv=None) -> int:
     s.add_argument("--network-host", metavar="NAME",
                    help="the PC's name or IP in the links (default: its LAN IP)")
     s = sub.add_parser("panel-code", help="a one-time link (5 min) to open the network panel on another computer")
+    s = sub.add_parser("admin", help="the facility's admin page (as Administrator): limits, accounts, usage; "
+                                     "`admin init` makes the facility folder")
+    s.add_argument("action", nargs="?", choices=["page", "init"], default="page")
+    s.add_argument("--port", type=int, default=0, help="the local port (default: a free one)")
+    s.add_argument("--no-browser", action="store_true", help="only print the address")
+    s.add_argument("--ssh", metavar="USER@PC", help="the page here, fed by the instrument PC over SSH (ls6t admin-feed)")
+    s.add_argument("--remote-cmd", default="ls6t admin-feed", help="what runs on the PC over SSH")
+    s.add_argument("--from", dest="from_dir", help="init: the folder to copy the instrument data from (default: "
+                                                   "this account's LS6T_HOME)")
+    s = sub.add_parser("admin-feed", help="for the admin page on another computer, over SSH")
     s = sub.add_parser("panel-feed", help="for a panel on another computer, over SSH: state lines out, commands in")
     s.add_argument("--interval", type=float, default=1.0)
     s = sub.add_parser("ui", help="a window showing the Raman's state (read only)")
@@ -401,6 +411,22 @@ def main(argv=None) -> int:
             return netpanel.serve(PN.LocalSource(), a.network_port, a.network_host, a.port, not a.no_browser)
         src = PN.RemoteSource(a.ssh, a.remote_cmd) if a.ssh else PN.LocalSource()
         return WP.serve(src, a.port, not a.no_browser)
+    elif a.cmd == "admin":
+        from . import adminpanel as AP, facility as FA
+        if a.action == "init":
+            r = FA.init(a.from_dir)
+            _print(r)
+            return 0 if r.get("ok") else 1
+        if a.ssh:
+            return AP.serve(AP.RemoteAdmin(a.ssh, a.remote_cmd), a.port, not a.no_browser)
+        ok, why = AP._can_view()
+        if not ok:
+            print(f"ls6t admin: {why}", flush=True)
+            return 1
+        return AP.serve(AP.LocalAdmin(), a.port, not a.no_browser)
+    elif a.cmd == "admin-feed":
+        from . import adminpanel as AP
+        return AP.feed()
     elif a.cmd == "panel-code":
         from . import netpanel
         r = netpanel.access()

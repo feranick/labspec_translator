@@ -96,6 +96,7 @@ def test_stop_and_answer_through_http(server):
     w = {"for": "operator", "verb": "confirm", "text": "ls6t: about to expose ... Continue?", "since": time.time(),
          "answer_in": "the ls6t panel or LabSpec", "choices": ["yes", "no"]}
     _fake_request(w)
+    (config.active_bridge_dir() / "sim_remote_wait").write_text("1")      # the sim operator is away from LabSpec
     got = {}
     th = threading.Thread(target=lambda: got.update(Bridge().call("confirm", timeout_s=60, remote=1,
                                                                   text=w["text"])), daemon=True)
@@ -125,6 +126,7 @@ def test_the_runner_asks_in_the_panel_when_enabled():
     from helpers import SETUP, run_inline
     assert api.profile_set("operator.panel_answers", "true")["ok"]
     S.ensure(config.active_bridge_dir())
+    (config.active_bridge_dir() / "sim_remote_wait").write_text("1")      # the sim operator is away from LabSpec
     res = {}
     sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
           "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}
