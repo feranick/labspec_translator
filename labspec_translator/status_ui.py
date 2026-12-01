@@ -351,12 +351,32 @@ class StatusWindow:
         self.root.mainloop()
 
 
+def _tcl_env() -> None:
+    """The installer's Python is python.org's embeddable build with Tcl/Tk added beside it (python\\tcl): Tcl is told
+    where its library is when it would not find it by itself."""
+    import os
+    import sys
+    base = Path(sys.prefix)
+    for var, sub in (("TCL_LIBRARY", "tcl8.6"), ("TK_LIBRARY", "tk8.6")):
+        d = base / "tcl" / sub
+        if not os.environ.get(var) and d.is_dir():
+            os.environ[var] = str(d)
+
+
+TK_MISSING = ("ls6t ui needs tkinter, which this Python does not have. The Windows installer's Python is python.org's "
+              "embeddable build: installers from 2026.12.01.3 add Tcl/Tk to it (update ls6t). Otherwise: install "
+              "Python 3.12 from python.org (its tkinter is included), then `py -3.12 -m pip install "
+              "labspec-translator` (or the wheel) and run `py -3.12 -m labspec_translator.cli ui`. On Linux: "
+              "apt install python3-tk")
+
+
 def main(interval: float = 3.0, read_status: bool = True) -> int:
+    _tcl_env()
     try:
         import tkinter as tk
         from tkinter import ttk
-    except ImportError:
-        print("ls6t ui needs tkinter (on Windows it comes with the python.org installer; on Linux: python3-tk)")
+    except ImportError as exc:
+        print(TK_MISSING + f" ({exc})")
         return 1
     StatusWindow(tk, ttk, interval=interval, read_status=read_status).run()
     return 0

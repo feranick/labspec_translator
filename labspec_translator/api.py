@@ -45,10 +45,34 @@ VBS_DIR = Path(__file__).parent / "vbs"
 
 # --------------------------------------------------------------------------------------------- status and format
 
+_PROCESS_STARTED = time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def process_info() -> dict:
+    """This ls6t process: its version, id, start and Python (to tell a stale MCP server from an updated one)."""
+    return {"translator": __version__, "pid": os.getpid(), "started": _PROCESS_STARTED, "python": sys.executable,
+            "installed_version": _installed_version()}
+
+
+def _installed_version() -> str | None:
+    """The version installed on disk now (it differs from this process's when the server was not restarted after an
+    update)."""
+    try:
+        import re as _re
+        t = (Path(__file__).parent / "__init__.py").read_text(encoding="utf-8")
+        m = _re.search(r'__version__\s*=\s*"([^"]+)"', t)
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
 def tool_status() -> dict:
     """Versions, the mode, whether the LabSpec bridge is running, the profile in use and the settings."""
     out = {"translator": __version__, "protocol": BRIDGE_PROTOCOL, "python": platform.python_version(),
-           "platform": platform.platform(terse=True)}
+           "platform": platform.platform(terse=True), "process": process_info()}
+    if out["process"].get("installed_version") not in (None, __version__):
+        out["stale_process"] = (f"this ls6t process runs {__version__}, {out['process']['installed_version']} is "
+                                "installed: restart it (the LLM app, or the MCP server over SSH)")
     try:
         out["settings"] = config.settings()
     except ValueError as exc:
@@ -841,7 +865,13 @@ def _instrument(action, camera, setup, seconds, um=None) -> dict:
         if action == "status":
             ping = b.call("ping", timeout_s=15)
             out = {"ping": ping, "status": b.call("status", timeout_s=15, **runner.motor_args(P.load())),
-                   "bridge": str(b.dir)}
+                   "bridge": str(b.dir),
+                   # the version of the process answering: a running MCP server keeps its version until restarted
+                   # (Nicola, 2026-12-01: an SSH server's results looked like an older release)
+                   "translator": __version__, "process": process_info()}
+            if out["process"].get("installed_version") not in (None, __version__):
+                out["stale_process"] = (f"this ls6t process runs {__version__}, "
+                                        f"{out['process']['installed_version']} is installed: restart it")
             w = log_warmup(ping)
             if w:
                 out["warmup"] = w

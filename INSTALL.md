@@ -469,3 +469,11 @@ pip install --no-index --find-links wheels -e ".[mcp,render,test,windows]"
 | Paths longer than 260 characters | Unlikely with the default folders. If needed: enable *Win32 long paths* (Group Policy, or `LongPathsEnabled` in the registry). |
 | Numbers with a comma as decimal separator in LabSpec | Handled: the bridge converts every number to '.' itself, whatever the Windows locale. |
 | A folder name containing `"` | Not supported in the LabSpec scripts' folder constants: choose another folder. |
+
+## The status window (`ls6t ui`)
+
+`ls6t ui` opens a read-only window with the Raman's state (the bridge, who holds the instrument, the set-up, the latest
+spectrum). It needs tkinter. The installer's Python is python.org's embeddable build, and installers from 2026.12.01.3
+add Tcl/Tk to it. With an older install, or a build made with `--no-tkinter`, either update ls6t, or install Python 3.12
+from python.org (tkinter included), `py -3.12 -m pip install labspec-translator`, and run `py -3.12 -m
+labspec_translator.cli ui`. On Linux: `apt install python3-tk`.

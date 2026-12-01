@@ -4092,3 +4092,32 @@ def test_status_ui_collect_and_window_without_a_display():
     assert win.v_setup["laser"].get().startswith("532") and "free" in win.v_holder["who"].get()
     win._show(c2)
     assert "shutter_verify" in win.v_holder["who"].get()
+
+
+def test_status_names_the_answering_process_and_the_installer_adds_tkinter(tmp_path):
+    """Nicola, 2026-12-01: a running MCP server keeps its version until restarted: `instrument status` says which
+    version answers; the installer's embeddable Python has no tkinter: Tcl/Tk is added from python.org's tcltk.msi."""
+    import importlib.util
+    S.ensure(config.active_bridge_dir())
+    st = api.instrument("status")
+    assert st["translator"] == st["process"]["translator"] and st["process"]["pid"] and "stale_process" not in st
+    assert api.tool_status()["process"]["installed_version"] == st["translator"]
+    spec = importlib.util.spec_from_file_location("bi", str(Path(api.__file__).parents[1] / "installer" /
+                                                           "build_installer.py"))
+    bi = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bi)
+    ex = tmp_path / "ex"
+    (ex / "DLLs").mkdir(parents=True)
+    for n in ("_tkinter.pyd", "tcl86t.dll", "tk86t.dll", "zlib1.dll"):
+        (ex / "DLLs" / n).write_text("x")
+    (ex / "Lib" / "tkinter" / "test").mkdir(parents=True)
+    (ex / "Lib" / "tkinter" / "__init__.py").write_text("# tk")
+    (ex / "tcl" / "tcl8.6").mkdir(parents=True)
+    (ex / "tcl" / "tcl8.6" / "init.tcl").write_text("#")
+    (ex / "tcl" / "tk8.6").mkdir(parents=True)
+    py = tmp_path / "python"
+    py.mkdir()
+    got = bi.place_tkinter(ex, py)
+    assert (py / "_tkinter.pyd").exists() and (py / "tkinter" / "__init__.py").exists()
+    assert (py / "tcl" / "tcl8.6" / "init.tcl").exists() and (py / "tcl" / "tk8.6").is_dir()
+    assert not (py / "tkinter" / "test").exists() and "tcl/" in got

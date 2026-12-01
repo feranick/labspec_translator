@@ -9,7 +9,8 @@ Runs on Windows, macOS or Linux with Python 3.10+ and pip. It:
   2. builds the labspec-translator wheel and installs it, with its extras mcp, render and windows and every
      dependency, as Windows wheels into that Python's Lib/site-packages (pip --platform win_amd64: no
      compiler, nothing runs at install time);
-  3. adds the launchers (installer/bin), the guides (Markdown and HTML) and the examples;
+  3. adds Tcl/Tk and tkinter from python.org's tcltk.msi of the same version (for `ls6t ui`; --no-tkinter leaves it
+     out), the launchers (installer/bin), the guides (Markdown and HTML) and the examples;
   4. runs makensis (NSIS 3) on installer/ls6t.nsi.
 
 NSIS: Windows `winget install NSIS.NSIS`; macOS `brew install makensis`; Debian/Ubuntu `apt install nsis`.
@@ -93,6 +94,81 @@ def stage_python(zip_path: Path, pydir: Path) -> str:
     return tag
 
 
+def get_tcltk_msi(ver: str) -> Path:
+    """python.org's Tcl/Tk component of the full Windows installer (tcltk.msi: _tkinter, Tcl/Tk DLLs, tkinter, the
+    Tcl library), downloaded once: the embeddable Python has none of it, and `ls6t ui` needs it."""
+    cache = BUILD / "cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    m = cache / f"tcltk-{ver}-amd64.msi"
+    if not m.exists():
+        url = f"https://www.python.org/ftp/python/{ver}/amd64/tcltk.msi"
+        log(f"downloading {url}")
+        tmp = m.with_suffix(".part")
+        with urllib.request.urlopen(url, timeout=120) as r, open(tmp, "wb") as fh:
+            shutil.copyfileobj(r, fh)
+        tmp.replace(m)
+    return m
+
+
+def extract_msi(msi: Path, dest: Path) -> None:
+    """An MSI's files: msiexec's administrative install on Windows, msiextract (msitools) or 7z elsewhere."""
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        run(["msiexec", "/a", str(msi), "/qn", f"TARGETDIR={dest.resolve()}"])
+    elif shutil.which("msiextract"):
+        run(["msiextract", "-C", dest, msi])
+    elif shutil.which("7z"):
+        run(["7z", "x", f"-o{dest}", msi])
+    else:
+        raise RuntimeError("no MSI extractor (Windows: msiexec; elsewhere: msitools' msiextract or 7z)")
+
+
+def place_tkinter(extracted: Path, pydir: Path) -> list:
+    """Copies Tcl/Tk from an extracted tcltk.msi next to the embeddable Python: _tkinter.pyd and the Tcl/Tk DLLs into
+    its folder (beside python.exe, where the other .pyd are), the tkinter package into it (on sys.path through the
+    ._pth's '.'), the Tcl library as python\\tcl (status_ui sets TCL_LIBRARY / TK_LIBRARY to it). Returns what was
+    copied; raises when a part is missing."""
+    got = []
+    for name in ("_tkinter.pyd", "tcl86t.dll", "tk86t.dll"):
+        f = next(iter(sorted(extracted.rglob(name))), None)
+        if f is None:
+            raise RuntimeError(f"{name} not in the Tcl/Tk package")
+        shutil.copy2(f, pydir / name)
+        got.append(name)
+    for extra in ("zlib1.dll",):                       # Tcl 8.6.13+ may need it; copied when present
+        f = next(iter(sorted(extracted.rglob(extra))), None)
+        if f is not None and not (pydir / extra).exists():
+            shutil.copy2(f, pydir / extra)
+            got.append(extra)
+    pkg = next((d for d in sorted(extracted.rglob("tkinter")) if d.is_dir() and (d / "__init__.py").exists()), None)
+    if pkg is None:
+        raise RuntimeError("the tkinter package is not in the Tcl/Tk package")
+    shutil.copytree(pkg, pydir / "tkinter", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("test", "tests", "__pycache__"))
+    got.append("tkinter/")
+    tcl = next((d.parent for d in sorted(extracted.rglob("tcl8.6")) if d.is_dir() and (d / "init.tcl").exists()), None)
+    if tcl is None:
+        raise RuntimeError("the Tcl library (tcl8.6/init.tcl) is not in the Tcl/Tk package")
+    shutil.copytree(tcl, pydir / "tcl", dirs_exist_ok=True)
+    got.append("tcl/")
+    return got
+
+
+def add_tkinter(pydir: Path, ver: str, msi: str | None = None) -> bool:
+    """Tcl/Tk for `ls6t ui` (Nicola, 2026-12-01: the embeddable Python has no tkinter). A failure is said and the
+    build goes on: everything but the status window works without it."""
+    try:
+        m = Path(msi).resolve() if msi else get_tcltk_msi(ver)
+        ex = BUILD / "tcltk"
+        extract_msi(m, ex)
+        log("tkinter added: " + ", ".join(place_tkinter(ex, pydir)))
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log(f"WARNING: tkinter not added ({exc}): `ls6t ui` will say how to get it")
+        return False
+
+
 def build_wheel() -> Path:
     out = BUILD / "wheel"
     shutil.rmtree(out, ignore_errors=True)
@@ -162,6 +238,8 @@ def main(argv=None) -> int:
     ap.add_argument("--python", default=DEFAULT_PYTHON, help=f"embeddable Python version (default {DEFAULT_PYTHON})")
     ap.add_argument("--python-zip", help="a python-X.Y.Z-embed-amd64.zip already downloaded")
     ap.add_argument("--wheels", help="a folder of Windows wheels to install from (offline build)")
+    ap.add_argument("--tcltk-msi", help="python.org's tcltk.msi for the same Python version, already downloaded")
+    ap.add_argument("--no-tkinter", action="store_true", help="leave Tcl/Tk out (no `ls6t ui`)")
     ap.add_argument("--makensis", help="the makensis program (default: found on PATH or in Program Files)")
     ap.add_argument("--no-nsis", action="store_true", help="stage the files only")
     ap.add_argument("--out", default=str(ROOT / "dist"), help="where the setup goes (default dist/)")
@@ -173,6 +251,8 @@ def main(argv=None) -> int:
     shutil.rmtree(stage, ignore_errors=True)
     tag = stage_python(get_python_zip(a.python, a.python_zip), stage / "python")
     log(f"embeddable Python 3.{tag[1:]}")
+    if not a.no_tkinter:
+        add_tkinter(stage / "python", a.python, a.tcltk_msi)
     install_packages(build_wheel(), stage / "python" / "Lib" / "site-packages", tag, a.wheels)
     shutil.copytree(HERE / "bin", stage / "bin")
     render_docs(stage / "docs")
