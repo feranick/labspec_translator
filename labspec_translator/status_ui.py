@@ -370,6 +370,31 @@ TK_MISSING = ("ls6t ui needs tkinter, which this Python does not have. The Windo
               "apt install python3-tk")
 
 
+def check() -> int:
+    """`ls6t ui --check`: tkinter imports in this Python, Tcl and Tk find their libraries, and a window can be made
+    (and destroyed at once). Prints what it found; 0 when all of it works."""
+    import sys
+    _tcl_env()
+    try:
+        import tkinter
+    except ImportError as exc:
+        print(TK_MISSING + f" ({exc})")
+        return 1
+    print(f"python {sys.executable} {sys.version.split()[0]}; tkinter {tkinter.__file__}")
+    try:
+        t = tkinter.Tcl()
+        print(f"Tcl {t.eval('info patchlevel')} at {t.eval('info library')}")
+        r = tkinter.Tk()
+        r.withdraw()
+        print(f"Tk {r.eval('info patchlevel')}: a window was made and destroyed")
+        r.destroy()
+    except Exception as exc:  # noqa: BLE001
+        print(f"tkinter is there but Tcl/Tk failed: {type(exc).__name__}: {exc}")
+        return 1
+    print("ok: `ls6t ui` can run")
+    return 0
+
+
 def main(interval: float = 3.0, read_status: bool = True) -> int:
     _tcl_env()
     try:

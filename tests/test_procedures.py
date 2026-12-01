@@ -4121,3 +4121,32 @@ def test_status_names_the_answering_process_and_the_installer_adds_tkinter(tmp_p
     assert (py / "_tkinter.pyd").exists() and (py / "tkinter" / "__init__.py").exists()
     assert (py / "tcl" / "tcl8.6" / "init.tcl").exists() and (py / "tcl" / "tk8.6").is_dir()
     assert not (py / "tkinter" / "test").exists() and "tcl/" in got
+
+
+def test_embeddable_pth_lists_its_folder_and_ui_check_without_tkinter(tmp_path, capsys):
+    """Nicola, 2026-12-01: the embeddable Python's ._pth fixes sys.path: the folder holding _tkinter.pyd and tkinter
+    must be listed ('.'). The build checks tkinter by running the staged python.exe (on a Windows build host);
+    `ls6t ui --check` does the same on the instrument PC."""
+    import importlib.util
+    import zipfile as _zf
+    spec = importlib.util.spec_from_file_location("bi", str(Path(api.__file__).parents[1] / "installer" /
+                                                           "build_installer.py"))
+    bi = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bi)
+    z = tmp_path / "py.zip"
+    with _zf.ZipFile(z, "w") as zf:
+        zf.writestr("python312._pth", "python312.zip\n\n# Uncomment to run site.main() automatically\n#import site\n")
+    py = tmp_path / "python"
+    assert bi.stage_python(z, py) == "312"
+    lines = [ln.strip() for ln in (py / "python312._pth").read_text().splitlines()]
+    assert "." in lines and "import site" in lines and lines.index(".") < lines.index("import site"), lines
+    if os.name != "nt":
+        assert bi.check_tkinter(py).startswith("not run")
+    from labspec_translator import status_ui as U
+    try:
+        import tkinter  # noqa: F401
+        has_tk = True
+    except ImportError:
+        has_tk = False
+    if not has_tk:
+        assert U.check() == 1 and "embeddable" in capsys.readouterr().out

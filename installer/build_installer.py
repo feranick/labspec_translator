@@ -89,6 +89,10 @@ def stage_python(zip_path: Path, pydir: Path) -> str:
     lines = ["import site" if ln.strip() in ("#import site", "# import site") else ln for ln in lines]
     if "import site" not in [ln.strip() for ln in lines]:
         lines.append("import site")
+    # the folder itself on sys.path (python.org's ._pth lists '.'; made sure): _tkinter.pyd and the tkinter package
+    # are placed there (Nicola, 2026-12-01: the ._pth fixes sys.path, a folder not in it is not searched)
+    if "." not in [ln.strip() for ln in lines]:
+        lines.insert(1, ".")
     pth[0].write_text("\n".join(lines) + "\n", encoding="utf-8")
     (pydir / "Lib" / "site-packages").mkdir(parents=True, exist_ok=True)
     return tag
@@ -155,18 +159,51 @@ def place_tkinter(extracted: Path, pydir: Path) -> list:
     return got
 
 
+TK_CHECK = ("import tkinter; print('tkinter', tkinter.__file__); t = tkinter.Tcl(); "
+            "print('tcl', t.eval('info patchlevel'), t.eval('info library')); "
+            "r = tkinter.Tk(); r.withdraw(); print('tk', r.eval('info patchlevel')); r.destroy(); print('TK-OK')")
+
+
+def _run_check(pydir: Path, with_env: bool) -> tuple[int, str]:
+    env = {k: v for k, v in os.environ.items() if k not in ("TCL_LIBRARY", "TK_LIBRARY", "PYTHONPATH", "PYTHONHOME")}
+    if with_env:
+        env.update(TCL_LIBRARY=str(pydir / "tcl" / "tcl8.6"), TK_LIBRARY=str(pydir / "tcl" / "tk8.6"))
+    r = subprocess.run([str(pydir / "python.exe"), "-c", TK_CHECK], capture_output=True, text=True, timeout=120,
+                       cwd=str(BUILD), env=env)
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+
+def check_tkinter(pydir: Path) -> str:
+    """Runs the staged python.exe (Nicola, 2026-12-01: copied files are not proof): tkinter imports through its
+    ._pth, Tcl finds its library, Tk() makes and destroys a window. First with TCL_LIBRARY / TK_LIBRARY cleared
+    (_tkinter looks in sys.prefix\\tcl by itself on Windows), then, if Tcl cannot start, with them set as `ls6t ui`
+    sets them. Returns 'ok', 'ok with TCL_LIBRARY ...', or 'tcl-only ...' (no window: a build host without a
+    desktop); raises when tkinter or Tcl cannot work. Only on a Windows build host."""
+    if os.name != "nt":
+        return "not run (the build host is not Windows: run `ls6t ui --check` on the instrument PC)"
+    for with_env in (False, True):
+        code, out = _run_check(pydir, with_env)
+        log(f"tkinter check ({'TCL_LIBRARY set' if with_env else 'no TCL_LIBRARY'}): " + out.replace("\n", " | "))
+        if code == 0 and "TK-OK" in out:
+            return "ok" if not with_env else "ok with TCL_LIBRARY / TK_LIBRARY (as `ls6t ui` sets them)"
+        if "\ntcl " in "\n" + out and "TclError" in out:
+            return "tcl-only (Tk could not make a window here): " + out.splitlines()[-1]
+        if "ModuleNotFoundError" in out or "ImportError" in out:
+            break                               # not a library path matter
+    raise RuntimeError(f"the staged Python cannot use tkinter: {out.splitlines()[-1] if out else code}")
+
+
 def add_tkinter(pydir: Path, ver: str, msi: str | None = None) -> bool:
-    """Tcl/Tk for `ls6t ui` (Nicola, 2026-12-01: the embeddable Python has no tkinter). A failure is said and the
-    build goes on: everything but the status window works without it."""
-    try:
-        m = Path(msi).resolve() if msi else get_tcltk_msi(ver)
-        ex = BUILD / "tcltk"
-        extract_msi(m, ex)
-        log("tkinter added: " + ", ".join(place_tkinter(ex, pydir)))
-        return True
-    except Exception as exc:  # noqa: BLE001
-        log(f"WARNING: tkinter not added ({exc}): `ls6t ui` will say how to get it")
-        return False
+    """Tcl/Tk for `ls6t ui` (Nicola, 2026-12-01: the embeddable Python has no tkinter), then checked by running the
+    staged Python. Copying or the check failing stops the build: --no-tkinter builds without it."""
+    m = Path(msi).resolve() if msi else get_tcltk_msi(ver)
+    ex = BUILD / "tcltk"
+    extract_msi(m, ex)
+    log("tkinter added: " + ", ".join(place_tkinter(ex, pydir)))
+    res = check_tkinter(pydir)
+    if res != "ok":
+        log(f"WARNING: tkinter check: {res}")
+    return True
 
 
 def build_wheel() -> Path:
@@ -252,7 +289,10 @@ def main(argv=None) -> int:
     tag = stage_python(get_python_zip(a.python, a.python_zip), stage / "python")
     log(f"embeddable Python 3.{tag[1:]}")
     if not a.no_tkinter:
-        add_tkinter(stage / "python", a.python, a.tcltk_msi)
+        try:
+            add_tkinter(stage / "python", a.python, a.tcltk_msi)
+        except Exception as exc:  # noqa: BLE001
+            raise SystemExit(f"tkinter for `ls6t ui`: {exc} (--no-tkinter builds without it)")
     install_packages(build_wheel(), stage / "python" / "Lib" / "site-packages", tag, a.wheels)
     shutil.copytree(HERE / "bin", stage / "bin")
     render_docs(stage / "docs")

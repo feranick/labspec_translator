@@ -171,6 +171,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("ui", help="a window showing the Raman's state (read only)")
     s.add_argument("--interval", type=float, default=3.0, help="seconds between refreshes")
     s.add_argument("--no-status", action="store_true", help="never read the set-up from the bridge by itself")
+    s.add_argument("--check", action="store_true", help="only check that tkinter, Tcl and Tk work here")
     a, extra = ap.parse_known_args(argv)
     if extra:
         if a.cmd == "bridge" and a.action == "call":     # key=value after an option (e.g. --laser)
@@ -375,6 +376,8 @@ def main(argv=None) -> int:
             _print(T.record(a.id or "", a.result or "", a.notes, json.loads(a.values), json.loads(a.answers), a.who))
     elif a.cmd == "ui":
         from . import status_ui
+        if a.check:
+            return status_ui.check()
         return status_ui.main(a.interval, not a.no_status)
     elif a.cmd == "sim":
         from . import sim as S
