@@ -395,13 +395,31 @@ def check() -> int:
     return 0
 
 
+def _say(msg: str) -> None:
+    """Printed, or, without a console (the Start menu's shortcut runs pythonw), shown in a Windows message box: a
+    shortcut that fails silently would just seem broken."""
+    import sys
+    if sys.stdout is not None:
+        print(msg)
+        return
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, msg, "ls6t status panel", 0x10)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main(interval: float = 3.0, read_status: bool = True) -> int:
     _tcl_env()
     try:
         import tkinter as tk
         from tkinter import ttk
     except ImportError as exc:
-        print(TK_MISSING + f" ({exc})")
+        _say(TK_MISSING + f" ({exc})")
         return 1
-    StatusWindow(tk, ttk, interval=interval, read_status=read_status).run()
+    try:
+        StatusWindow(tk, ttk, interval=interval, read_status=read_status).run()
+    except Exception as exc:  # noqa: BLE001
+        _say(f"the ls6t status panel could not start: {type(exc).__name__}: {exc}")
+        return 1
     return 0

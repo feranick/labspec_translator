@@ -263,6 +263,12 @@ Section "Start menu shortcuts" SecMenu
   CreateDirectory "$SMPROGRAMS\ls6t"
   CreateShortcut "$SMPROGRAMS\ls6t\ls6t PowerShell.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
     '-NoExit -NoLogo -ExecutionPolicy Bypass -File "$INSTDIR\bin\ls6t-shell.ps1"' "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" 0
+  ; the read-only status panel (`ls6t ui`), with pythonw: no console window behind it (Nicola, 2026-12-01: not opened
+  ; at login; the update ends it with the other ls6t processes)
+  SetOutPath "$INSTDIR"
+  CreateShortcut "$SMPROGRAMS\ls6t\ls6t status panel.lnk" "$INSTDIR\python\pythonw.exe" \
+    '-m labspec_translator.cli ui' "$INSTDIR\python\pythonw.exe" 0 SW_SHOWNORMAL "" \
+    "The Raman's state: the bridge, who holds the instrument, the set-up, the latest spectrum (read only)"
   CreateShortcut "$SMPROGRAMS\ls6t\LabSpec scripts (ls6t).lnk" "$PROFILE\ls6t\vbs"
   CreateShortcut "$SMPROGRAMS\ls6t\ls6t guides.lnk" "$INSTDIR\docs"
   CreateShortcut "$SMPROGRAMS\ls6t\Prompts to try.lnk" "$INSTDIR\docs\PROMPTS.html"
@@ -332,7 +338,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecBionic} "LM Studio Bionic keeps its own MCP list (%USERPROFILE%\.lmstudio\apps\bionic\.internal\ng-mcp.json), not LM Studio's mcp.json. The ls6t skill (how to run studies) goes to %USERPROFILE%\.lmstudio\skills\ls6t\SKILL.md. Quit Bionic before installing; start it once first if it never ran."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecGemini} "Gemini CLI: %USERPROFILE%\.gemini\settings.json. (The Gemini app and ChatGPT on the web take only internet servers and cannot use ls6t.)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Lets any new PowerShell window run ls6t, ls6t-mcp and ls6t-typelib."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu: ls6t PowerShell, the LabSpec scripts folder, the guides, Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu: ls6t PowerShell, the ls6t status panel (read only), the LabSpec scripts folder, the guides, Uninstall."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecSim} "Also adds 'ls6t-sim' to the apps ticked: the same tools on the built-in simulator (results in $PROFILE\ls6t_sim_runs)."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 

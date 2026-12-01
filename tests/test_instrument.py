@@ -1431,3 +1431,12 @@ def test_installer_ends_ls6t_processes_before_replacing_files():
     assert 'File "/oname=$PLUGINSDIR\\ls6t-end.ps1" "ls6t-end.ps1"' in nsi and "nsExec::ExecToLog" in nsi
     wf = (root / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
     assert "time.sleep(600)" in wf and "was not ended by the installer" in wf
+
+
+def test_start_menu_has_the_status_panel_not_at_login():
+    """Nicola, 2026-12-01: a Start menu shortcut for `ls6t ui` (pythonw: no console), not started at login."""
+    from pathlib import Path as _P
+    nsi = (_P(__file__).resolve().parents[1] / "installer" / "ls6t.nsi").read_text(encoding="utf-8")
+    menu = nsi.split('Section "Start menu shortcuts" SecMenu')[1].split("SectionEnd")[0]
+    assert "ls6t status panel.lnk" in menu and "pythonw.exe" in menu and "labspec_translator.cli ui" in menu
+    assert "$SMSTARTUP" not in nsi and "CurrentVersion\\Run" not in nsi
