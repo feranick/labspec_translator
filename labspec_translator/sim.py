@@ -747,6 +747,8 @@ class SimLabSpec:
         return res
 
     def v_notice(self, p):
+        if str(p.get("remote", "0")) == "1":
+            return self._ask_remote(p, "ok", "cancel")
         if (self.dir / "sim_notice_cancel").exists():
             return {"answer": "cancel"}
         t_ = str(p.get("text", "")).lower()
@@ -956,7 +958,33 @@ class SimLabSpec:
                 **{f"{ax}_readback": f"{p.get(ax + '_from')} / {p.get(ax + '_to')} / {p.get(ax + '_step')} / mode 0 / "
                                      "use 1" for ax in ("x", "y", "z") if p.get(f"{ax}_from") is not None}}
 
+    def _ask_remote(self, p, yes: str, no: str) -> dict:
+        """The bridge's VAskRemote: waits for the panel's answer.txt naming this command's seq, ls6t's stop, or the
+        timeout (scaled)."""
+        t0 = time.monotonic()
+        tmo = float(p.get("timeout_s", 3600) or 3600)
+        f = self.dir / "answer.txt"
+        while True:
+            if f.exists():
+                try:
+                    kv = decode(read_text(f))
+                    f.unlink()
+                except OSError:
+                    kv = {}
+                if str(kv.get("seq", "")) == str(self.seq):
+                    a = str(kv.get("answer", "")).lower()
+                    return {"answer": yes if a in ("yes", "ok") else no, "answered_in": "the ls6t panel",
+                            "answer_after_s": round(time.monotonic() - t0, 2)}
+            who = self._stop_check()
+            if who:
+                return {"answer": no, "stopped_by": who}
+            if time.monotonic() - t0 > tmo:          # a person's answer: not scaled with the simulated motions
+                return {"answer": no, "answered_in": "nobody (timed out)"}
+            time.sleep(0.05)
+
     def v_confirm(self, p):
+        if str(p.get("remote", "0")) == "1":
+            return self._ask_remote(p, "yes", "no")
         # sim_operator_dz: the operator moves Z by this much by hand before answering a question that asks for it
         # (the objective clearance: "move Z TOWARD the sample by hand")
         f = self.dir / "sim_operator_dz"

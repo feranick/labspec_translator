@@ -481,3 +481,22 @@ spectrum). It needs tkinter. The installer's Python is python.org's embeddable b
 add Tcl/Tk to it (2026.12.01.4 and later also check, while building, that the installed Python imports tkinter and opens a Tk window). `ls6t ui --check` runs the same check on the instrument PC. With an older install, or a build made with `--no-tkinter`, either update ls6t, or install Python 3.12
 from python.org (tkinter included), `py -3.12 -m pip install labspec-translator`, and run `py -3.12 -m
 labspec_translator.cli ui`. On Linux: `apt install python3-tk`.
+
+## The browser panel (`ls6t panel --web`)
+
+On the instrument PC: *Start > ls6t > ls6t browser panel* (or `ls6t panel --web`). A console window (minimized) keeps
+a small server running on 127.0.0.1 only and opens the page in the browser; its address includes a random key, new
+at each start. The page shows the instrument and the current request live, has STOP (as `ls6t cancel`), and shows the
+operator's question when a request waits for one. The installer's unticked option *Start the browser panel when you
+log in* (silent installs: `/WEBPANEL`) puts it in the Startup folder.
+
+Answering the operator's questions from the panel is a person's choice: `ls6t profile set operator.panel_answers
+true`. LabSpec then shows each question in a non-blocking window (closing it answers No) instead of its Yes/No
+dialog, and the bridge takes the first answer: the panel's or LabSpec's. Install the new bridge (`ls6t bridge
+install`, then start `ls6t_bridge.vbs` in LabSpec) for this.
+
+From another computer (a Mac): install ls6t there too (`python3 -m pip install labspec-translator`, or the wheel), make
+sure `ssh USER@PC ls6t --version` works (OpenSSH server on the PC, a key for the login, ls6t on the PC's PATH), then
+`ls6t panel --web --ssh USER@PC`. The page is served on the Mac (127.0.0.1), fed by `ls6t panel-feed` on the PC over
+that one SSH connection: nothing new listens on the PC. If the connection drops, the page says so and it reconnects
+every few seconds.

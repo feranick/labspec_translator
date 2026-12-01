@@ -133,9 +133,20 @@ jobs:
           if ($st -ne "cancelled") { throw "the running request was not stopped as ls6t cancel does (state: $st)" }
           Remove-Item -Recurse -Force $req
           & "$dir\bin\ls6t.cmd" --version
+          # the browser panel: in the Start menu; at login only when ticked (/WEBPANEL), removed by an update without it
+          $startup = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\ls6t browser panel.lnk"
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\ls6t\ls6t browser panel.lnk")) { throw "no Start menu shortcut for the browser panel" }
+          if (Test-Path $startup) { throw "the browser panel was put in Startup without /WEBPANEL" }
+          $p3 = Start-Process $exe.FullName -ArgumentList "/S /WEBPANEL" -Wait -PassThru
+          if ($p3.ExitCode -ne 0 -or -not (Test-Path $startup)) { throw "/WEBPANEL did not add the Startup shortcut" }
+          $p4 = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($p4.ExitCode -ne 0 -or (Test-Path $startup)) { throw "an update without /WEBPANEL kept the Startup shortcut" }
+          $p5 = Start-Process $exe.FullName -ArgumentList "/S /WEBPANEL" -Wait -PassThru
+          if ($p5.ExitCode -ne 0 -or -not (Test-Path $startup)) { throw "/WEBPANEL did not add the Startup shortcut again" }
           $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait -PassThru
           Start-Sleep -Seconds 20
           if (Test-Path "$dir\python") { throw "the uninstaller left the program files" }
+          if (Test-Path $startup) { throw "the uninstaller left the browser panel's Startup shortcut" }
           if ((Get-Content $claude | ConvertFrom-Json).mcpServers.ls6t) { throw "the Claude entry is still there" }
           if (Select-String -Path $codex -Pattern '^\[mcp_servers\.ls6t\]' -Quiet) { throw "the Codex entry is still there" }
 

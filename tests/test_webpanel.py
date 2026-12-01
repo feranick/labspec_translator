@@ -1,0 +1,194 @@
+"""The operator panel in a browser (`ls6t panel --web`, `ls6t panel-feed`), tested without a browser: the JSON, the
+key and Host refusals, an answer and a STOP through the HTTP calls, the feed through a local process."""
+import http.client
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from labspec_translator import api, config, panel as PN, profile as P, webpanel as WP
+from labspec_translator import sim as S
+from labspec_translator.bridge import Bridge
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _fake_request(waiting: dict | None = None) -> Path:
+    """A request folder that looks running (as a runner leaves it), optionally waiting for the operator."""
+    f = config.out_dir() / "run_29991231_235959_panel"
+    f.mkdir(parents=True, exist_ok=True)
+    (f / "request.json").write_text(json.dumps({"studies": ["s"], "created": time.time()}))
+    (f / "studies.json").write_text(json.dumps({"s": {"kind": "spectrum"}}))
+    (f / "state.json").write_text(json.dumps({"state": "running", "pid": os.getpid()}))
+    if waiting:
+        (f / "waiting.json").write_text(json.dumps(waiting))
+    return f
+
+
+def _http(srv, method, path, body=None, host=None, origin=None):
+    c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+    h = {"Host": host or f"127.0.0.1:{srv.port}"}
+    if origin:
+        h["Origin"] = origin
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        h["Content-Type"] = "application/json"
+    c.request(method, path, body=data, headers=h)
+    r = c.getresponse()
+    raw = r.read()
+    c.close()
+    return r.status, raw
+
+
+@pytest.fixture
+def server():
+    S.ensure(config.active_bridge_dir())
+    src = PN.LocalSource(interval=0.2)
+    srv = WP.PanelServer(src, 0)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    time.sleep(0.6)
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+    src.close()
+
+
+def test_state_json_is_what_the_page_shows():
+    S.ensure(config.active_bridge_dir())
+    s = PN.state()
+    for k in ("bridge", "instrument", "request", "question", "warnings", "holder"):
+        assert k in s, k
+    assert s["bridge"]["running"] and s["instrument"].get("laser_nm")
+    ps = PN.page_state(s)
+    assert "_status" not in ps and json.dumps(ps)
+
+
+def test_key_and_host_refused(server):
+    k = server.key
+    assert _http(server, "GET", f"/{k}/")[0] == 200
+    st, raw = _http(server, "GET", f"/{k}/state")
+    assert st == 200 and "instrument" in json.loads(raw)
+    assert _http(server, "GET", f"/{k}/state", host=f"localhost:{server.port}")[0] == 200
+    # wrong key, no key, another host (DNS rebinding), another port, a POST from another origin
+    assert _http(server, "GET", f"/{k[:-1]}{'A' if k[-1] != 'A' else 'B'}/state")[0] == 403
+    assert _http(server, "GET", "/state")[0] == 403
+    assert _http(server, "GET", f"/{k}/state", host=f"evil.example:{server.port}")[0] == 403
+    assert _http(server, "GET", f"/{k}/state", host="127.0.0.1:1")[0] == 403
+    assert _http(server, "POST", f"/{k}/stop", {}, origin="http://evil.example")[0] == 403
+    assert server.key != WP.PanelServer(PN.LocalSource(interval=60), 0).key        # a new key at each start
+
+
+def test_stop_and_answer_through_http(server):
+    k = server.key
+    # STOP: as ls6t cancel (the request's 'cancel' file)
+    f = _fake_request()
+    st, raw = _http(server, "POST", f"/{k}/stop", {})
+    assert st == 200 and json.loads(raw)["ok"] and (f / "cancel").exists()
+    (f / "cancel").unlink()
+    # a question the request waits for: answers from the panel only with operator.panel_answers
+    w = {"for": "operator", "verb": "confirm", "text": "ls6t: about to expose ... Continue?", "since": time.time(),
+         "answer_in": "the ls6t panel or LabSpec", "choices": ["yes", "no"]}
+    _fake_request(w)
+    got = {}
+    th = threading.Thread(target=lambda: got.update(Bridge().call("confirm", timeout_s=60, remote=1,
+                                                                  text=w["text"])), daemon=True)
+    th.start()
+    time.sleep(1.0)
+    s = json.loads(_http(server, "GET", f"/{k}/state")[1])
+    q = s["question"]
+    assert q and q["seq"] and not q["panel_answers"] and "panel_answers" in q["why_not_here"], q
+    r = json.loads(_http(server, "POST", f"/{k}/answer", {"answer": "yes", "seq": q["seq"]})[1])
+    assert not r["ok"] and "operator.panel_answers" in r["error"]
+    assert api.profile_set("operator.panel_answers", "true")["ok"]
+    time.sleep(0.5)
+    q = json.loads(_http(server, "GET", f"/{k}/state")[1])["question"]
+    assert q["panel_answers"], q
+    r = json.loads(_http(server, "POST", f"/{k}/answer", {"answer": "yes", "seq": "0"})[1])
+    assert not r["ok"] and "no longer" in r["error"]                    # another question's seq
+    r = json.loads(_http(server, "POST", f"/{k}/answer", {"answer": "yes", "seq": q["seq"]})[1])
+    assert r["ok"], r
+    th.join(10)
+    assert got.get("answer") == "yes" and got.get("answered_in") == "the ls6t panel", got
+    api.profile_set("operator.panel_answers", "false")
+
+
+def test_the_runner_asks_in_the_panel_when_enabled():
+    """With operator.panel_answers the request's go-ahead goes to the bridge as a remote question (LabSpec shows it in
+    a non-blocking window), waiting.json says it can be answered in the panel, and the panel's Yes lets it run."""
+    from helpers import SETUP, run_inline
+    assert api.profile_set("operator.panel_answers", "true")["ok"]
+    S.ensure(config.active_bridge_dir())
+    res = {}
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+          "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}
+    th = threading.Thread(target=lambda: res.update(run_inline({"s": sp})), daemon=True)
+    th.start()
+    q = None
+    for _ in range(200):
+        q = PN.state(read_status=False)["question"]
+        if q and q.get("seq"):
+            break
+        time.sleep(0.1)
+    assert q and q["panel_answers"] and q["verb"] == "confirm", q
+    r = PN.act({"op": "answer", "answer": "yes", "seq": q["seq"]})
+    assert r["ok"], r
+    th.join(90)
+    s = res["studies"]["s"]
+    assert s["reliable"] and s.get("ok", True), s.get("unreliable_because")
+    log_ = (Path(res["request"]) / "runner.log").read_text()
+    assert "-> confirm" in log_
+    api.profile_set("operator.panel_answers", "false")
+
+
+def test_feed_through_a_local_process():
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT)] + [p for p in sys.path if p])
+    S.ensure(config.active_bridge_dir())
+    argv = [sys.executable, "-m", "labspec_translator.cli", "panel-feed", "--interval", "0.3"]
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env, cwd=str(ROOT))
+    line = json.loads(p.stdout.readline())
+    assert "state" in line and "instrument" in line["state"], line
+    f = _fake_request()
+    p.stdin.write(json.dumps({"op": "stop", "id": "a1"}) + "\n")
+    p.stdin.flush()
+    for _ in range(20):
+        msg = json.loads(p.stdout.readline())
+        if "reply" in msg:
+            break
+    assert msg["id"] == "a1" and msg["reply"]["ok"] and (f / "cancel").exists(), msg
+    p.stdin.close()
+    p.wait(10)
+    assert p.returncode == 0                     # stdin closed (the SSH connection dropped): the feed ends
+    # the remote source over that same process (as over ssh), reconnecting when it drops
+    (f / "cancel").unlink()
+    src = PN.RemoteSource("test-pc", argv=argv, retry_s=0.5)
+    try:
+        for _ in range(50):
+            if src.get().get("connection", {}).get("ok"):
+                break
+            time.sleep(0.1)
+        assert src.get()["connection"]["ok"] and "instrument" in src.get()
+        r = src.act({"op": "stop"})
+        assert r["ok"] and (f / "cancel").exists(), r
+        with src._lk:
+            src._proc.kill()
+        for _ in range(30):
+            c = src.get()["connection"]
+            if not c["ok"]:
+                break
+            time.sleep(0.05)
+        assert not c["ok"] and "reconnecting" in c["note"], c
+        for _ in range(60):
+            if src.get()["connection"].get("ok"):
+                break
+            time.sleep(0.1)
+        assert src.get()["connection"]["ok"]                              # reconnected
+    finally:
+        src.close()

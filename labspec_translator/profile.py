@@ -35,6 +35,9 @@ DEFAULT_PROFILE: dict = {
     # the enclosure: interlocked (the laser off whenever a door is open) makes the per-request laser go-ahead in
     # LabSpec optional (Nicola, 2026-11-27); set by a person: ls6t profile set safety.interlocked_enclosure true
     "safety": {"interlocked_enclosure": False, "laser_go_ahead": True},
+    # the operator's questions (go-ahead, notices) answerable in ls6t's panel (`ls6t panel --web`, also over SSH) as
+    # well as in LabSpec: LabSpec then shows them in a non-blocking window (closing it answers No). A person's setting
+    "operator": {"panel_answers": False},
     # the laser shutter's positions (OLConfig on the XploRA: Off / On); ls6t moves it by label and reads it back
     # (2026-11-23: moved by value 0, unchecked, it did not block the beam). by: label or value
     "shutter": {"off": "Off", "on": "On", "by": "label", "verify_max_days": 30, "max_leak_frac": 0.005},

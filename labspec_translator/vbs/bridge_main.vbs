@@ -2895,6 +2895,10 @@ End Sub
 ' A message the operator acknowledges (OK or Cancel), e.g. a checklist before a step only they can do
 Sub VNotice(cmd, res)
     Dim b
+    If GetP(cmd, "remote", "0") = "1" Then
+        VAskRemote cmd, res, "ok", "cancel"
+        Exit Sub
+    End If
     On Error Resume Next
     b = LabSpec.Message(GetP(cmd, "text", ""), LS_MB_OKCANCEL + LS_MB_ICONINFORMATION)
     If Err.Number <> 0 Then
@@ -3103,8 +3107,83 @@ Sub VMapNative(cmd, res)
     res("t_acquire_total_s") = Secs(Elapsed(tAll))
 End Sub
 
+' The operator's answer from ls6t's panel (operator.panel_answers in the profile, a person's setting): LabSpec shows the
+' question in a non-blocking window (closing it answers No), and the bridge waits for the window, the panel's answer
+' (answer.txt naming this command's seq), ls6t's STOP or the timeout (Nicola, 2026-12-01: the browser panel on the PC
+' or on another computer over SSH)
+Function ReadPanelAnswer()
+    Dim f, kv
+    ReadPanelAnswer = ""
+    f = LS6T_BRIDGE_DIR & "\answer.txt"
+    If Not fso.FileExists(f) Then Exit Function
+    On Error Resume Next
+    Set kv = ReadKV(f)
+    fso.DeleteFile f, True
+    If Err.Number = 0 Then
+        If GetP(kv, "seq", "") = gSeq Then ReadPanelAnswer = LCase(GetP(kv, "answer", ""))
+    End If
+    Err.Clear
+    On Error GoTo 0
+End Function
+
+Sub VAskRemote(cmd, res, yesWord, noWord)
+    Dim t0, a, who, tmo, r, txt
+    tmo = ParseNum(GetP(cmd, "timeout_s", "3600"))
+    txt = Replace(GetP(cmd, "text", "ls6t: continue?"), "#", " ")
+    On Error Resume Next
+    If gPopupOpen Then LabSpec.Message "#", LS_MB_NON_BLOCKING
+    gPopupOpen = False
+    Err.Clear
+    LabSpec.Message txt & vbCrLf & vbCrLf & "Answer in the ls6t panel (Yes / No). Closing this window answers No." & _
+                    "#ls6t: a question#No", LS_MB_NON_BLOCKING
+    If Err.Number <> 0 Then
+        Err.Clear
+        On Error GoTo 0
+        Fail res, "the question window could not be shown"
+        Exit Sub
+    End If
+    t0 = Timer
+    Do
+        BeatNow
+        a = ReadPanelAnswer()
+        If a <> "" Then
+            If a = "yes" Or a = "ok" Then res("answer") = yesWord Else res("answer") = noWord
+            res("answered_in") = "the ls6t panel"
+            Exit Do
+        End If
+        r = LabSpec.Message("", LS_MB_NON_BLOCKING)
+        If Err.Number = 0 And r = 0 Then
+            res("answer") = noWord
+            res("answered_in") = "LabSpec (the window closed)"
+            Exit Do
+        End If
+        Err.Clear
+        who = StopRequested()
+        If who <> "" Then
+            res("answer") = noWord
+            res("stopped_by") = who
+            Exit Do
+        End If
+        If Elapsed(t0) > tmo Then
+            res("answer") = noWord
+            res("answered_in") = "nobody (timed out)"
+            Exit Do
+        End If
+        LabSpec.Pause 200
+    Loop
+    res("answer_after_s") = Secs(Elapsed(t0))
+    LabSpec.Message "#", LS_MB_NON_BLOCKING
+    Err.Clear
+    On Error GoTo 0
+    OpenPopup
+End Sub
+
 Sub VConfirm(cmd, res)
     Dim b
+    If GetP(cmd, "remote", "0") = "1" Then
+        VAskRemote cmd, res, "yes", "no"
+        Exit Sub
+    End If
     On Error Resume Next
     b = LabSpec.Message(GetP(cmd, "text", "ls6t: continue?"), LS_MB_YESNO + LS_MB_ICONQUESTION)
     If Err.Number <> 0 Then

@@ -124,7 +124,9 @@ def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
     out["request"] = _request_view(req_dir) if req_dir is not None else None
     # the set-up
     status, status_from = last_status, "the last read"
-    if read_status and out["bridge"].get("running") and not lock:
+    # only with the bridge idle: a status read queued behind a command (an operator question, a long move) would
+    # hold the panel until it ends
+    if read_status and out["bridge"].get("running") and not lock and out["bridge"].get("state") == "idle":
         try:
             from . import api
             r = api.instrument("status")
@@ -134,6 +136,8 @@ def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
             status_from = f"not read ({type(exc).__name__}: {exc})"
     elif lock:
         status_from = "the last read (not read while the instrument is held: no extra bridge traffic)"
+    elif out["bridge"].get("running"):
+        status_from = f"the last read (the bridge is busy: {out['bridge'].get('verb') or out['bridge'].get('state')})"
     out["status"] = status
     out["status_from"] = status_from if status else "not read yet"
     laser_nm = (status or {}).get("laser_nm")

@@ -168,6 +168,14 @@ def main(argv=None) -> int:
     s.add_argument("--seconds", type=float, default=0, help="0: until Ctrl-C")
     s = sub.add_parser("run-request")
     s.add_argument("folder")
+    s = sub.add_parser("panel", help="the operator panel: --web in a browser (here, or --ssh USER@PC from elsewhere)")
+    s.add_argument("--web", action="store_true", help="the browser panel (else the tkinter window, as ls6t ui)")
+    s.add_argument("--ssh", metavar="USER@PC", help="feed it from the instrument PC over SSH (ls6t panel-feed there)")
+    s.add_argument("--remote-cmd", default="ls6t panel-feed", help="what runs on the PC over SSH")
+    s.add_argument("--port", type=int, default=0, help="the local port (default: a free one)")
+    s.add_argument("--no-browser", action="store_true", help="only print the address")
+    s = sub.add_parser("panel-feed", help="for a panel on another computer, over SSH: state lines out, commands in")
+    s.add_argument("--interval", type=float, default=1.0)
     s = sub.add_parser("ui", help="a window showing the Raman's state (read only)")
     s.add_argument("--interval", type=float, default=3.0, help="seconds between refreshes")
     s.add_argument("--no-status", action="store_true", help="never read the set-up from the bridge by itself")
@@ -374,6 +382,16 @@ def main(argv=None) -> int:
             _print(r)
         else:
             _print(T.record(a.id or "", a.result or "", a.notes, json.loads(a.values), json.loads(a.answers), a.who))
+    elif a.cmd == "panel":
+        if not a.web:
+            from . import status_ui
+            return status_ui.main()
+        from . import panel as PN, webpanel as WP
+        src = PN.RemoteSource(a.ssh, a.remote_cmd) if a.ssh else PN.LocalSource()
+        return WP.serve(src, a.port, not a.no_browser)
+    elif a.cmd == "panel-feed":
+        from . import panel as PN
+        return PN.feed(interval=a.interval)
     elif a.cmd == "ui":
         from . import status_ui
         if a.check:

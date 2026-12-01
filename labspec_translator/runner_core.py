@@ -348,11 +348,17 @@ class Ctx:
         t0 = time.monotonic()
         wf = self.folder / "waiting.json"
         if verb in OPERATOR_VERBS:
+            # answered in ls6t's panel too (operator.panel_answers, a person's setting): LabSpec then shows the
+            # question in a non-blocking window and the bridge waits for either (Nicola, 2026-12-01)
+            panel_ = bool((self.prof.get("operator") or {}).get("panel_answers"))
+            if panel_:
+                params["remote"] = 1
             # the request waits for a person at LabSpec: study_status and the flat tools say so (2026-11-25: an
             # unattended small-model client saw a silent 'setup' while the go-ahead dialog waited)
             try:
-                write_json(wf, {"for": "operator", "verb": verb, "text": str(params.get("text", ""))[:400],
-                                "since": time.time()})
+                write_json(wf, {"for": "operator", "verb": verb, "text": str(params.get("text", ""))[:1200],
+                                "since": time.time(), "answer_in": "the ls6t panel or LabSpec" if panel_ else "LabSpec",
+                                "choices": ["yes", "no"] if verb == "confirm" else ["ok", "cancel"]})
             except OSError:
                 pass
         try:

@@ -1439,4 +1439,15 @@ def test_start_menu_has_the_status_panel_not_at_login():
     nsi = (_P(__file__).resolve().parents[1] / "installer" / "ls6t.nsi").read_text(encoding="utf-8")
     menu = nsi.split('Section "Start menu shortcuts" SecMenu')[1].split("SectionEnd")[0]
     assert "ls6t status panel.lnk" in menu and "pythonw.exe" in menu and "labspec_translator.cli ui" in menu
-    assert "$SMSTARTUP" not in nsi and "CurrentVersion\\Run" not in nsi
+    assert "CurrentVersion\\Run" not in nsi
+    # at login only the browser panel, and only when ticked (unticked by default; /WEBPANEL; removed on every update
+    # before it is re-added, and by the uninstaller) (Nicola, 2026-12-01)
+    assert 'Section /o "Start the browser panel when you log in" SecWebPanel' in nsi
+    web = nsi.split('SecWebPanel\n')[1].split("SectionEnd")[0] if 'SecWebPanel\n' in nsi else \
+        nsi.split('SecWebPanel\r\n')[1].split("SectionEnd")[0]
+    assert "$SMSTARTUP\\ls6t browser panel.lnk" in web and "panel --web" in web and "SW_SHOWMINIMIZED" in web
+    core = nsi.split('Section "ls6t (required)" SecCore')[1].split("SectionEnd")[0]
+    unin = nsi.split('Section "Uninstall"')[1].split("SectionEnd")[0]
+    assert 'Delete "$SMSTARTUP\\ls6t browser panel.lnk"' in core and 'Delete "$SMSTARTUP\\ls6t browser panel.lnk"' in unin
+    assert '"/WEBPANEL"' in nsi and "ls6t browser panel.lnk" in menu
+    assert nsi.count("$SMSTARTUP") == 4        # created in SecWebPanel, deleted in core and uninstall, found in .onInit
