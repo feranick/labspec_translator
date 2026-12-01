@@ -1,0 +1,362 @@
+"""status_ui.py — a small window showing the Raman's state (`ls6t ui`), read only.
+
+What it shows, refreshed every few seconds:
+- the bridge inside LabSpec: running or not, idle / busy / halted, the command it is in, the heartbeat's age, the
+  laser shutter held by ls6t, LabSpec's and the bridge's start, a possible LabSpec restart;
+- who holds the instrument: a request (its state, the study running, its stage and point, the estimate) or a direct
+  action (instrument set, shutter_verify...) and from which ls6t process;
+- the instrument's set-up as last read (laser, grating, filter, objective, hole, slit, stage X/Y/Z, absolute XY and
+  the coordinate frame, detector temperature, laser shutter): read from the bridge only while nothing holds the
+  instrument (a status read between a request's spectra is more bridge traffic), or with the button;
+- the latest spectrum of the running (or last) request, drawn on a canvas;
+- the last laser check and the last held shutter found closed.
+
+Nothing here moves, fires or changes anything: the only bridge command it sends is the quick `status` read.
+`collect()` gathers everything without tkinter (tested); the window is a thin layer over it.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+
+from . import __version__, config, runner, spectra
+
+FINAL = ("done", "failed", "cancelled", "stopped")
+
+
+def _tail_jsonl(p: Path, n: int = 1) -> list:
+    try:
+        lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()][-n:]
+        return [json.loads(ln) for ln in lines]
+    except (OSError, ValueError):
+        return []
+
+
+def _request_view(folder: Path) -> dict:
+    """A request's state, its studies, the one running (stage, point / points, estimate) and its newest spectrum."""
+    st = runner.read_json(folder / "state.json", {}) or {}
+    names = list(runner.read_json(folder / "studies.json", {}) or {})
+    cur, prog = None, {}
+    done_n = 0
+    for n in names:
+        if (folder / n / f"{n}.json").exists():
+            done_n += 1
+            continue
+        cur, prog = n, runner.read_json(folder / n / "progress.json", {}) or {}
+        break
+    out = {"request": folder.name, "path": str(folder), "state": st.get("state"), "reason": st.get("reason"),
+           "studies": names, "studies_done": done_n, "study": cur}
+    if prog:
+        out.update({k: prog.get(k) for k in ("stage", "point", "points", "estimate_min", "settle_s")
+                    if prog.get(k) is not None})
+        if prog.get("started"):
+            out["running_min"] = round((time.time() - float(prog["started"])) / 60, 1)
+    # the newest spectrum written by any study of the request
+    newest = None
+    for n in names:
+        sp_dir = folder / n / "spectra"
+        if sp_dir.exists():
+            for f in sp_dir.glob("p*.txt"):
+                if newest is None or f.stat().st_mtime > newest.stat().st_mtime:
+                    newest = f
+    if newest is not None:
+        out["latest_spectrum"] = str(newest)
+    return out
+
+
+def _spectrum_xy(path: str, laser_nm) -> dict | None:
+    try:
+        sp = spectra.read(path)
+        x = sp["x"]
+        unit = sp["meta"].get("x_unit", "nm")
+        if laser_nm:
+            x, unit = spectra.to_shift(x, unit, float(laser_nm))
+        xs, ys = spectra.sort_xy(x, sp["y"])
+        return {"x": [float(v) for v in xs], "y": [float(v) for v in ys], "unit": unit, "file": Path(path).name,
+                "time": time.strftime("%H:%M:%S", time.localtime(Path(path).stat().st_mtime))}
+    except Exception:  # noqa: BLE001 - a half-written file: next refresh
+        return None
+
+
+def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
+    """Everything the window shows, read only. read_status: read the instrument's set-up from the bridge (only when
+    nothing holds the instrument); otherwise last_status is shown again, marked as such."""
+    from .bridge import Bridge, session_context
+    out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "translator": __version__, "mode": config.mode()}
+    hb = None
+    try:
+        hb = Bridge().heartbeat()
+    except Exception:  # noqa: BLE001
+        hb = None
+    out["bridge"] = ({"running": hb.get("age_s", 999) < 15, **{k: hb.get(k) for k in (
+        "state", "verb", "age_s", "version", "shutter_held", "blocking", "labspec_started", "bridge_started")}}
+        if hb else {"running": False})
+    try:
+        out["session"] = session_context()
+    except Exception:  # noqa: BLE001
+        out["session"] = {}
+    try:
+        out["restart_note"] = runner.labspec_restart_note()
+    except Exception:  # noqa: BLE001
+        out["restart_note"] = None
+    lock = runner.read_json(runner.lock_path(), None)
+    holder = None
+    if lock:
+        alive = runner.lock_alive(lock)
+        holder = {"request": lock.get("request"), "action": lock.get("action"), "pid": lock.get("pid"),
+                  "host": lock.get("host"), "alive": alive}
+    out["holder"] = holder
+    # the request: the lock's, else the newest one not finished, else the newest
+    req_dir = None
+    if holder and holder.get("request") and Path(str(holder["request"])).exists():
+        req_dir = Path(str(holder["request"]))
+    else:
+        base = config.out_dir()
+        runs = sorted(base.glob("run_*"), reverse=True) if base.exists() else []
+        for f in runs[:20]:
+            if (runner.read_json(f / "state.json", {}) or {}).get("state") not in FINAL:
+                req_dir = f
+                break
+        if req_dir is None and runs:
+            req_dir = runs[0]
+    out["request"] = _request_view(req_dir) if req_dir is not None else None
+    # the set-up
+    status, status_from = last_status, "the last read"
+    if read_status and out["bridge"].get("running") and not lock:
+        try:
+            from . import api
+            r = api.instrument("status")
+            if r.get("status") and r["status"].get("ok", True):
+                status, status_from = r["status"], f"read at {time.strftime('%H:%M:%S')}"
+        except Exception as exc:  # noqa: BLE001
+            status_from = f"not read ({type(exc).__name__}: {exc})"
+    elif lock:
+        status_from = "the last read (not read while the instrument is held: no extra bridge traffic)"
+    out["status"] = status
+    out["status_from"] = status_from if status else "not read yet"
+    laser_nm = (status or {}).get("laser_nm")
+    if out["request"] and out["request"].get("latest_spectrum"):
+        out["spectrum"] = _spectrum_xy(out["request"]["latest_spectrum"], laser_nm)
+    out["laser_check"] = (_tail_jsonl(config.home() / "laser_log.jsonl") or [None])[0]
+    out["shutter_found_closed"] = (_tail_jsonl(config.home() / "shutter_found_closed.jsonl") or [None])[0]
+    return out
+
+
+# --------------------------------------------------------------------------------------------- the window
+
+def _fmt(v, unit: str = "", nd: int | None = None) -> str:
+    if v in (None, ""):
+        return "—"
+    try:
+        f = float(v)
+        s = f"{f:.{nd}f}" if nd is not None else f"{f:g}"
+        return f"{s} {unit}".strip()
+    except (TypeError, ValueError):
+        return f"{v} {unit}".strip()
+
+
+class StatusWindow:
+    """The tkinter window over collect(): refreshed in a background thread every `interval` s."""
+
+    def __init__(self, tk, ttk, interval: float = 3.0, read_status: bool = True):
+        self.tk, self.ttk = tk, ttk
+        self.interval = max(1.0, float(interval))
+        self.root = tk.Tk()
+        self.root.title(f"ls6t — Raman status ({__version__})")
+        self.root.geometry("980x700")
+        self.read_status = tk.BooleanVar(value=read_status)
+        self.last_status = None
+        self.snapshot = None
+        self._busy = False
+        self._force_status = False
+        self._build()
+        self.root.after(100, self._tick)
+
+    # layout ------------------------------------------------------------------------------------------------
+    def _panel(self, parent, title, rows, col, row):
+        tk, ttk = self.tk, self.ttk
+        f = ttk.LabelFrame(parent, text=title, padding=6)
+        f.grid(row=row, column=col, sticky="nsew", padx=4, pady=4)
+        vals = {}
+        for i, (key, label) in enumerate(rows):
+            ttk.Label(f, text=label).grid(row=i, column=0, sticky="w", padx=(0, 8))
+            v = tk.StringVar(value="—")
+            ttk.Label(f, textvariable=v, font=("TkDefaultFont", 10, "bold")).grid(row=i, column=1, sticky="w")
+            vals[key] = v
+        return vals
+
+    def _build(self):
+        tk, ttk = self.tk, self.ttk
+        top = ttk.Frame(self.root, padding=6)
+        top.pack(fill="both", expand=True)
+        for c in range(3):
+            top.columnconfigure(c, weight=1)
+        self.v_bridge = self._panel(top, "Bridge (inside LabSpec)", [
+            ("running", "Running"), ("state", "State"), ("verb", "Command"), ("age", "Heartbeat"),
+            ("held", "Shutter held by ls6t"), ("labspec", "LabSpec started"), ("bstart", "Bridge started"),
+            ("version", "Bridge version")], 0, 0)
+        self.v_holder = self._panel(top, "Instrument held by", [
+            ("who", "Holder"), ("state", "Request state"), ("study", "Study"), ("stage", "Stage"),
+            ("point", "Point"), ("time", "Running / estimate"), ("done", "Studies done")], 1, 0)
+        self.v_setup = self._panel(top, "Set-up", [
+            ("laser", "Laser"), ("grating", "Grating"), ("filter", "Filter"), ("objective", "Objective"),
+            ("hole", "Hole"), ("slit", "Slit"), ("temp", "Detector")], 2, 0)
+        self.v_stage = self._panel(top, "Stage", [
+            ("xyz", "X / Y / Z"), ("abs", "Absolute X / Y"), ("frame", "XY coordinates"),
+            ("shutter", "Laser shutter"), ("video", "Live video"), ("from", "Read")], 0, 1)
+        self.v_checks = self._panel(top, "Last checks", [
+            ("lc", "Laser check"), ("lc_t", "  at"), ("sfc", "Held shutter found closed"), ("sfc_t", "  idle")],
+            1, 1)
+        ctl = ttk.LabelFrame(top, text="Window", padding=6)
+        ctl.grid(row=1, column=2, sticky="nsew", padx=4, pady=4)
+        ttk.Checkbutton(ctl, text="Read the set-up while idle", variable=self.read_status).pack(anchor="w")
+        ttk.Button(ctl, text="Read the set-up now", command=self._read_now).pack(anchor="w", pady=4)
+        self.v_updated = tk.StringVar(value="—")
+        ttk.Label(ctl, textvariable=self.v_updated).pack(anchor="w")
+        self.v_note = tk.StringVar(value="")
+        note = ttk.Label(top, textvariable=self.v_note, foreground="#b00020", wraplength=940, justify="left")
+        note.grid(row=2, column=0, columnspan=3, sticky="w", padx=6)
+        sp = ttk.LabelFrame(top, text="Latest spectrum", padding=4)
+        sp.grid(row=3, column=0, columnspan=3, sticky="nsew", padx=4, pady=4)
+        top.rowconfigure(3, weight=1)
+        self.canvas = tk.Canvas(sp, background="white", height=280, highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True)
+        self.canvas.bind("<Configure>", lambda e: self._draw_spectrum())
+
+    # refresh -----------------------------------------------------------------------------------------------
+    def _read_now(self):
+        self._force_status = True               # taken by the next refresh (now, unless one is running)
+        self._tick(reschedule=False)
+
+    def _tick(self, reschedule: bool = True):
+        if not self._busy:
+            self._busy = True
+            rs = bool(self.read_status.get()) or self._force_status
+            self._force_status = False
+
+            def work():
+                try:
+                    snap = collect(read_status=rs, last_status=self.last_status)
+                except Exception as exc:  # noqa: BLE001
+                    snap = {"error": f"{type(exc).__name__}: {exc}"}
+                self.root.after(0, lambda: self._show(snap))
+            threading.Thread(target=work, daemon=True).start()
+        if reschedule:
+            self.root.after(int(self.interval * 1000), self._tick)
+
+    def _show(self, s: dict):
+        self._busy = False
+        self.snapshot = s
+        if s.get("error"):
+            self.v_note.set(f"could not read the state: {s['error']}")
+            return
+        if s.get("status"):
+            self.last_status = s["status"]
+        b = s.get("bridge") or {}
+        self.v_bridge["running"].set("yes" if b.get("running") else "NO: start ls6t_bridge.vbs in LabSpec")
+        self.v_bridge["state"].set(_fmt(b.get("state")))
+        self.v_bridge["verb"].set(_fmt(b.get("verb")) + (f"  (blocking: {b['blocking']})" if b.get("blocking") else ""))
+        self.v_bridge["age"].set(_fmt(b.get("age_s"), "s ago", 1))
+        self.v_bridge["held"].set("YES" if str(b.get("shutter_held")) == "1" else "no")
+        se = s.get("session") or {}
+        self.v_bridge["labspec"].set(_fmt(se.get("labspec_started"))
+                                     + (f"  ({se['labspec_running_min']:g} min)" if se.get("labspec_running_min") else ""))
+        self.v_bridge["bstart"].set(_fmt(b.get("bridge_started") or se.get("bridge_started")))
+        self.v_bridge["version"].set(_fmt(b.get("version")))
+        h = s.get("holder")
+        r = s.get("request") or {}
+        if h:
+            who = (f"request {Path(str(h['request'])).name}" if h.get("request") else
+                   f"{h.get('action')} (ls6t process {h.get('pid')} on {h.get('host')})")
+            self.v_holder["who"].set(who + ("" if h.get("alive") else "  [stale: its holder is gone]"))
+        else:
+            self.v_holder["who"].set("nobody: the instrument is free")
+        self.v_holder["state"].set(f"{r.get('request', '—')}: {_fmt(r.get('state'))}" if r else "—")
+        self.v_holder["study"].set(_fmt(r.get("study")))
+        self.v_holder["stage"].set(_fmt(r.get("stage")))
+        self.v_holder["point"].set(f"{r['point']} / {r.get('points', '?')}" if r.get("point") is not None else "—")
+        self.v_holder["time"].set((_fmt(r.get("running_min"), "min") + " / " + _fmt(r.get("estimate_min"), "min"))
+                                  if r.get("running_min") is not None else "—")
+        self.v_holder["done"].set(f"{r.get('studies_done', 0)} of {len(r.get('studies') or [])}" if r else "—")
+        st = s.get("status") or {}
+        self.v_setup["laser"].set(_fmt(st.get("laser_nm"), "nm"))
+        self.v_setup["grating"].set(_fmt(st.get("grating"), "gr/mm"))
+        self.v_setup["filter"].set(_fmt(st.get("filter")))
+        self.v_setup["objective"].set(_fmt(st.get("objective")))
+        self.v_setup["hole"].set(_fmt(st.get("hole_um"), "µm"))
+        self.v_setup["slit"].set(_fmt(st.get("slit_um"), "µm"))
+        self.v_setup["temp"].set(_fmt(st.get("detector_temp_c"), "°C", 1))
+        self.v_stage["xyz"].set(" / ".join(_fmt(st.get(k), nd=1) for k in ("x_um", "y_um", "z_um")) + " µm"
+                                if st else "—")
+        self.v_stage["abs"].set(" / ".join(_fmt(st.get(k), nd=1) for k in ("x_abs_um", "y_abs_um")) + " µm"
+                                if st.get("x_abs_um") not in (None, "") else "—")
+        self.v_stage["frame"].set(_fmt(st.get("xy_coordinates")))
+        self.v_stage["shutter"].set(_fmt(st.get("laser_shutter_label")))
+        self.v_stage["video"].set("on" if str(st.get("live_video")) == "1" else ("off" if st else "—"))
+        self.v_stage["from"].set(_fmt(s.get("status_from")))
+        lc = s.get("laser_check") or {}
+        self.v_checks["lc"].set(f"{lc.get('verdict', '—')}  ({_fmt(lc.get('laser_nm'), 'nm')}, "
+                                f"{_fmt(lc.get('objective'))}, hole {_fmt(lc.get('hole_um'))})" if lc else "—")
+        self.v_checks["lc_t"].set(_fmt(lc.get("time")))
+        sf = s.get("shutter_found_closed") or {}
+        self.v_checks["sfc"].set(f"{_fmt(sf.get('time'))}  ({_fmt(sf.get('when'))}, read '{sf.get('was_label', '?')}')"
+                                 if sf else "none logged")
+        self.v_checks["sfc_t"].set(f"{_fmt(sf.get('since_last_cmd_s'), 's', 0)} after a command, held "
+                                   f"{_fmt(sf.get('hold_age_s'), 's', 0)}" if sf else "—")
+        notes = []
+        if s.get("restart_note"):
+            notes.append(s["restart_note"])
+        if h and not h.get("alive"):
+            notes.append("the instrument lock's holder is gone: the next request takes the instrument")
+        if r and r.get("reason"):
+            notes.append(f"request: {r['reason']}")
+        self.v_note.set("\n".join(notes))
+        self.v_updated.set(f"updated {s.get('time', '')[11:]}  ·  ls6t {s.get('translator')} ({s.get('mode')})")
+        self._draw_spectrum()
+
+    def _draw_spectrum(self):
+        c = self.canvas
+        c.delete("all")
+        sp = (self.snapshot or {}).get("spectrum")
+        w, h = max(c.winfo_width(), 50), max(c.winfo_height(), 50)
+        if not sp or len(sp.get("x") or []) < 2:
+            c.create_text(w / 2, h / 2, text="no spectrum yet", fill="#888")
+            return
+        x, y = sp["x"], sp["y"]
+        x0, x1, y0, y1 = min(x), max(x), min(y), max(y)
+        if x1 == x0 or y1 == y0:
+            return
+        L, R, T, B = 60, 15, 20, 35
+        sx = (w - L - R) / (x1 - x0)
+        sy = (h - T - B) / (y1 - y0)
+        step = max(1, len(x) // 2000)
+        pts = []
+        for i in range(0, len(x), step):
+            pts += [L + (x[i] - x0) * sx, h - B - (y[i] - y0) * sy]
+        c.create_rectangle(L, T, w - R, h - B, outline="#bbb")
+        c.create_line(*pts, fill="#1f5fbf", width=1)
+        for k in range(5):
+            xv = x0 + k * (x1 - x0) / 4
+            c.create_text(L + (xv - x0) * sx, h - B + 12, text=f"{xv:.0f}", fill="#444")
+        c.create_text(L - 6, T, text=f"{y1:.0f}", anchor="e", fill="#444")
+        c.create_text(L - 6, h - B, text=f"{y0:.0f}", anchor="e", fill="#444")
+        c.create_text(w - R, T - 8, anchor="e", fill="#444",
+                      text=f"{sp.get('file')}  ({sp.get('time')})  ·  {sp.get('unit')}")
+        iy = max(range(len(y)), key=lambda i: y[i])
+        c.create_text(L + (x[iy] - x0) * sx, h - B - (y[iy] - y0) * sy - 10, text=f"{x[iy]:.1f}", fill="#b00020")
+
+    def run(self):
+        self.root.mainloop()
+
+
+def main(interval: float = 3.0, read_status: bool = True) -> int:
+    try:
+        import tkinter as tk
+        from tkinter import ttk
+    except ImportError:
+        print("ls6t ui needs tkinter (on Windows it comes with the python.org installer; on Linux: python3-tk)")
+        return 1
+    StatusWindow(tk, ttk, interval=interval, read_status=read_status).run()
+    return 0

@@ -110,11 +110,24 @@ class SimLabSpec:
             if t:
                 t.join(timeout=5)
 
+    def _hb_session(self) -> dict:
+        """LabSpec's start (sim_labspec_started: its text, or absent: not readable, as from an old bridge) and the
+        bridge's (sim_bridge_started, else this simulator's start)."""
+        out = {}
+        f = self.dir / "sim_labspec_started"
+        if f.exists():
+            out["labspec_started"] = f.read_text().strip()
+        b = self.dir / "sim_bridge_started"
+        if not getattr(self, "_bridge_started", None):
+            self._bridge_started = time.strftime("%Y-%m-%d %H:%M:%S")
+        out["bridge_started"] = b.read_text().strip() if b.exists() else self._bridge_started
+        return out
+
     def _write_hb(self):
         state = "halted" if self.halted and self.state != "stopped" else self.state
         txt = encode({"state": state, "verb": self.verb, "seq": self.seq, "protocol": BRIDGE_PROTOCOL,
                       "pid": os.getpid(), "shutter_held": int(bool(getattr(self, "held", False))),
-                      "version": f"sim {__version__}", "system": "XploRA (simulated)"})
+                      "version": f"sim {__version__}", "system": "XploRA (simulated)", **self._hb_session()})
         tmp = self.dir / "heartbeat.tmp"
         try:
             tmp.write_text(txt, encoding="utf-8")

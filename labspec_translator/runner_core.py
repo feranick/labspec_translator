@@ -1507,20 +1507,38 @@ def labspec_started_time() -> tuple[str | None, float | None]:
 
 
 def labspec_restart_note() -> str | None:
-    """LabSpec started again since ls6t last saw it (its start time from Windows): Z then reads from a new zero
-    (Nicola, 2026-11-27: Z read 0 after a restart with the stage still at the focus), so Z positions kept from before
-    may no longer hold. Said until a focus is found in the new session."""
+    """LabSpec started again since ls6t last saw it: Z then reads from a new zero (Nicola, 2026-11-27: Z read 0 after a
+    restart with the stage still at the focus), so Z positions kept from before may no longer hold. Said until a focus
+    is found in the new session. LabSpec's start comes from its windows (this Windows session) or from the bridge
+    (inside LabSpec); when neither can tell, a bridge restart counts as a possible LabSpec restart (Nicola,
+    2026-12-01: over SSH nothing was said, and the Z guard did not apply)."""
     try:
         from .bridge import session_context
-        started = session_context().get("labspec_started")
+        sc = session_context()
     except Exception:  # noqa: BLE001
-        started = None
-    if not started:
-        return None
+        sc = {}
+    started, bs = sc.get("labspec_started"), sc.get("bridge_started")
+    if not started and not bs:
+        return None                             # no bridge running: nothing measures now
     d = store.read(LABSPEC_SESSION) or {}
-    if d.get("started") != started:
-        prev = d.get("started")
-        if prev is None:
+    same = bool((started and d.get("started") == started)
+                or (not started and bs and d.get("bridge_started") == bs)
+                or (started and not d.get("started") and bs and d.get("bridge_started") == bs)
+                # a record from before the bridge's start was kept (LabSpec's start only): taken as this session, the
+                # bridge's start added (once, after updating)
+                or (not started and bs and d.get("started") and not d.get("bridge_started")))
+    if same:
+        upd = dict(d)
+        if started and not d.get("started"):
+            upd.update(started=started, uncertain=False)
+        if bs and not d.get("bridge_started"):
+            upd["bridge_started"] = bs
+        if upd != d:
+            d = upd
+            store.write(LABSPEC_SESSION, d)
+    else:
+        prev = d.get("started") or (f"the bridge's start {d['bridge_started']}" if d.get("bridge_started") else None)
+        if prev is None and started:
             # first seen by this version: the start before it from the bridge starts' log (Nicola, 2026-11-27: the
             # restart at 16:34 went unsaid, the 15:18 start being in warmup_log.jsonl only)
             try:
@@ -1531,19 +1549,25 @@ def labspec_restart_note() -> str | None:
                         break
             except (OSError, ValueError):
                 pass
-        d = {"started": started, "previous": prev, "focus_found": prev is None}
+        d = {"started": started, "bridge_started": bs, "previous": prev, "uncertain": not started,
+             "focus_found": prev is None}
         store.write(LABSPEC_SESSION, d)
     if d.get("focus_found"):
         return None
-    return (f"LabSpec was restarted ({started}; before: {d.get('previous')}): its Z reads from a new zero, so Z "
-            "positions kept from before (the focus, spot and clearance offsets) may no longer hold; find the focus "
+    if d.get("uncertain"):
+        return (f"LabSpec may have been restarted: the bridge started again ({d.get('bridge_started')}; before: "
+                f"{d.get('previous')}) and LabSpec's own start cannot be read from here, so a restart cannot be ruled "
+                "out. Its Z may read from a new zero: Z positions kept from before (the focus, spot and clearance "
+                "offsets) may no longer hold; find the focus again before relying on them")
+    return (f"LabSpec was restarted ({d.get('started')}; before: {d.get('previous')}): its Z reads from a new zero, so "
+            "Z positions kept from before (the focus, spot and clearance offsets) may no longer hold; find the focus "
             "again before relying on them")
 
 
 def _focus_found_this_session() -> None:
     try:
         d = store.read(LABSPEC_SESSION) or {}
-        if d.get("started") and not d.get("focus_found"):
+        if (d.get("started") or d.get("bridge_started")) and not d.get("focus_found"):
             d["focus_found"] = True
             store.write(LABSPEC_SESSION, d)
     except (OSError, ValueError):

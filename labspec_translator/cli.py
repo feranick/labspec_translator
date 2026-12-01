@@ -168,6 +168,9 @@ def main(argv=None) -> int:
     s.add_argument("--seconds", type=float, default=0, help="0: until Ctrl-C")
     s = sub.add_parser("run-request")
     s.add_argument("folder")
+    s = sub.add_parser("ui", help="a window showing the Raman's state (read only)")
+    s.add_argument("--interval", type=float, default=3.0, help="seconds between refreshes")
+    s.add_argument("--no-status", action="store_true", help="never read the set-up from the bridge by itself")
     a, extra = ap.parse_known_args(argv)
     if extra:
         if a.cmd == "bridge" and a.action == "call":     # key=value after an option (e.g. --laser)
@@ -370,6 +373,9 @@ def main(argv=None) -> int:
             _print(r)
         else:
             _print(T.record(a.id or "", a.result or "", a.notes, json.loads(a.values), json.loads(a.answers), a.who))
+    elif a.cmd == "ui":
+        from . import status_ui
+        return status_ui.main(a.interval, not a.no_status)
     elif a.cmd == "sim":
         from . import sim as S
         bdir = config.sim_bridge_dir()

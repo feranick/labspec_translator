@@ -692,7 +692,7 @@ def log_warmup(ping: dict) -> dict | None:
     def _live_ctx(base: dict) -> dict:
         from .bridge import session_context
         out_w = dict(base)
-        out_w.update(session_context())
+        out_w.update({k_: v_ for k_, v_ in session_context().items() if k_ != "bridge_started"})
         last = next((a for a in action_log(200) if a.get("action") == "set" and "grating" in str(a.get("setup", ""))),
                     None)
         if last:
@@ -706,9 +706,15 @@ def log_warmup(ping: dict) -> dict | None:
             pass
         ls_ts = runner._parse_ts(out_w.get("labspec_started"))
         lg_ts = runner._parse_ts(out_w.get("last_grating_set"))
+        bs_ts = runner._parse_ts(out_w.get("bridge_started"))
         if ls_ts is not None and lg_ts is not None and lg_ts < ls_ts:
             out_w["last_grating_set_before_restart"] = out_w["last_grating_set"]
             out_w["last_grating_set"] = "unknown since LabSpec restart"
+            out_w.pop("last_grating_set_by", None)
+        elif ls_ts is None and bs_ts is not None and lg_ts is not None and lg_ts < bs_ts:
+            # LabSpec's start unknown here (another Windows session): the bridge restarted since, LabSpec may have too
+            out_w["last_grating_set_before_restart"] = out_w["last_grating_set"]
+            out_w["last_grating_set"] = "unknown: the bridge restarted since (LabSpec may have too)"
             out_w.pop("last_grating_set_by", None)
         if out_w.get("grating_at") not in (None, ""):
             out_w["grating_at_startup"] = runner._num_val(out_w["grating_at"])

@@ -4012,3 +4012,83 @@ def test_newer_correction_at_another_window_is_said():
     assert cu["time"].startswith("2026-11-28") and cu.get("newer_correction_at_another_window"), cu
     assert any("newer correction of this set-up" in w for w in s["warnings"]), s["warnings"]
     xcal.clear()
+
+
+def test_labspec_start_from_the_bridge_and_an_unknown_start_counts_as_a_possible_restart(monkeypatch):
+    """Nicola, 2026-12-01: over SSH (another Windows session) LabSpec's windows are not visible: no labspec_started, no
+    restart warning, and the Z guard did not apply. The bridge reports LabSpec's start (read inside LabSpec); when
+    nothing can tell, a bridge restart counts as a possible LabSpec restart."""
+    import labspec_translator.runner_core as RC
+    from labspec_translator import bridge as B
+    monkeypatch.setattr(B, "labspec_windows", lambda: None)            # as over SSH
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    RC.store.write(RC.LABSPEC_SESSION, {})
+    (bdir / "sim_labspec_started").write_text("2026-12-01 09:00:00")
+    (bdir / "sim_bridge_started").write_text("2026-12-01 09:01:00")
+    time.sleep(0.5)
+    sc = B.session_context()
+    assert sc["labspec_started"] == "2026-12-01 09:00:00" and "bridge" in sc["labspec_started_from"], sc
+    assert RC.labspec_restart_note() is None                        # first seen
+    # an old bridge (no LabSpec start) restarted at 12:54: a possible restart, said, and the Z guard applies
+    (bdir / "sim_labspec_started").unlink()
+    (bdir / "sim_bridge_started").write_text("2026-12-01 12:54:00")
+    time.sleep(0.5)
+    n = RC.labspec_restart_note()
+    assert n and "may have been restarted" in n, n
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+          "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}, "points": [{"dz_um": 2.0}]}
+    s = run_inline({"s": sp})["studies"]["s"]
+    assert "refused" in json.dumps(s.get("unreliable_because")) + str(s.get("why")), s.get("unreliable_because")
+    RC._focus_found_this_session()
+    assert RC.labspec_restart_note() is None
+    (bdir / "sim_bridge_started").unlink()
+    RC.store.write(RC.LABSPEC_SESSION, {})
+
+
+def test_status_ui_collect_and_window_without_a_display():
+    """`ls6t ui` (Nicola, 2026-12-01): a read-only window over collect(); the set-up is read from the bridge only while
+    nothing holds the instrument; the latest spectrum of the request is drawn."""
+    import types
+    from labspec_translator import status_ui as U
+    import labspec_translator.runner_core as RC
+    S.ensure(config.active_bridge_dir())
+    run_inline({"s": {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+                      "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}})
+    c = U.collect(read_status=True)
+    assert c["bridge"]["running"] and c["status"]["laser_nm"] and c["holder"] is None, c
+    assert c["request"]["state"] == "done" and c["spectrum"] and len(c["spectrum"]["x"]) > 10
+    # while something holds the instrument: no bridge read, the last status shown again
+    lp = RC.lock_path()
+    lp.write_text(json.dumps({"request": None, "action": "shutter_verify", "pid": os.getppid(), "host": RC._host(),
+                              "time": time.time()}))
+    c2 = U.collect(read_status=True, last_status={"laser_nm": 532})
+    assert c2["holder"]["action"] == "shutter_verify" and "not read while" in c2["status_from"], c2["status_from"]
+    lp.unlink()
+
+    # the window's code on a stand-in tkinter (no display here)
+    class Var:
+        def __init__(self, value=None):
+            self.v = value
+        def set(self, v):
+            self.v = v
+        def get(self):
+            return self.v
+
+    class W:
+        def __init__(self, *a, **k):
+            pass
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+        def winfo_width(self):
+            return 800
+        def winfo_height(self):
+            return 300
+
+    tk = types.SimpleNamespace(Tk=W, StringVar=Var, BooleanVar=Var, Canvas=W)
+    ttk = types.SimpleNamespace(Frame=W, LabelFrame=W, Label=W, Button=W, Checkbutton=W)
+    win = U.StatusWindow(tk, ttk, interval=2)
+    win._show(c)
+    assert win.v_setup["laser"].get().startswith("532") and "free" in win.v_holder["who"].get()
+    win._show(c2)
+    assert "shutter_verify" in win.v_holder["who"].get()

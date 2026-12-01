@@ -106,6 +106,27 @@ def session_context() -> dict:
     if w and w.get("started"):
         out["labspec_started"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(w["started"]))
         out["labspec_running_min"] = round((time.time() - w["started"]) / 60, 1)
+        out["labspec_started_from"] = "LabSpec's windows on this Windows session"
+    # the bridge's heartbeat: LabSpec's start as the bridge read it inside LabSpec (WMI), and the bridge's own start;
+    # from any Windows session (Nicola, 2026-12-01: an MCP server over SSH could not see LabSpec's windows)
+    try:
+        hb = Bridge().heartbeat() or {}
+    except Exception:  # noqa: BLE001
+        hb = {}
+    if hb.get("bridge_started"):
+        out["bridge_started"] = hb["bridge_started"]
+    if not out.get("labspec_started") and hb.get("labspec_started"):
+        out["labspec_started"] = hb["labspec_started"]
+        out["labspec_started_from"] = "the bridge (inside LabSpec)"
+        try:
+            t0 = time.mktime(time.strptime(str(hb["labspec_started"])[:19], "%Y-%m-%d %H:%M:%S"))
+            out["labspec_running_min"] = round((time.time() - t0) / 60, 1)
+        except (TypeError, ValueError):
+            pass
+    if not out.get("labspec_started"):
+        out["labspec_started"] = None
+        out["labspec_started_from"] = ("unknown: LabSpec's windows are not visible from this Windows session and the "
+                                       "bridge does not report it (install this version's bridge)")
     if os.name == "nt":
         try:
             import ctypes

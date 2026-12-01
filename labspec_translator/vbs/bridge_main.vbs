@@ -24,6 +24,11 @@ Dim gAccountVersion       ' the ls6t version installed for the account running t
 Dim gLastAcqEnd           ' when the last acquisition's spectrum was written (Timer; -1: none yet)
 gLastAcqEnd = -1
 Dim gTplTest              ' LabSpec's Template TEST_TEMPLATE at start: is the template plugin there (AutoExposure)
+Dim gLabSpecStarted, gLabSpecPid, gBridgeStarted   ' LabSpec's process start and id (WMI), the bridge's own start
+gLabSpecStarted = ""
+gLabSpecPid = ""
+gBridgeStarted = Year(Now) & "-" & Right("0" & Month(Now), 2) & "-" & Right("0" & Day(Now), 2) & " " & _
+                 Right("0" & Hour(Now), 2) & ":" & Right("0" & Minute(Now), 2) & ":" & Right("0" & Second(Now), 2)
 Dim gMoveN                ' MoveMotor calls since this bridge started (1: its first; TESTING T3.16, a slow first move)
 gMoveN = 0
 gBlocking = ""
@@ -92,7 +97,35 @@ Sub Beat(state, force)
     ' the laser shutter held open by ls6t (manual ShutterMode): if the bridge then stops answering, ls6t says the
     ' laser may still reach the sample (2026-11-24: LabSpec froze and crashed during a held map)
     ts.WriteLine "shutter_held=" & Bit(gHoldOn)
+    ' LabSpec's own start (WMI, read from inside its session) and the bridge's: ls6t processes in another Windows
+    ' session (an MCP server over SSH) cannot list LabSpec's windows and read them here (Nicola, 2026-12-01)
+    If gLabSpecStarted <> "" Then ts.WriteLine "labspec_started=" & gLabSpecStarted
+    If CStr(gLabSpecPid) <> "" Then ts.WriteLine "labspec_pid=" & gLabSpecPid
+    If gBridgeStarted <> "" Then ts.WriteLine "bridge_started=" & gBridgeStarted
     ts.Close
+    Err.Clear
+    On Error GoTo 0
+End Sub
+
+' LabSpec's process (the one this script runs in): its start time and id from WMI, once at the bridge's start
+Sub ReadLabSpecProcess()
+    Dim wmi, procs, p, cd
+    On Error Resume Next
+    Set wmi = GetObject("winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2")
+    If Err.Number = 0 Then
+        Set procs = wmi.ExecQuery("SELECT ProcessId, CreationDate FROM Win32_Process WHERE Name LIKE 'LabSpec%.exe'")
+        If Err.Number = 0 Then
+            For Each p In procs
+                cd = CStr(p.CreationDate)          ' yyyymmddHHMMSS.ffffff+UUU, local time
+                If Len(cd) >= 14 Then
+                    gLabSpecStarted = Mid(cd, 1, 4) & "-" & Mid(cd, 5, 2) & "-" & Mid(cd, 7, 2) & " " & _
+                                      Mid(cd, 9, 2) & ":" & Mid(cd, 11, 2) & ":" & Mid(cd, 13, 2)
+                    gLabSpecPid = p.ProcessId
+                    Exit For
+                End If
+            Next
+        End If
+    End If
     Err.Clear
     On Error GoTo 0
 End Sub
@@ -3600,6 +3633,7 @@ Sub BridgeMain()
     End If
     Err.Clear
     On Error GoTo 0
+    ReadLabSpecProcess
     WarmUp
     gVerb = ""
     Beat "idle", True
