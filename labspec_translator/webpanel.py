@@ -7,6 +7,8 @@ over one SSH connection (panel.RemoteSource): nothing new listens on the PC.
 The page polls the state about once a second (its own connection), shows the instrument and the current request,
 STOP (as `ls6t cancel`), and, when a request waits for the operator, the question with "No, do not run" and "Yes, go
 ahead" well apart (answerable here only with operator.panel_answers, a person's setting).
+The same page is served to other computers over HTTPS by netpanel.py (`ls6t panel --web --network`); its POSTs carry
+the header X-Ls6t: 1, which that server requires.
 
 Security: the page can stop a request and answer it, so every request must carry the random key in the address (new
 at each start, compared in constant time) and a Host header naming localhost or 127.0.0.1 (DNS rebinding); a POST
@@ -67,7 +69,7 @@ const v = (x, u) => (x === null || x === undefined || x === "") ? "&mdash;" : es
 function rows(id, list){ document.getElementById(id).innerHTML =
   list.map(([k, x]) => `<tr><td>${esc(k)}</td><td>${x}</td></tr>`).join(""); }
 async function post(path, body){
-  const r = await fetch(base + "/" + path, {method:"POST", headers:{"Content-Type":"application/json"},
+  const r = await fetch(base + "/" + path, {method:"POST", headers:{"Content-Type":"application/json", "X-Ls6t":"1"},
                         body: JSON.stringify(body || {})});
   return r.json();
 }
@@ -111,7 +113,11 @@ function show(s){
   } else { qs.style.display = "none"; qseq = null; }
 }
 async function tick(){
-  try { const r = await fetch(base + "/state", {cache:"no-store"}); show(await r.json()); }
+  try { const r = await fetch(base + "/state", {cache:"no-store"});
+        if (r.status === 401) { document.getElementById("conn").innerHTML =
+          '<span class="bad">the session ended (the panel restarted?): ask Claude for panel access again</span>';
+          document.getElementById("stop").disabled = true; return; }
+        show(await r.json()); }
   catch(e){ document.getElementById("conn").innerHTML = '<span class="bad">the panel server is not answering</span>'; }
 }
 document.getElementById("stop").onclick = async () => {

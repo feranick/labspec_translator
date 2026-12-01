@@ -210,6 +210,7 @@ Section "ls6t (required)" SecCore
   !insertmacro EndLs6t
   !insertmacro WaitUnlocked
   Delete "$SMSTARTUP\ls6t browser panel.lnk"        ; re-added by its component when ticked
+  Delete "$SMSTARTUP\ls6t panel (network).lnk"      ; idem
   SetOutPath "$INSTDIR"
   DetailPrint "Removing the previous version's program files (your profile and results are kept)"
   RMDir /r "$INSTDIR\python"
@@ -270,6 +271,12 @@ Section "Start menu shortcuts" SecMenu
   CreateShortcut "$SMPROGRAMS\ls6t\ls6t browser panel.lnk" "$INSTDIR\bin\ls6t.cmd" 'panel --web' \
     "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" \
     "The operator panel in a web browser: the instrument and the request live, STOP, the operator's questions"
+  ; the browser panel also for other computers (`ls6t panel --web --network`: HTTPS, opened there with a one-time
+  ; link from the chat; Nicola, 2026-12-01)
+  SetOutPath "$INSTDIR"
+  CreateShortcut "$SMPROGRAMS\ls6t\ls6t panel (network).lnk" "$INSTDIR\bin\ls6t.cmd" 'panel --web --network' \
+    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" \
+    "The browser panel, here and for other computers (opened there with a one-time link: ask Claude for panel access)"
   ; the read-only status panel (`ls6t ui`), with pythonw: no console window behind it (Nicola, 2026-12-01: not opened
   ; at login; the update ends it with the other ls6t processes)
   SetOutPath "$INSTDIR"
@@ -288,6 +295,17 @@ Section /o "Start the browser panel when you log in" SecWebPanel
   SetOutPath "$INSTDIR"
   CreateShortcut "$SMSTARTUP\ls6t browser panel.lnk" "$INSTDIR\bin\ls6t.cmd" 'panel --web' \
     "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" "The ls6t operator panel in a web browser"
+SectionEnd
+
+Section /o "Start the browser panel, also for other computers, when you log in" SecNetPanel
+  ; the same as SecWebPanel plus the HTTPS panel for other computers (/NETPANEL for silent installs); it includes the
+  ; local panel, so the plain one is not started as well. The firewall rule needs an administrator: printed here.
+  Delete "$SMSTARTUP\ls6t browser panel.lnk"
+  SetOutPath "$INSTDIR"
+  CreateShortcut "$SMSTARTUP\ls6t panel (network).lnk" "$INSTDIR\bin\ls6t.cmd" 'panel --web --network' \
+    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" "The ls6t browser panel, also for other computers"
+  DetailPrint "The network panel needs its port allowed once in the Windows firewall (as administrator):"
+  DetailPrint '  netsh advfirewall firewall add rule name="ls6t panel (network)" dir=in action=allow protocol=TCP localport=8643 profile=domain,private'
 SectionEnd
 
 Section "-setup" SecSetup
@@ -353,8 +371,9 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecBionic} "LM Studio Bionic keeps its own MCP list (%USERPROFILE%\.lmstudio\apps\bionic\.internal\ng-mcp.json), not LM Studio's mcp.json. The ls6t skill (how to run studies) goes to %USERPROFILE%\.lmstudio\skills\ls6t\SKILL.md. Quit Bionic before installing; start it once first if it never ran."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecGemini} "Gemini CLI: %USERPROFILE%\.gemini\settings.json. (The Gemini app and ChatGPT on the web take only internet servers and cannot use ls6t.)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Lets any new PowerShell window run ls6t, ls6t-mcp and ls6t-typelib."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu: ls6t PowerShell, the ls6t browser panel, the ls6t status panel (read only), the LabSpec scripts folder, the guides, Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu: ls6t PowerShell, the ls6t browser panel, ls6t panel (network), the ls6t status panel (read only), the LabSpec scripts folder, the guides, Uninstall."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecWebPanel} "Opens the ls6t browser panel (ls6t panel --web, its console minimized) when you log in to Windows. Off by default; /WEBPANEL for silent installs."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecNetPanel} "Opens the browser panel when you log in, also for other computers over HTTPS (ls6t panel --web --network; opened there with a one-time link: ask Claude for panel access). Includes the local panel. Port 8643 must be allowed once in the Windows firewall by an administrator (the command is in the install log and INSTALL.md). Off by default; /NETPANEL for silent installs."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecSim} "Also adds 'ls6t-sim' to the apps ticked: the same tools on the built-in simulator (results in $PROFILE\ls6t_sim_runs)."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -362,7 +381,7 @@ SectionEnd
 
 ; ticks the apps found on this PC (the same checks as labspec_translator.clients.detect). From the command line
 ; (/S installs), /CLAUDE /CODEX /GEMINI /CURSOR /CLAUDECODE /COPILOT /WINDSURF /LMSTUDIO /BIONIC /SIM choose instead, and /NOAPPS connects none.
-; /WEBPANEL: the browser panel at login (a Startup-folder shortcut).
+; /WEBPANEL: the browser panel at login (a Startup-folder shortcut); /NETPANEL: the same, also for other computers.
 !macro TickIf sec
   ${If} $R9 == "1"
     !insertmacro SelectSection ${sec}
@@ -466,6 +485,15 @@ Function .onInit
       !insertmacro SelectSection ${SecWebPanel}
     ${EndIf}
   ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/NETPANEL" $R2
+  ${IfNot} ${Errors}
+    !insertmacro SelectSection ${SecNetPanel}
+  ${ElseIfNot} ${Silent}
+    ${If} ${FileExists} "$SMSTARTUP\ls6t panel (network).lnk"
+      !insertmacro SelectSection ${SecNetPanel}
+    ${EndIf}
+  ${EndIf}
   ${If} $R1 == "1"
     Return
   ${EndIf}
@@ -561,6 +589,7 @@ Section "Uninstall"
   ${EndIf}
   RMDir /r "$SMPROGRAMS\ls6t"
   Delete "$SMSTARTUP\ls6t browser panel.lnk"
+  Delete "$SMSTARTUP\ls6t panel (network).lnk"
   RMDir /r "$INSTDIR\python"
   RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\docs"

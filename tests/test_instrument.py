@@ -1450,4 +1450,16 @@ def test_start_menu_has_the_status_panel_not_at_login():
     unin = nsi.split('Section "Uninstall"')[1].split("SectionEnd")[0]
     assert 'Delete "$SMSTARTUP\\ls6t browser panel.lnk"' in core and 'Delete "$SMSTARTUP\\ls6t browser panel.lnk"' in unin
     assert '"/WEBPANEL"' in nsi and "ls6t browser panel.lnk" in menu
-    assert nsi.count("$SMSTARTUP") == 4        # created in SecWebPanel, deleted in core and uninstall, found in .onInit
+    # created in its section, deleted in core and uninstall, found in .onInit; the network one's section also deletes
+    # the plain one (it includes the local panel)
+    assert nsi.count("$SMSTARTUP\\ls6t browser panel.lnk") == 5
+    assert nsi.count("$SMSTARTUP\\ls6t panel (network).lnk") == 4
+    assert nsi.count("$SMSTARTUP") == 9
+    # the browser panel for other computers (Nicola, 2026-12-01): Start menu, and at login only when ticked (/NETPANEL)
+    assert "ls6t panel (network).lnk" in menu and "panel --web --network" in menu
+    net = nsi.split('SecNetPanel\n')[1].split("SectionEnd")[0] if 'SecNetPanel\n' in nsi else \
+        nsi.split('SecNetPanel\r\n')[1].split("SectionEnd")[0]
+    assert 'Section /o "Start the browser panel, also for other computers, when you log in" SecNetPanel' in nsi
+    assert "$SMSTARTUP\\ls6t panel (network).lnk" in net and "panel --web --network" in net
+    assert "netsh advfirewall firewall add rule" in net and '"/NETPANEL"' in nsi
+    assert 'Delete "$SMSTARTUP\\ls6t panel (network).lnk"' in core and 'Delete "$SMSTARTUP\\ls6t panel (network).lnk"' in unin

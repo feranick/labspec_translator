@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT / "installer"
 BUILD = ROOT / "build" / "installer"
 DEFAULT_PYTHON = "3.12.10"       # the last 3.12 release with Windows binaries (embeddable zip) on python.org
-EXTRAS = "mcp,render,windows"
+EXTRAS = "mcp,render,windows,panel"
 # dependencies that are Windows-only by their markers: pip evaluates markers for the computer it runs on, so a build
 # on macOS or Linux would leave them out
 WINDOWS_ONLY = ["comtypes>=1.2", "pywin32>=306", "colorama"]

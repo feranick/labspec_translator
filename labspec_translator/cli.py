@@ -174,6 +174,13 @@ def main(argv=None) -> int:
     s.add_argument("--remote-cmd", default="ls6t panel-feed", help="what runs on the PC over SSH")
     s.add_argument("--port", type=int, default=0, help="the local port (default: a free one)")
     s.add_argument("--no-browser", action="store_true", help="only print the address")
+    s.add_argument("--network", action="store_true",
+                   help="also serve it over HTTPS to other computers, opened with a one-time link (ls6t panel-code, "
+                        "or ask Claude for panel access)")
+    s.add_argument("--network-port", type=int, default=8643, help="the HTTPS port for other computers (8643)")
+    s.add_argument("--network-host", metavar="NAME",
+                   help="the PC's name or IP in the links (default: its LAN IP)")
+    s = sub.add_parser("panel-code", help="a one-time link (5 min) to open the network panel on another computer")
     s = sub.add_parser("panel-feed", help="for a panel on another computer, over SSH: state lines out, commands in")
     s.add_argument("--interval", type=float, default=1.0)
     s = sub.add_parser("ui", help="a window showing the Raman's state (read only)")
@@ -387,8 +394,18 @@ def main(argv=None) -> int:
             from . import status_ui
             return status_ui.main()
         from . import panel as PN, webpanel as WP
+        if a.network:
+            if a.ssh:
+                ap.error("--network serves this PC's panel: run it on the instrument PC, without --ssh")
+            from . import netpanel
+            return netpanel.serve(PN.LocalSource(), a.network_port, a.network_host, a.port, not a.no_browser)
         src = PN.RemoteSource(a.ssh, a.remote_cmd) if a.ssh else PN.LocalSource()
         return WP.serve(src, a.port, not a.no_browser)
+    elif a.cmd == "panel-code":
+        from . import netpanel
+        r = netpanel.access()
+        _print(r)
+        return 0 if r.get("ok") else 1
     elif a.cmd == "panel-feed":
         from . import panel as PN
         return PN.feed(interval=a.interval)

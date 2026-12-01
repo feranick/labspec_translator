@@ -15,7 +15,9 @@ dependencies = ["numpy>=1.22", "scipy>=1.8", "tomli>=1.1; python_version < '3.11
 [project.optional-dependencies]
 mcp = ["mcp>=1.2"]
 render = ["matplotlib>=3.5"]
-test = ["pytest>=7"]
+test = ["pytest>=7", "cryptography>=41"]
+# the browser panel for other computers (ls6t panel --web --network): its self-signed certificate
+panel = ["cryptography>=41"]
 # reading LabSpec's ActiveX type library (ls6t-typelib); pywin32 works too
 windows = ["comtypes>=1.2; sys_platform == 'win32'"]
 

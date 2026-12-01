@@ -122,13 +122,19 @@ jobs:
                   'json.dump({"state": "cancelled", "pid": os.getpid()}, open(os.path.join(f, "state.json"), "w"))'
           Set-Content "$env:TEMP\dummy_runner.py" $code
           $runner = Start-Process "$dir\python\python.exe" -ArgumentList "`"$env:TEMP\dummy_runner.py`" `"$req`"" -PassThru -WindowStyle Hidden
-          Start-Sleep -Seconds 3
+          # and the browser panel for other computers (HTTPS, its certificate made at the first start)
+          $np = Start-Process "$dir\python\python.exe" -ArgumentList '-m labspec_translator.cli panel --web --network --no-browser' -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 8
           if ($dummy.HasExited -or $runner.HasExited) { throw "the dummy ls6t processes did not start" }
+          if ($np.HasExited -or -not (Test-Path "$env:USERPROFILE\ls6t\panel\web.json")) { throw "the network panel did not start" }
+          $pc = & "$dir\bin\ls6t.cmd" panel-code | Out-String | ConvertFrom-Json
+          if (-not $pc.ok -or $pc.link -notmatch '^https://.+:8643/\?code=[A-Z2-9]{8}$' -or -not $pc.fingerprint) { throw "ls6t panel-code: $pc" }
           $p2 = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
           if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" -Tail 30 }
           if ($p2.ExitCode -ne 0) { throw "installing over running ls6t processes failed: exit code $($p2.ExitCode)" }
           if (-not $dummy.HasExited) { throw "the dummy ls6t server was not ended by the installer" }
           if (-not $runner.HasExited) { throw "the dummy runner was not ended by the installer" }
+          if (-not $np.HasExited) { throw "the network panel was not ended by the installer" }
           $st = (Get-Content "$req\state.json" -Raw | ConvertFrom-Json).state
           if ($st -ne "cancelled") { throw "the running request was not stopped as ls6t cancel does (state: $st)" }
           Remove-Item -Recurse -Force $req
@@ -143,10 +149,17 @@ jobs:
           if ($p4.ExitCode -ne 0 -or (Test-Path $startup)) { throw "an update without /WEBPANEL kept the Startup shortcut" }
           $p5 = Start-Process $exe.FullName -ArgumentList "/S /WEBPANEL" -Wait -PassThru
           if ($p5.ExitCode -ne 0 -or -not (Test-Path $startup)) { throw "/WEBPANEL did not add the Startup shortcut again" }
+          $netlnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\ls6t panel (network).lnk"
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\ls6t\ls6t panel (network).lnk")) { throw "no Start menu shortcut for the network panel" }
+          if (Test-Path $netlnk) { throw "the network panel was put in Startup without /NETPANEL" }
+          $p6 = Start-Process $exe.FullName -ArgumentList "/S /NETPANEL" -Wait -PassThru
+          if ($p6.ExitCode -ne 0 -or -not (Test-Path $netlnk)) { throw "/NETPANEL did not add the Startup shortcut" }
+          if (Test-Path $startup) { throw "/NETPANEL kept the plain browser panel's Startup shortcut too" }
           $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait -PassThru
           Start-Sleep -Seconds 20
           if (Test-Path "$dir\python") { throw "the uninstaller left the program files" }
           if (Test-Path $startup) { throw "the uninstaller left the browser panel's Startup shortcut" }
+          if (Test-Path $netlnk) { throw "the uninstaller left the network panel's Startup shortcut" }
           if ((Get-Content $claude | ConvertFrom-Json).mcpServers.ls6t) { throw "the Claude entry is still there" }
           if (Select-String -Path $codex -Pattern '^\[mcp_servers\.ls6t\]' -Quiet) { throw "the Codex entry is still there" }
 

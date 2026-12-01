@@ -59,6 +59,13 @@ retry at once. For two calibrations meant to measure drift, wait at least 30 min
   reliable, and why. List the warnings in one line each.
 - Never invent a number.
 
+## The panel on the person's own computer
+
+- Only when the person asks to open the ls6t panel in their own browser: call `panel_access`. Give
+  them the link and the fingerprint exactly as they are (the link works once, within 5 minutes; they
+  accept the certificate the first time only if its SHA-256 fingerprint matches). Never open the link
+  yourself. If it says the panel is not running, tell them how to start it, as it says.
+
 ## Do not
 
 - Do not call `instrument` to measure or change settings.

@@ -11,7 +11,7 @@
 #    releases the instrument lock. The script waits up to RunnerWaitS s for the request to end (its state final, or
 #    its runner process gone). A runner is never ended before it was asked to stop.
 # 2. Then every process whose executable is THIS installation's Python ($InstDir\python\python.exe or pythonw.exe)
-#    is ended: MCP servers, `ls6t ui`, leftovers. Nothing else is touched: not LabSpec, not other Pythons.
+#    is ended: MCP servers, `ls6t ui`, the browser panels (also `ls6t panel --web --network`), leftovers. Nothing else is touched: not LabSpec, not other Pythons.
 # 3. Exit code 0: none left; 2: some could not be ended (the installer then shows its Retry message).
 # LabSpec's bridge is not touched here: the setup step ends a running bridge cleanly, as before.
 

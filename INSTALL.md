@@ -500,3 +500,42 @@ sure `ssh USER@PC ls6t --version` works (OpenSSH server on the PC, a key for the
 `ls6t panel --web --ssh USER@PC`. The page is served on the Mac (127.0.0.1), fed by `ls6t panel-feed` on the PC over
 that one SSH connection: nothing new listens on the PC. If the connection drops, the page says so and it reconnects
 every few seconds.
+
+## The browser panel on another computer, with a link from the chat (`ls6t panel --web --network`)
+
+Without SSH or ls6t on the other computer: the PC serves the same page over HTTPS, and you open it with a one-time
+link that Claude gives you. There is no login page.
+
+1. **Start it on the PC**: *Start > ls6t > ls6t panel (network)* (or `ls6t panel --web --network`). It runs the local
+   panel as before and, in the same console window, the panel for other computers on port 8643 (`--network-port N`
+   for another; `--network-host NAME` for the name or IP in the links, by default the PC's LAN IP). The console prints
+   the address and the certificate's SHA-256 fingerprint. The installer's unticked option *Start the browser panel,
+   also for other computers, when you log in* (silent installs: `/NETPANEL`) puts it in the Startup folder; it
+   includes the local panel, so the plain one is not started as well.
+2. **Allow the port once** in the Windows firewall, in a console run as administrator (the panel prints this
+   command when the rule is missing):
+
+   ```
+   netsh advfirewall firewall add rule name="ls6t panel (network)" dir=in action=allow protocol=TCP localport=8643 profile=domain,private
+   ```
+3. **Ask Claude for panel access** ("open the ls6t panel on my Mac"). It calls `panel_access` and gives you a link
+   `https://<PC>:8643/?code=XXXXXXXX` and the certificate's fingerprint. On the PC itself, `ls6t panel-code` prints
+   the same. The link works once, within 5 minutes; after 5 wrong codes the code is void (ask again); a new code
+   replaces the previous one. Claude never opens the link itself.
+4. **Open the link on the Mac.** The browser keeps the panel open (a session cookie) until the panel restarts, or for
+   12 hours; after that, ask for a new link. The code leaves the address bar at once.
+5. **The first time**, the browser warns that the certificate is not trusted (ls6t made it itself). Look at the
+   certificate (Safari: *Show Details > view the certificate*; Chrome: *Not secure > Certificate details*) and accept
+   it only if its SHA-256 fingerprint is the one from the chat. Safari then remembers it for that address.
+
+The certificate is a self-signed EC P-256 one for the PC's names (hostname, full name, LAN IPs), kept in
+`%USERPROFILE%\ls6t\panel\tls`, valid 820 days; ls6t makes it again (a new fingerprint) when the PC's name or IP
+changes or it nears its end. To use a certificate from IT instead, put its `cert.pem` and `key.pem` there; ls6t then
+uses them as they are. (Not Let's Encrypt: it cannot prove the name of a lab PC without public DNS or an open port
+80, and it renews every 90 days.)
+
+What a request needs: an address naming this PC (its names or IPs: anything else gets 403, against DNS rebinding);
+without the session cookie, `/` only says "Open the panel with the link from the chat" (401) and every other path is
+401; STOP and answers also need the page's own header, so a form on another site cannot send them. Answering the
+operator's question from there still needs `operator.panel_answers`. The installer's end-processes step ends this
+panel with ls6t's other processes.
