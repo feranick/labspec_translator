@@ -18,10 +18,11 @@ network: it carries its own Python with every package. Use it unless you develop
 
 1. **Get it**: from the repository's *Releases* page (it is built for every version, see
    [Building the installer](#building-the-installer)), or build it yourself. Copy it to the instrument PC.
-2. **Log in with the Windows account that runs LabSpec**, and quit the LLM apps (Claude: right-click its icon in the
-   taskbar's notification area, *Quit*; closing its window is not enough; ChatGPT; Codex; Gemini CLI; Cursor; Claude Code sessions; VS Code; Windsurf;
-   LM Studio; Bionic): the
-   installation cannot go on while they run. LabSpec can stay open.
+2. **Log in with the Windows account that runs LabSpec.** The setup ends ls6t's own processes itself (from 2026.12.01.5):
+   a measurement in progress is stopped first, the way `ls6t cancel` does, then every process of the installation's
+   Python (the ls6t servers the LLM apps started, here or over SSH, `ls6t ui`, leftovers). Nothing else is touched.
+   When the setup connects the Claude app for the first time, quit Claude first (right-click its icon in the taskbar's
+   notification area, *Quit*): it rewrites its configuration when it quits. LabSpec can stay open.
 3. **Run it.** The installer is not code-signed, so Windows SmartScreen may say *"Windows protected your PC"*: *More
    info > Run anyway*. Choose the components:
 
@@ -56,10 +57,13 @@ network: it carries its own Python with every package. Use it unless you develop
 | `%USERPROFILE%\ls6t` | your data, kept by updates and by uninstalling: profile, bridge folder, LabSpec scripts, discovery dumps |
 | `%USERPROFILE%\ls6t_runs` | the results |
 
-**Updating:** quit the Claude app, let any measurement finish, and run the new setup over the old one. It replaces
-the program and rewrites the LabSpec scripts; the profile and the results stay. Then, in LabSpec, stop the bridge and
-start the new `ls6t_bridge.vbs`, and start the Claude app again. (If ls6t is still running, the setup says so and
-waits.)
+**Updating:** run the new setup over the old one. It stops a measurement in progress (as `ls6t cancel` does: the
+runner ends the current command, closes the shutter, releases the instrument; up to about 30 s), ends the ls6t
+processes of the installation's Python (MCP servers of the LLM apps, here or over SSH, `ls6t ui`, leftovers from a
+dropped connection), replaces the program and rewrites the LabSpec scripts; the profile and the results stay. Then,
+in LabSpec, start the new `ls6t_bridge.vbs`, and reopen the LLM apps (Claude: *Quit* from its tray icon, then start it)
+so they start the new version. Only a process the setup cannot end (another Windows user's) makes it ask you to end
+it and press Retry. The uninstaller does the same before it removes the program.
 
 **Uninstalling:** *Settings > Apps > Installed apps > labspec-translator (ls6t) > Uninstall*, or *Start > ls6t >
 Uninstall ls6t*. It removes the program, the PATH entry and the `ls6t` entries it finds in the LLM apps; your data stays.

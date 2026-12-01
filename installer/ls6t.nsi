@@ -55,7 +55,7 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This installs ls6t, which lets an LLM app (the Claude desktop app or Claude Code, ChatGPT / Codex, Gemini CLI, Cursor, GitHub Copilot, Windsurf or LM Studio) run Raman measurements on a HORIBA instrument through LabSpec 6, while the operator watches and can stop it at any time.$\r$\n$\r$\nEverything is installed for your Windows account only (no administrator rights): a private Python, the ls6t commands, and the LabSpec scripts in $PROFILE\ls6t\vbs.$\r$\n$\r$\nInstall it with the Windows account that runs LabSpec.$\r$\n$\r$\nBefore continuing: QUIT the LLM apps that use ls6t (Claude: right-click its tray icon, Quit; closing its window is not enough): the installation cannot go on while they run. LabSpec can stay open: a running ls6t bridge is ended cleanly, and you start ls6t_bridge.vbs again in LabSpec yourself after the installation (the installer cannot start it). LabSpec need not be restarted."
+!define MUI_WELCOMEPAGE_TEXT "This installs ls6t, which lets an LLM app (the Claude desktop app or Claude Code, ChatGPT / Codex, Gemini CLI, Cursor, GitHub Copilot, Windsurf or LM Studio) run Raman measurements on a HORIBA instrument through LabSpec 6, while the operator watches and can stop it at any time.$\r$\n$\r$\nEverything is installed for your Windows account only (no administrator rights): a private Python, the ls6t commands, and the LabSpec scripts in $PROFILE\ls6t\vbs.$\r$\n$\r$\nInstall it with the Windows account that runs LabSpec.$\r$\n$\r$\nThe update ends ls6t's own processes itself: a measurement in progress is stopped first (as ls6t cancel does), then the ls6t servers the LLM apps started (here or over SSH) are ended; nothing else is touched. Reopen the LLM apps afterwards (Claude: right-click its tray icon, Quit, then start it again) so they use the new version. LabSpec can stay open: a running ls6t bridge is ended cleanly, and you start ls6t_bridge.vbs again in LabSpec yourself after the installation (the installer cannot start it). LabSpec need not be restarted."
 !define MUI_COMPONENTSPAGE_SMALLDESC
 !define MUI_FINISHPAGE_TITLE "ls6t is installed"
 !define MUI_FINISHPAGE_TEXT "Next steps (INSTALL.md, 'The installer'):$\r$\n$\r$\n1. In LabSpec 6: Processing > Scripts, start ls6t_bridge.vbs from $PROFILE\ls6t\vbs (add it first if it is not listed). If an ls6t bridge was running, the installer has ended it (its window closed): start it again now. It reads the instrument (lasers, gratings, filters, objectives) and ls6t builds its machine profile from that by itself (cautious: lasers capped at 10 %).$\r$\n2. Quit and restart the LLM apps connected: the ls6t tools appear in a new chat. (An app installed later: ls6t connect auto.)$\r$\n3. With the maintainer, review the profile and set the limits (INSTALL.md step 7, TESTING.md T1)."
@@ -167,6 +167,21 @@ Function .onGUIEnd
   ${EndIf}
 FunctionEnd
 
+; ls6t's own processes ended before the files are replaced (Nicola, 2026-12-01: the setup waited until every app
+; that had started ls6t was found and quit, over SSH too): a running request is stopped first as `ls6t cancel` does,
+; then every process of THIS installation's Python is ended (installer\ls6t-end.ps1, shipped here so it works when
+; updating from a version without it). Nothing else is touched.
+!macro EndLs6t
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\ls6t-end.ps1" "ls6t-end.ps1"
+  ${If} ${FileExists} "$INSTDIR\python\python.exe"
+    DetailPrint "Ending ls6t's own processes (a running request is stopped first, as ls6t cancel does)"
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\ls6t-end.ps1" -InstDir "$INSTDIR"'
+    Pop $0
+    DetailPrint "ls6t-end.ps1: exit code $0 (0: none left)"
+  ${EndIf}
+!macroend
+
 ; Python (or a measurement started by ls6t) still running from this folder: its files cannot be replaced
 !macro WaitUnlocked
   ${Do}
@@ -179,7 +194,7 @@ FunctionEnd
       FileClose $0
       ${ExitDo}
     ${EndIf}
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "ls6t is running from $INSTDIR: an LLM app using it (Claude, Claude Code, ChatGPT, Codex, Gemini CLI, Cursor, VS Code / Copilot, Windsurf, LM Studio), an ls6t window, or a measurement in progress.$\r$\n$\r$\nQuit those apps (Claude: right-click its tray icon, Quit), close ls6t windows, let any measurement finish, then press Retry." /SD IDCANCEL IDRETRY +2
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "An ls6t process from $INSTDIR could not be ended by the installer (another Windows user's, or an elevated one).$\r$\n$\r$\nEnd it (Task Manager: python.exe from $INSTDIR\python), or quit the app that started it, then press Retry." /SD IDCANCEL IDRETRY +2
     Abort "ls6t is still running: nothing was changed."
   ${Loop}
 !macroend
@@ -192,6 +207,7 @@ FunctionEnd
 
 Section "ls6t (required)" SecCore
   SectionIn RO
+  !insertmacro EndLs6t
   !insertmacro WaitUnlocked
   SetOutPath "$INSTDIR"
   DetailPrint "Removing the previous version's program files (your profile and results are kept)"
@@ -503,6 +519,7 @@ FunctionEnd
 ; ------------------------------------------------------------------------------------------------ uninstall
 
 Section "Uninstall"
+  !insertmacro EndLs6t
   !insertmacro WaitUnlocked
   ${If} ${FileExists} "${PY}"
     DetailPrint "Removing the PATH entry and the ls6t entries of the LLM apps"

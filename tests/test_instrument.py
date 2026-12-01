@@ -1411,3 +1411,23 @@ def test_qc_folder_found_on_any_fixed_drive(tmp_path, monkeypatch):
     assert qc.find_dir() == other
     monkeypatch.setattr(qc, "_drive_roots", lambda: [c_drive])
     assert "give its path" in qc.import_dir(P.load())["error"]
+
+
+def test_installer_ends_ls6t_processes_before_replacing_files():
+    """Nicola, 2026-12-01: the setup waited at "ls6t is running from ..." until every app was quit: the installer and
+    the uninstaller run installer/ls6t-end.ps1 (ASCII, for Windows PowerShell 5.1) before WaitUnlocked; it cancels a
+    running request first and ends only this installation's Python processes."""
+    from pathlib import Path as _P
+    root = _P(__file__).resolve().parents[1]
+    nsi = (root / "installer" / "ls6t.nsi").read_text(encoding="utf-8")
+    ps = (root / "installer" / "ls6t-end.ps1").read_bytes()
+    assert all(b < 128 for b in ps)
+    txt = ps.decode()
+    assert "cancel" in txt and "python\\python.exe" in txt
+    assert "ExecutablePath" in txt and "Stop-Process" in txt and "LabSpec" in txt
+    for sec in ('Section "ls6t (required)" SecCore', 'Section "Uninstall"'):
+        body = nsi.split(sec)[1].split("SectionEnd")[0]
+        assert body.index("!insertmacro EndLs6t") < body.index("!insertmacro WaitUnlocked"), sec
+    assert 'File "/oname=$PLUGINSDIR\\ls6t-end.ps1" "ls6t-end.ps1"' in nsi and "nsExec::ExecToLog" in nsi
+    wf = (root / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
+    assert "time.sleep(600)" in wf and "was not ended by the installer" in wf

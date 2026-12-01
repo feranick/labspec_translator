@@ -111,6 +111,28 @@ jobs:
           & "$dir\bin\ls6t.cmd" connect
           & "$dir\bin\ls6t.cmd" connect check
           if ($LASTEXITCODE -ne 0) { throw "an app's ls6t entry does not start" }
+          # installing over running ls6t processes: the setup ends them itself (installer\ls6t-end.ps1): a dummy
+          # server, and a dummy "runner" of a running request that stops when asked (its 'cancel' file)
+          $dummy = Start-Process "$dir\python\python.exe" -ArgumentList '-c "import time; time.sleep(600)"' -PassThru -WindowStyle Hidden
+          $req = "$env:USERPROFILE\ls6t_runs\run_29991231_235959_cidummy"
+          New-Item -ItemType Directory -Force $req | Out-Null
+          '{"studies": []}' | Set-Content "$req\request.json"
+          $code = 'import json, os, sys, time; f = sys.argv[1]; json.dump({"state": "running", "pid": os.getpid()}, open(os.path.join(f, "state.json"), "w"))' + "`n" +
+                  'while not os.path.exists(os.path.join(f, "cancel")): time.sleep(0.2)' + "`n" +
+                  'json.dump({"state": "cancelled", "pid": os.getpid()}, open(os.path.join(f, "state.json"), "w"))'
+          Set-Content "$env:TEMP\dummy_runner.py" $code
+          $runner = Start-Process "$dir\python\python.exe" -ArgumentList "`"$env:TEMP\dummy_runner.py`" `"$req`"" -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          if ($dummy.HasExited -or $runner.HasExited) { throw "the dummy ls6t processes did not start" }
+          $p2 = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
+          if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" -Tail 30 }
+          if ($p2.ExitCode -ne 0) { throw "installing over running ls6t processes failed: exit code $($p2.ExitCode)" }
+          if (-not $dummy.HasExited) { throw "the dummy ls6t server was not ended by the installer" }
+          if (-not $runner.HasExited) { throw "the dummy runner was not ended by the installer" }
+          $st = (Get-Content "$req\state.json" -Raw | ConvertFrom-Json).state
+          if ($st -ne "cancelled") { throw "the running request was not stopped as ls6t cancel does (state: $st)" }
+          Remove-Item -Recurse -Force $req
+          & "$dir\bin\ls6t.cmd" --version
           $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait -PassThru
           Start-Sleep -Seconds 20
           if (Test-Path "$dir\python") { throw "the uninstaller left the program files" }
