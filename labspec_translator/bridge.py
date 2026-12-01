@@ -380,6 +380,19 @@ class Bridge:
                     for k_ in ("hole_um", "slit_um", "grating", "laser_nm", "x_abs_um", "y_abs_um"):
                         if d.get(k_) not in (None, ""):
                             d[k_] = num_val(d[k_])
+                    # LabSpec's "XY coordinates: Relative / Absolute" setting is not readable by scripts under the
+                    # name tried (2026-12-01: empty on the XploRA): said "unknown", and the mode derived from X / Y
+                    # against Xabs / Yabs instead
+                    if "xy_coordinates_raw" in d and d.get("xy_coordinates_raw") in (None, ""):
+                        d["xy_coordinates_raw"] = "unknown"
+                    try:
+                        ox_ = float(d["x_abs_um"]) - float(d["x_um"])
+                        oy_ = float(d["y_abs_um"]) - float(d["y_um"])
+                        d["xy_coordinates"] = ("absolute" if abs(ox_) < 0.05 and abs(oy_) < 0.05 else
+                                               "relative") + " (X / Y against Xabs / Yabs)"
+                    except (KeyError, TypeError, ValueError):
+                        if "x_um" in d:
+                            d["xy_coordinates"] = "unknown (no absolute position read)"
                 d["seconds"] = round(time.monotonic() - t0, 3)
                 if startup_wait:
                     d["waited_for_bridge_start_s"] = round(startup_wait, 1)

@@ -693,6 +693,92 @@ def free_lock_of(folder: Path) -> bool:
     return False
 
 
+ACTION_LOCK_MAX_S = 7200.0     # a direct action's lock (instrument set, shutter_verify...) older than this is free
+
+
+class InstrumentBusy(Exception):
+    pass
+
+
+def _host() -> str:
+    try:
+        import socket
+        return socket.gethostname()
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+def lock_alive(d: dict) -> bool:
+    """Whether the instrument lock's holder still runs: a request (its runner's heartbeat), or a direct action
+    (`instrument set`, shutter_verify, laser_on...: its process, from any ls6t process on this PC; from another host,
+    or when the process cannot be seen, its age)."""
+    holder = d.get("request")
+    if holder and (Path(str(holder)) / "request.json").exists():
+        return holder_alive(holder)
+    age = time.time() - float(d.get("time") or 0)
+    if age > ACTION_LOCK_MAX_S:
+        return False
+    if d.get("host") not in (None, _host()):
+        return True
+    return pid_alive(d.get("pid")) is not False
+
+
+def other_lock() -> dict | None:
+    """The instrument lock when another request or process holds it (not this process's own direct action)."""
+    d = read_json(lock_path(), None)
+    if not d:
+        return None
+    if d.get("action") and d.get("pid") == os.getpid() and d.get("host") in (None, _host()):
+        return None
+    return d
+
+
+class instrument_action:
+    """The instrument lock held by a direct action (Nicola, 2026-12-01: two ls6t MCP servers, the desktop app's and
+    one over SSH, share LS6T_HOME): requests and other direct actions wait or are refused meanwhile. Re-entrant
+    within one process."""
+
+    def __init__(self, what: str):
+        self.what, self.mine = what, False
+
+    def __enter__(self):
+        lp = lock_path()
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        for _ in range(5):
+            try:
+                fd = os.open(lp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                d = read_json(lp, {}) or {}
+                if d.get("action") and d.get("pid") == os.getpid() and d.get("host") in (None, _host()):
+                    return self                       # this process already holds it (a nested action)
+                if d and lock_alive(d):
+                    who = d.get("request") or d.get("action")
+                    raise InstrumentBusy(f"the instrument is busy with {who}"
+                                         + (f" (ls6t process {d.get('pid')} on {d.get('host')})" if d.get("action")
+                                            else "") + ": wait or cancel it")
+                try:
+                    lp.unlink()
+                except OSError:
+                    pass
+                continue
+            with os.fdopen(fd, "w") as fh:
+                fh.write(json.dumps({"request": None, "action": self.what, "pid": os.getpid(), "host": _host(),
+                                     "time": time.time()}))
+            self.mine = True
+            return self
+        raise InstrumentBusy("the instrument lock could not be taken")
+
+    def __exit__(self, *exc):
+        if self.mine:
+            d = read_json(lock_path(), {}) or {}
+            if d.get("pid") == os.getpid() and d.get("action") == self.what:
+                try:
+                    lock_path().unlink()
+                except OSError:
+                    pass
+        return False
+
+
 def _acquire_lock(folder: Path, ctx_beat) -> None:
     lp = lock_path()
     lp.parent.mkdir(parents=True, exist_ok=True)
@@ -705,10 +791,14 @@ def _acquire_lock(folder: Path, ctx_beat) -> None:
         except FileExistsError:
             try:
                 age = time.time() - lp.stat().st_mtime
-                holder = read_json(lp, {}).get("request")
+                d_ = read_json(lp, {}) or {}
+                holder = d_.get("request") or d_.get("action")
             except OSError:
                 continue
-            if age > LOCK_STALE_S or holder == str(folder) or not holder_alive(holder):
+            # a direct action (instrument set, shutter_verify...) is judged by its process, not by the request's
+            # heartbeat: until 2026.12.01.1 a request took `instrument set`'s lock for a dead one and removed it
+            stale_ = (age > LOCK_STALE_S and not d_.get("action")) or not lock_alive(d_)
+            if holder == str(folder) or stale_:
                 try:
                     lp.unlink()
                 except OSError:
@@ -1761,7 +1851,7 @@ def stage_frame(st: dict) -> dict:
     xa, ya = _f(st.get("x_abs_um")), _f(st.get("y_abs_um"))
     out: dict = {"z_coordinates": "LabSpec's Z: its zero resets on a LabSpec restart (stored Z values hold within one "
                                   "LabSpec session; across sessions only differences, such as a gap, carry over)"}
-    if st.get("xy_coordinates_raw") not in (None, ""):
+    if st.get("xy_coordinates_raw") not in (None, "", "unknown"):
         out["xy_coordinates_raw"] = st.get("xy_coordinates_raw")
     if None in (x, y, xa, ya):
         out["xy_coordinates"] = "unknown (no absolute position read: motors Xabs / Yabs)"

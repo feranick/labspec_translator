@@ -156,9 +156,12 @@ def pid_alive(pid) -> bool | None:
         try:
             import ctypes
             k32 = ctypes.windll.kernel32
+            k32.OpenProcess.restype = ctypes.c_void_p
             h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
             if not h:
-                return False
+                # access denied: the process exists but belongs to another session or user (an ls6t started over
+                # SSH, say); anything else (invalid parameter): no such process
+                return k32.GetLastError() == 5
             code = ctypes.c_ulong()
             ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
             k32.CloseHandle(h)

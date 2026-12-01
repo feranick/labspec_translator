@@ -258,7 +258,7 @@ class SimLabSpec:
             except ValueError:
                 pass
         return {"x_abs_um": round(float(self.m["X"]["value"]) + dx, 3), "y_abs_um": round(float(self.m["Y"]["value"]) + dy, 3),
-                "xy_coordinates_raw": 1 if f.exists() else 0}
+                "xy_coordinates_raw": ""}       # as on the XploRA: the setting is not readable by scripts
 
     def v_status(self, p):
         las, _ = self._cur("Laser")

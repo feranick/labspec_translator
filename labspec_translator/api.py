@@ -20,6 +20,25 @@ from . import format as F
 from . import profile as P
 from . import shutter as SH
 from .bridge import Bridge, BridgeError
+import functools as _ft
+
+
+def _holds(what: str, when=None):
+    """A direct action that holds the instrument lock while it runs (Nicola, 2026-12-01: two ls6t MCP servers on the
+    instrument PC, the desktop app's and one over SSH): a request, or another process's direct action, waits for it
+    or is refused. when(*args, **kwargs) -> bool: only then (laser on, not off)."""
+    def deco(fn):
+        @_ft.wraps(fn)
+        def w(*a, **k):
+            if when is not None and not when(*a, **k):
+                return fn(*a, **k)
+            try:
+                with runner.instrument_action(what):
+                    return fn(*a, **k)
+            except runner.InstrumentBusy as exc:
+                return {"ok": False, "error": str(exc)}
+        return w
+    return deco
 
 VBS_DIR = Path(__file__).parent / "vbs"
 
@@ -76,8 +95,10 @@ def tool_status() -> dict:
     if d:
         out["profile"]["drift"] = d + ["the profile is a person's: if the new inventory is right, they run ls6t "
                                        "profile propose, check profile.proposed.json and ls6t profile import it"]
-    lock = runner.read_json(runner.lock_path(), None)
-    out["instrument_busy"] = lock.get("request") if lock else None
+    lock = runner.other_lock()
+    out["instrument_busy"] = (lock.get("request") or lock.get("action")) if lock else None
+    if lock and lock.get("action"):
+        out["instrument_busy_by"] = {"pid": lock.get("pid"), "host": lock.get("host")}
     return out
 
 
@@ -643,12 +664,12 @@ def jobs(limit: int = 20, active: bool = False) -> dict:
                          "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(req.get("created", 0)))})
             if len(rows) >= limit:
                 break
-    lock = runner.read_json(runner.lock_path(), None)
+    lock = runner.other_lock()
     return {"requests": rows, "instrument_actions": action_log(10), "rejected_calls": rejected_log(10),
-            "instrument_busy": lock.get("request") if lock else None,
-            **({"instrument_lock_stale": "its runner is gone: the next request takes the instrument (cancel it to "
+            "instrument_busy": (lock.get("request") or lock.get("action")) if lock else None,
+            **({"instrument_lock_stale": "its holder is gone: the next request takes the instrument (cancel it to "
                                          "free it now)"}
-               if lock and not runner.holder_alive(lock.get("request")) else {})}
+               if lock and not runner.lock_alive(lock) else {})}
 
 
 # --------------------------------------------------------------------------------------------- the instrument
@@ -797,13 +818,14 @@ def bridge_mismatch(ping: dict) -> str | None:
 BUSY_OK = ("status", "last_error", "laser_off", "resume", "end_bridge", "autocal_info")
 
 
+@_holds("instrument", lambda action, *a, **k: action not in BUSY_OK)
 def _instrument(action, camera, setup, seconds, um=None) -> dict:
     # While a request runs, only reads and safety commands: any other bridge command (camera, calibration read,
     # snapshot...) makes the bridge let a held laser shutter go in the middle of the request's spectra (2026-11-24:
     # the light went off 53 s into a held series; the shutter's read-back after every spectrum now says why)
-    lock = runner.read_json(runner.lock_path(), None)
+    lock = runner.other_lock()
     if lock and action not in BUSY_OK:
-        return {"ok": False, "error": f"the instrument is busy with {lock.get('request')}: only status, last_error, "
+        return {"ok": False, "error": f"the instrument is busy with {lock.get('request') or lock.get('action')}: only status, last_error, "
                                       "laser_off and resume while it runs; wait or cancel it"}
     b = Bridge()
     if config.mode() == "sim":
@@ -882,7 +904,7 @@ def _instrument(action, camera, setup, seconds, um=None) -> dict:
         if action == "end_bridge":
             # the bridge ends itself cleanly (laser closed, window closed, heartbeat 'stopped'): before the operator
             # uses LabSpec's live video buttons, which end a running script abruptly. A person starts it again.
-            if runner.read_json(runner.lock_path(), None):
+            if runner.other_lock():
                 return {"ok": False, "error": "a request holds the instrument: cancel it first"}
             r = b.call("quit", timeout_s=30)
             r["next"] = ("the bridge has ended; LabSpec's interface is free (video, camera). Start ls6t_bridge.vbs "
@@ -1050,6 +1072,7 @@ def autocal_call(call, ac: dict) -> dict:
     return call("run_vbs", timeout_s=t, path=str(ac["script"]))
 
 
+@_holds("autocal_run")
 def autocal_run() -> dict:
     """Runs LabSpec's AutoCalibration once from the bridge (profile calibration.autocal enabled by a person; the
     operator says Yes in LabSpec first), with LabSpec's calibration read before and after. For the maintainer's test
@@ -1059,7 +1082,7 @@ def autocal_run() -> dict:
     if not ac.get("enabled") or not (ac.get("script") or ac.get("method") == "call"):
         return {"ok": False, "error": "LabSpec's AutoCalibration is not enabled in the profile (calibration.autocal): "
                                       "see instrument autocal_info"}
-    if runner.read_json(runner.lock_path(), None):
+    if runner.other_lock():
         return {"ok": False, "error": "a request holds the instrument: wait or cancel it"}
     b = Bridge()
     if config.mode() == "sim":
@@ -1091,6 +1114,7 @@ def autocal_run() -> dict:
 SHUTTER_STEPS = (("value", "off"), ("value", "on"), ("label", "off"), ("label", "on"), ("auto_mode", "off"))
 
 
+@_holds("shutter_test")
 def shutter_test(motor: str | None = None) -> dict:
     """Which way of moving the laser shutter blocks the beam (2026-11-23: a laser_off 'shutter' background kept 86 %
     of the Si signal). With the operator watching LabSpec's real-time display on Si: the shutter by value 0 / 1, by
@@ -1104,7 +1128,7 @@ def shutter_test(motor: str | None = None) -> dict:
     motor = motor or prof["motors"].get("laser_shutter") or prof.get("laser_shutter_candidate")
     if not motor:
         return {"ok": False, "error": "no laser shutter motor: give it (--motor), from the discovery dump"}
-    if runner.read_json(runner.lock_path(), None):
+    if runner.other_lock():
         return {"ok": False, "error": "a request holds the instrument: wait or cancel it"}
     sa = runner.shutter_args(prof)
     b = Bridge()
@@ -1226,6 +1250,7 @@ VERIFY_EXPOSURE_S = 8.0     # 2026-11-23: the closed shutter passes a burst of a
                             # on the burst alone, at 8 s it passed (0.042-0.048 %)
 
 
+@_holds("shutter_verify")
 def shutter_verify(exposure_s: float = VERIFY_EXPOSURE_S, repeats: int = 3, burst_s: float | None = None,
                    setup: dict | None = None) -> dict:
     """The spectral proof that the laser shutter blocks the beam (TESTING T1.2 step 2), with silicon under the
@@ -1253,7 +1278,7 @@ def shutter_verify(exposure_s: float = VERIFY_EXPOSURE_S, repeats: int = 3, burs
     if not motor:
         return {"ok": False, "error": "set motors.laser_shutter first (ls6t profile set motors.laser_shutter "
                                       "\"<name>\"): it stays unused until this test passes"}
-    if runner.read_json(runner.lock_path(), None):
+    if runner.other_lock():
         return {"ok": False, "error": "a request holds the instrument: wait or cancel it"}
     ex = float(exposure_s)
     mx = float(prof["limits"].get("max_exposure_s", 60))
@@ -1445,14 +1470,15 @@ def labspec_calibration(b: Bridge | None = None) -> dict:
             "note": "read only; names as in HORIBA's service scripts (meanings: TESTING Q27, Q41)"}
 
 
+@_holds("laser_on", lambda on, *a, **k: bool(on))
 def laser(on: bool, seconds: float | None = None) -> dict:
     """The laser on for viewing (the beam on the camera, aligning by eye): the laser shutter open for `seconds`
     (at most limits.max_laser_on_s, default 60 s), then closed by the bridge. Only with the laser shutter motor
     confirmed in the profile, the current filter within the caps, and the operator's Yes in LabSpec each time. The
     bridge also closes it when the operator halts it, and before any other command but quick reads. Off: at once."""
-    lock = runner.read_json(runner.lock_path(), None)
+    lock = runner.other_lock()
     if on and lock:
-        return {"ok": False, "error": f"the instrument is busy with {lock.get('request')}: wait or cancel it"}
+        return {"ok": False, "error": f"the instrument is busy with {lock.get('request') or lock.get('action')}: wait or cancel it"}
     prof = P.load()
     shutter = prof["motors"].get("laser_shutter")
     b = Bridge()
@@ -1592,7 +1618,7 @@ def clearance(b: Bridge) -> dict:
     limits.clearance_fraction (0.5) of it, nor past its working-distance limit (the smaller wins). Z goes back to the
     focus afterwards (away from the sample). Nothing moves toward the sample under ls6t's control here."""
     prof = P.load()
-    if runner.read_json(runner.lock_path(), None):
+    if runner.other_lock():
         return {"ok": False, "error": "the instrument is busy with a request: wait or cancel it"}
     sign, known = plan.into_sign(prof)
     if not known:
@@ -1677,7 +1703,7 @@ def video_scale(b: Bridge, step_um=None) -> dict:
     0.98-0.99 µm/px (field 0.972), x100 0.096 (0.0963); LabSpec's axes 1.00 for both."""
     from . import video as V
     prof = P.load()
-    if runner.read_json(runner.lock_path(), None):
+    if runner.other_lock():
         return {"ok": False, "error": "the instrument is busy with a request: wait or cancel it"}
     v = prof.get("video", {})
     st = b.call("status", timeout_s=15, **runner.motor_args(prof))
@@ -1818,6 +1844,7 @@ def objective_question(prof: dict, now, want) -> str:
             "and the sample? Continue?")
 
 
+@_holds("instrument set")
 def set_instrument(setup: dict) -> dict:
     """Changes the set-up now, without measuring: filter, laser_nm, grating, objective, hole_um, slit_um (any of
     them). Positions are matched to LabSpec's own names ('x100' finds 'x100_VIS'); the filter must be within the
@@ -1832,15 +1859,7 @@ def set_instrument(setup: dict) -> dict:
     bad = [k for k in s if k not in SET_KEYS]
     if bad or not s:
         return {"ok": False, "error": f"setup keys: {', '.join(SET_KEYS)}" + (f" (not {', '.join(bad)})" if bad else "")}
-    lp = runner.lock_path()
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(lp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        lock = runner.read_json(lp, {})
-        return {"ok": False, "error": f"the instrument is busy with {lock.get('request')}: wait or cancel it"}
-    with os.fdopen(fd, "w") as fh:
-        fh.write(json.dumps({"request": "instrument set", "pid": os.getpid(), "time": time.time()}))
+    # the instrument lock is held by @_holds for the whole set (a request waits for it)
     prof = P.load()
     mot = prof["motors"]
     b = Bridge()
@@ -2010,11 +2029,6 @@ def set_instrument(setup: dict) -> dict:
         return out
     except BridgeError as exc:
         return {"ok": False, "error": str(exc)}
-    finally:
-        try:
-            lp.unlink()
-        except OSError:
-            pass
 
 
 def configs_dir() -> Path:
@@ -2028,6 +2042,7 @@ def _configs() -> dict:
             for f in sorted(d.glob("*.ini"))} if d.is_dir() else {}
 
 
+@_holds("LabSpec configuration", lambda action, *a, **k: action in ('save', 'load'))
 def labspec_config(action: str, name: str | None = None, show: bool = False) -> dict:
     """LabSpec's whole configuration as an .ini file (SaveConfig / LoadConfig, in LabSpec's type library), kept in
     LS6T_HOME/configs/<name>.ini: list, save NAME, load NAME. For a maintainer at the instrument: loading changes
@@ -2039,9 +2054,9 @@ def labspec_config(action: str, name: str | None = None, show: bool = False) -> 
         raise ValueError(f"action {action!r}: list, save or load")
     if not name or not re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", name) or name.startswith("."):
         return {"ok": False, "error": "a configuration name: letters, digits, '_', '-', '.' (at most 64)"}
-    lock = runner.read_json(runner.lock_path(), None)
+    lock = runner.other_lock()
     if lock:
-        return {"ok": False, "error": f"the instrument is busy with {lock.get('request')}: wait or cancel it"}
+        return {"ok": False, "error": f"the instrument is busy with {lock.get('request') or lock.get('action')}: wait or cancel it"}
     path = configs_dir() / f"{name}.ini"
     if action == "load" and not path.exists():
         return {"ok": False, "error": f"no configuration {name!r}: saved are {', '.join(_configs()) or 'none'}"}
@@ -2072,15 +2087,16 @@ def labspec_config(action: str, name: str | None = None, show: bool = False) -> 
 LASER_VERBS = ("acquire", "autofocus")
 
 
+@_holds("bridge call")
 def bridge_call(verb: str, params: dict, timeout_s: float = 120, allow_laser: bool = False) -> dict:
     """One bridge command, for a maintainer at the instrument (TESTING.md). The profile's motor names are added for
     the verbs that read them. Refused while a request holds the instrument, and for acquire and autofocus unless
     allow_laser (no operator confirmation is asked on this path)."""
     if verb in LASER_VERBS and not allow_laser:
         return {"ok": False, "error": f"{verb} fires the laser: add --laser (and be at the instrument)"}
-    lock = runner.read_json(runner.lock_path(), None)
+    lock = runner.other_lock()
     if lock:
-        return {"ok": False, "error": f"the instrument is busy with {lock.get('request')}: wait or cancel it"}
+        return {"ok": False, "error": f"the instrument is busy with {lock.get('request') or lock.get('action')}: wait or cancel it"}
     b = Bridge()
     if config.mode() == "sim":
         from . import sim as S
@@ -2150,6 +2166,7 @@ def compose_vbs(bridge_dir: Path, home_dir: Path) -> dict:
     return out
 
 
+@_holds("snapshot")
 def snapshot(with_laser: bool = False, extended: bool = False) -> dict:
     """A video frame now, with the laser position marked (LabSpec's position plus the profile's measured offset).
     with_laser opens the laser shutter for video.laser_s seconds so the beam shows: only with a laser shutter motor
@@ -2157,9 +2174,9 @@ def snapshot(with_laser: bool = False, extended: bool = False) -> dict:
     LabSpec's extended video instead (a still image stitched over the area set in LabSpec; the stage moves): only
     with video.allow_extended in the profile and the operator's Yes; no laser."""
     from . import video
-    lock = runner.read_json(runner.lock_path(), None)
+    lock = runner.other_lock()
     if lock:
-        return {"ok": False, "error": f"the instrument is busy with {lock.get('request')}: the request's own "
+        return {"ok": False, "error": f"the instrument is busy with {lock.get('request') or lock.get('action')}: the request's own "
                                       "snapshots are in its results (study key 'video')"}
     prof = P.load()
     b = Bridge()

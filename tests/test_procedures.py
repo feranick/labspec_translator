@@ -3961,3 +3961,54 @@ def test_afternoon_30_nov_fallback_restart_term_slow_move_and_labspec_recalibrat
     vbs = (Path(R.__file__).parent / "vbs" / "bridge_main.vbs").read_text(encoding="utf-8")
     body = vbs.split("Sub VAutoCalStatus(cmd, res)")[1].split("End Sub")[0]
     assert "LabSpec.AutoCalibration(1, st)" in body and "GetP(" not in body and body.count("AutoCalibration(") == 1
+
+
+def test_xy_mode_unknown_raw_and_the_instrument_lock_shared_with_direct_actions(tmp_path):
+    """Nicola, 2026-12-01: LabSpec's Relative/Absolute setting read empty ('unknown' now, the mode derived from X / Y
+    against Xabs / Yabs); two ls6t processes (the desktop app's MCP server and one over SSH) share one instrument lock,
+    direct actions included."""
+    import os as _os
+    import labspec_translator.runner_core as R
+    S.ensure(config.active_bridge_dir())
+    st = api.instrument("status")["status"]
+    assert st["xy_coordinates_raw"] == "unknown" and st["xy_coordinates"].startswith("absolute"), st
+    # another live process's direct action holds the lock: this one's direct actions and requests are refused / wait
+    lp = R.lock_path()
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    other = {"request": None, "action": "shutter_verify", "pid": _os.getppid(), "host": R._host(), "time": time.time()}
+    lp.write_text(json.dumps(other))
+    r = api.set_instrument({"hole_um": 300})
+    assert not r["ok"] and "busy with shutter_verify" in r["error"], r
+    assert R.lock_alive(json.loads(lp.read_text()))
+    # a dead process's lock is free
+    lp.write_text(json.dumps(dict(other, pid=999999)))
+    assert not R.lock_alive(json.loads(lp.read_text()))
+    assert api.set_instrument({"hole_um": 300})["ok"]
+    assert not lp.exists()                      # released after the action
+    # nested direct actions in one process (instrument -> set_instrument) do not refuse themselves
+    assert api.instrument("set", setup={"hole_um": 100})["ok"]
+
+
+def test_newer_correction_at_another_window_is_said():
+    """Nicola, 2026-12-01: a spectrum used the 28 Nov correction while the 30 Nov calibration had stored one: the
+    newer one was at another window (the nearest window's correction is applied). Now said, with both centres."""
+    from labspec_translator import xcal
+    xcal.clear()
+    S.ensure(config.active_bridge_dir())
+    st = api.instrument("status")["status"]
+    su = xcal.setup_of(st.get("objective"), st.get("hole_um"))
+    xcal.store(532, 1800, -1.335, 1.0, "si", [], centre_nm=547.16, placement="centred", setup=su)
+    d = xcal.load()
+    for v_ in d.values():
+        for e_ in (v_.get("by_centre") or {}).values():
+            e_["time"] = "2026-11-28T10:00:00"
+        v_["time"] = "2026-11-28T10:00:00"
+    xcal._save(d)
+    xcal.store(532, 1800, 1.828, 1.0, "si", [], centre_nm=560.0, placement="centred", setup=su)
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP), "acquire": {"center_cm1": 520.7,
+                                                                                         "exposure_s": 0.2}}
+    s = run_inline({"s": sp})["studies"]["s"]
+    cu = s["checks"]["zero"]["correction_used"]
+    assert cu["time"].startswith("2026-11-28") and cu.get("newer_correction_at_another_window"), cu
+    assert any("newer correction of this set-up" in w for w in s["warnings"]), s["warnings"]
+    xcal.clear()

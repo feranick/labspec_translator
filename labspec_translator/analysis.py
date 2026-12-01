@@ -402,6 +402,27 @@ def _analyse_zero_and_bg(study, per_point, prof, laser, rng, warnings, unreliabl
             warnings.append(f"no spectral correction for {combo(laser, grating)} with "
                             f"{xcal.describe(xcal.key(laser, grating, setup_))} (there are for: {'; '.join(oth_)}): "
                             "these spectra are not corrected; calibrate with this objective and hole")
+    newer_ = None
+    if corr and laser:
+        # a newer correction of this set-up at another window (Nicola, 2026-12-01: the 28 Nov correction was used
+        # while the 30 Nov 15:19 calibration had stored one): the zero differs between windows, so the nearest window's
+        # is applied; said, with how far each one is
+        try:
+            last_ = xcal.get(laser, grating, None, placement, setup=setup_) or {}
+            if last_.get("time") and str(last_.get("time")) > str(corr.get("time") or "") and \
+                    last_.get("centre_nm") != corr.get("centre_nm"):
+                d_ = (abs(float(last_["centre_nm"]) - float(wc)) if last_.get("centre_nm") is not None
+                      and wc is not None else None)
+                newer_ = {"time": last_.get("time"), "centre_nm": last_.get("centre_nm"), "a": last_.get("a"),
+                          **({"window_distance_nm": round(d_, 2)} if d_ is not None else {})}
+                warnings.append(f"a newer correction of this set-up ({last_.get('time')}, at {last_.get('centre_nm')} nm"
+                                + (f", {d_:.2f} nm from this window" if d_ is not None else "")
+                                + f") is not the one applied: the one measured nearest this window ({corr.get('time')}"
+                                + (f", at {corr.get('centre_nm')} nm" if corr.get("centre_nm") is not None else "")
+                                + ") is. Calibrate at this window (calibrate_si with its center_cm1) to bring it up to "
+                                  "date")
+        except (TypeError, ValueError):
+            newer_ = None
     if kind != "calibration" and laser:
         zs = zero_state(laser, grating, prof, setup_)
         checks["zero"] = zs
@@ -540,6 +561,7 @@ def _analyse_zero_and_bg(study, per_point, prof, laser, rng, warnings, unreliabl
                 "expected_uncertainty_from", "expected_uncertainty_parts", "age_min", "window_distance_nm", "hole_um",
                 "objective", "labspec_started", "focus_sensitive", "labspec_params")
                 if corr.get(k) is not None}, "before_labspec_restart": before_restart, "key": xcal.key(laser, grating, setup_),
+                **({"newer_correction_at_another_window": newer_} if newer_ else {}),
                 **({"age_h": round(xcal.age_h(corr), 2)} if xcal.age_h(corr) is not None else {})},
                 note="offset_cm1 is the last calibration check of this laser, grating, objective and hole (any "
                      "window); correction_used is the one applied to these spectra")
