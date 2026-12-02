@@ -1464,3 +1464,31 @@ def test_start_menu_has_the_status_panel_not_at_login():
     assert "$SMSTARTUP\\ls6t panel (network).lnk" in net and "panel --web --network" in net
     assert "netsh advfirewall firewall add rule" in net and '"/NETPANEL"' in nsi
     assert 'Delete "$SMSTARTUP\\ls6t panel (network).lnk"' in core and 'Delete "$SMSTARTUP\\ls6t panel (network).lnk"' in unin
+
+
+def test_a_bridge_frozen_in_a_question_after_labspec_closed_is_not_alive(tmp_path):
+    """2026-12-01: LabSpec closed while the bridge waited in 'confirm': its heartbeat stayed 'busy in confirm', the
+    bridge counted as alive (a modal question beats no heartbeat), and every setup waited 30 s and called it working.
+    Now: alive only while the LabSpec process the bridge recorded still runs, and at most MODAL_MAX_S."""
+    import os as _os
+    from labspec_translator import bridge as B
+    d = tmp_path / "bridge"
+    d.mkdir()
+    hb = d / "heartbeat.txt"
+
+    def beat(age, **kv):
+        B._write_atomic(hb, B.encode(dict({"state": "busy", "verb": "confirm"}, **kv)))
+        t = __import__("time").time() - age
+        _os.utime(hb, (t, t))
+
+    b = B.Bridge(d)
+    beat(600, labspec_pid=_os.getpid())                       # LabSpec (here: this process) still runs
+    assert b.alive() and "waiting in 'confirm' since" in b.stuck_note()
+    beat(600, labspec_pid=2 ** 22 + 12345)                    # LabSpec gone
+    assert not b.alive() and "LabSpec is no longer running" in b.stuck_note()
+    beat(600)                                                 # an older bridge without labspec_pid: a question
+    assert b.alive()
+    beat(B.MODAL_MAX_S + 10)                                  # longer than any operator question
+    assert not b.alive()
+    beat(5, labspec_pid=2 ** 22 + 12345)                      # a fresh beat is not judged by the pid
+    assert b.alive() and b.stuck_note() is None

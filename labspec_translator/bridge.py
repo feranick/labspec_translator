@@ -245,6 +245,24 @@ STARTUP_VERBS = ("inventory", "warmup")      # what the bridge does after it sta
 STARTUP_MAX_S = 600.0                          # the longest a command waits for that (on top of its own time)
 
 
+# commands during which the bridge cannot beat (a modal question in LabSpec, LabSpec's own script): alive while LabSpec
+# runs, at most MODAL_MAX_S (the longest operator question is a 2 h notice)
+MODAL_VERBS = ("confirm", "resume", "notice", "guide", "run_vbs", "autocal")
+MODAL_MAX_S = 7500.0
+
+
+def modal_dead(hb: dict) -> bool:
+    """A heartbeat frozen in a modal command whose LabSpec is gone (the pid the bridge recorded no longer runs), or
+    older than any operator question."""
+    if hb.get("age_s", 0) > MODAL_MAX_S:
+        return True
+    pid = hb.get("labspec_pid")
+    if pid not in (None, "") and hb.get("age_s", 0) > config.heartbeat_s():
+        from .io_util import pid_alive
+        return pid_alive(pid) is False
+    return False
+
+
 class BridgeError(RuntimeError):
     pass
 
@@ -325,13 +343,31 @@ class Bridge:
         hb = self.heartbeat()
         if not hb or hb.get("state") == "stopped":
             return False
-        if hb.get("state") == "busy" and hb.get("verb") in ("confirm", "resume", "notice", "guide", "run_vbs", "autocal"):
-            return True             # a modal question in LabSpec, or LabSpec's own script running: no beats
+        if hb.get("state") == "busy" and hb.get("verb") in MODAL_VERBS:
+            # a modal question in LabSpec, or LabSpec's own script running: no beats meanwhile. Unless LabSpec itself
+            # is gone (its process, from the bridge's heartbeat), or longer than any operator question can last
+            # (2026-12-01: LabSpec closed during a confirm; the frozen 'busy in confirm' heartbeat made every setup
+            # wait 30 s for a bridge that no longer existed and call it working)
+            return not modal_dead(hb)
         if hb.get("state") == "busy" and hb.get("blocking"):
             # a blocking move (the grating), or LabSpec's Acq holding the script (an extended range: blocking_s is
             # how long the bridge allows it, 2026-11-23): no beats until it returns
             return hb["age_s"] <= blocking_allowance(hb)
         return hb["age_s"] <= config.heartbeat_s()
+
+    def stuck_note(self) -> str | None:
+        """Why a frozen heartbeat is frozen, in words: LabSpec gone, or a question waiting at the PC since when."""
+        hb = self.heartbeat() or {}
+        if hb.get("state") != "busy" or hb.get("age_s", 0) <= config.heartbeat_s():
+            return None
+        since = time.strftime("%H:%M", time.localtime(time.time() - hb.get("age_s", 0)))
+        if modal_dead(hb):
+            return (f"the bridge stopped in '{hb.get('verb')}' at {since} and LabSpec is no longer running (or the "
+                    "question is far older than any operator question): start LabSpec and the bridge again")
+        if hb.get("verb") in MODAL_VERBS:
+            return (f"the bridge has been waiting in '{hb.get('verb')}' since {since}: most likely a question in "
+                    "LabSpec waiting for a person at the PC; answer it there (or Halt, then End bridge)")
+        return None
 
     def request_stop(self, seq: str = ""):
         _write_atomic(self.dir / "stop.flag", encode({"seq": seq, "time": time.time()}))
@@ -470,6 +506,9 @@ class Bridge:
         if hb.get("state") == "busy" and hb.get("verb") == verb and hb.get("age_s", 0) > 5:
             return (f"{verb}: no result within {timeout_s:g} s; {dropped}. The bridge is stuck inside LabSpec in "
                     f"'{verb}' (no heartbeat for {hb['age_s']:.0f} s). " + labspec_hint(verb))
+        note = self.stuck_note()
+        if note:
+            return f"{verb}: no result within {timeout_s:g} s; {dropped}. {note[0].upper()}{note[1:]}"
         return (f"{verb}: no result within {timeout_s:g} s; {dropped}. The bridge still works (heartbeat "
                 f"{hb.get('age_s', 0):.0f} s ago, {hb.get('state')} in {hb.get('verb') or '-'}): ask again later")
 

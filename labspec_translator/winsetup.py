@@ -148,10 +148,11 @@ def end_running_bridge(log: Log) -> dict:
             elif hb.get("state") == "stopped":
                 log(f"no running bridge found (the last one stopped {hb.get('age_s', 0):.0f} s ago)")
             else:
+                note = b.stuck_note()
                 log(f"no running bridge found: its last heartbeat ({hb.get('state')}"
                     + (f", {hb['verb']}" if hb.get("verb") else "") + f") is {hb.get('age_s', 0):.0f} s old, so it "
-                    "takes no commands. If an ls6t bridge window is still open in LabSpec, end it there (Halt, then "
-                    "End bridge) before starting the new ls6t_bridge.vbs")
+                    "takes no commands" + (f" ({note})" if note else "") + ". If an ls6t bridge window is still open "
+                    "in LabSpec, end it there (Halt, then End bridge) before starting the new ls6t_bridge.vbs")
         elif runner.read_json(runner.lock_path(), None):
             rec["ended"] = "no: a request holds the instrument"
             log.warn("a request holds the instrument: the running bridge was left as it is; end it "
