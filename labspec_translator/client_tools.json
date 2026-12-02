@@ -1,0 +1,314 @@
+[
+ {
+  "description": "The study format (kinds, keys, units, an example), this instrument's choices and limits, and 'status' (the bridge, who holds the instrument, and status.facility: this account's limits and allowed kinds).",
+  "inputSchema": {
+   "properties": {},
+   "required": [],
+   "type": "object"
+  },
+  "name": "study_format"
+ },
+ {
+  "description": "Static checks of {name: study} with this account's facility limits: per study ok, errors (each says the fix), warnings, the time estimate. studies may also be its JSON text.",
+  "inputSchema": {
+   "properties": {
+    "studies": {
+     "anyOf": [
+      {
+       "type": "object"
+      },
+      {
+       "type": "string"
+      }
+     ]
+    }
+   },
+   "required": [
+    "studies"
+   ],
+   "type": "object"
+  },
+  "name": "validate_studies"
+ },
+ {
+  "description": "Starts a request (validated first, with this account's limits) and returns after at most wait_s (<= 40) s: {request, state, done, studies, pending, progress, next}. Studies run in the order of the keys, or `order`.",
+  "inputSchema": {
+   "properties": {
+    "order": {
+     "type": "array"
+    },
+    "studies": {
+     "anyOf": [
+      {
+       "type": "object"
+      },
+      {
+       "type": "string"
+      }
+     ]
+    },
+    "wait_s": {
+     "default": 40,
+     "type": "number"
+    }
+   },
+   "required": [
+    "studies"
+   ],
+   "type": "object"
+  },
+  "name": "run_studies"
+ },
+ {
+  "description": "One Raman spectrum from flat arguments (all optional), waiting up to about 40 s: laser_nm, center_cm1 (one window) or from_cm1 + to_cm1, exposure_s, accumulations, grating, filter, objective, peak_cm1 (the peak to fit, e.g. 520.7 for silicon), sample, hole_um. If it is still running, call study_status with its request.",
+  "inputSchema": {
+   "properties": {
+    "accumulations": {
+     "default": 2,
+     "type": "integer"
+    },
+    "center_cm1": {
+     "type": "number"
+    },
+    "exposure_s": {
+     "default": 1.0,
+     "type": "number"
+    },
+    "filter": {
+     "type": "string"
+    },
+    "from_cm1": {
+     "type": "number"
+    },
+    "grating": {
+     "default": 1200,
+     "type": "number"
+    },
+    "hole_um": {
+     "type": "number"
+    },
+    "laser_nm": {
+     "default": 637.75,
+     "type": "number"
+    },
+    "objective": {
+     "default": "x100_VIS",
+     "type": "string"
+    },
+    "peak_cm1": {
+     "type": "number"
+    },
+    "sample": {
+     "default": "sample",
+     "type": "string"
+    },
+    "to_cm1": {
+     "type": "number"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "measure_spectrum"
+ },
+ {
+  "description": "Calibrates the spectral zero on silicon (520.7 cm-1) for this laser and grating, waiting up to about 40 s (then study_status with its request). The correction holds for its objective, confocal hole and window.",
+  "inputSchema": {
+   "properties": {
+    "center_cm1": {
+     "type": "number"
+    },
+    "from_cm1": {
+     "type": "number"
+    },
+    "grating": {
+     "default": 1200,
+     "type": "number"
+    },
+    "hole_um": {
+     "type": "number"
+    },
+    "laser_nm": {
+     "default": 637.75,
+     "type": "number"
+    },
+    "refocus": {
+     "default": false,
+     "type": "boolean"
+    },
+    "repeats": {
+     "default": 5,
+     "type": "integer"
+    },
+    "to_cm1": {
+     "type": "number"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "calibrate_si"
+ },
+ {
+  "description": "A quick laser health check on the silicon wafer, compared with the last good state (verdict healthy | mode_change | multimode | low_signal), waiting up to about 40 s.",
+  "inputSchema": {
+   "properties": {
+    "grating": {
+     "default": 1200,
+     "type": "number"
+    },
+    "hole_um": {
+     "type": "number"
+    },
+    "laser_nm": {
+     "default": 637.75,
+     "type": "number"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "laser_check"
+ },
+ {
+  "description": "A request's results and progress (this account's requests only), after waiting up to wait_s (<= 40) s.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "type": "string"
+    },
+    "wait_s": {
+     "default": 30,
+     "type": "number"
+    }
+   },
+   "required": [
+    "request"
+   ],
+   "type": "object"
+  },
+  "name": "study_status"
+ },
+ {
+  "description": "The person's own answer to the question a request waits for (study_status awaiting_confirmation): show the question word for word and call this only with the answer they gave (yes or no; ok or cancel), never on your own.",
+  "inputSchema": {
+   "properties": {
+    "answer": {
+     "type": "string"
+    },
+    "question_id": {
+     "type": "string"
+    },
+    "request": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "request",
+    "answer",
+    "question_id"
+   ],
+   "type": "object"
+  },
+  "name": "confirm"
+ },
+ {
+  "description": "Stops a request of this account: the acquisition or move in progress stops; partial results stay.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "request"
+   ],
+   "type": "object"
+  },
+  "name": "cancel"
+ },
+ {
+  "description": "This account's recent requests with their state, and the request that holds the instrument now.",
+  "inputSchema": {
+   "properties": {
+    "active": {
+     "default": false,
+     "type": "boolean"
+    },
+    "limit": {
+     "default": 20,
+     "type": "integer"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "jobs"
+ },
+ {
+  "description": "The instrument's state now (action 'status' only in a facility session: laser, grating, filter, objective, stage, detector temperature). Changes go through studies.",
+  "inputSchema": {
+   "properties": {
+    "action": {
+     "default": "status",
+     "type": "string"
+    }
+   },
+   "required": [],
+   "type": "object"
+  },
+  "name": "instrument"
+ },
+ {
+  "description": "The spectral corrections, white-light backgrounds, beam offsets and alignment state ls6t keeps (read-only).",
+  "inputSchema": {
+   "properties": {},
+   "required": [],
+   "type": "object"
+  },
+  "name": "references"
+ },
+ {
+  "description": "A file of this account's requests (spectrum, map data), as base64.",
+  "inputSchema": {
+   "properties": {
+    "max_mb": {
+     "default": 20,
+     "type": "number"
+    },
+    "path": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "type": "object"
+  },
+  "name": "get_file"
+ },
+ {
+  "description": "An image written by one of this account's studies, as an image.",
+  "inputSchema": {
+   "properties": {
+    "path": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "type": "object"
+  },
+  "name": "get_image"
+ },
+ {
+  "description": "Only when the person asks to open the ls6t panel in a browser on their own computer: a one-time link (5 minutes, one use) to this session's panel and the certificate's fingerprint. Give both to the person as they are; never open the link yourself.",
+  "inputSchema": {
+   "properties": {},
+   "required": [],
+   "type": "object"
+  },
+  "name": "panel_access"
+ }
+]

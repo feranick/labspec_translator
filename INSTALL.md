@@ -601,17 +601,25 @@ is not built yet: until then `ls6t client` (Python) does its job, on any compute
    off (that ends the session and stops the measurements).
 
 **On your computer (for now: `ls6t client`)**, add an entry to the Claude app's config
-(`~/Library/Application Support/Claude/claude_desktop_config.json` on a Mac), with the full path of the Python
-that has ls6t (`which python3`):
+(`~/Library/Application Support/Claude/claude_desktop_config.json` on a Mac). The client needs only Python 3.8+
+and no packages (macOS's own `/usr/bin/python3` is fine), with the ls6t folder on `PYTHONPATH`:
 
 ```
-"ls6t-raman": {"command": "/usr/local/bin/python3", "args": ["-m", "labspec_translator.cli", "client"],
+"ls6t-raman": {"command": "/usr/bin/python3", "args": ["-m", "labspec_translator.client"],
                "env": {"PYTHONPATH": "/Users/<you>/Software/labspec_translator"}}
 ```
 
 Restart the app. In the chat: *"Connect to the Raman: brkrspc-rama.mit.edu:8643 K7QM-3XRA 3AF9-C046-B2BF-E618"*.
-The client checks the PC's certificate against the digits before it sends the code, then the PC's tools appear.
-It keeps the session's token (and the certificate, to refuse a different one later) in `~/.ls6t-client`.
+The client checks the PC's certificate against the digits before it sends the code. The PC's tools are listed from
+the start (they answer "pair first" until the chat is paired), so no restart is needed after pairing. It keeps the
+session's token, the certificate (to refuse a different one later) and the PC's tool list in `~/.ls6t-client`.
+
+**When pairing fails**: ask the chat to *check the connection to brkrspc-rama.mit.edu:8643*, or in a terminal:
+`PYTHONPATH=~/Software/labspec_translator python3 -m labspec_translator.client check brkrspc-rama.mit.edu:8643`.
+No code is used. It says whether the PC answers, shows its fingerprint (the same 16 digits as the third part of the
+line in the session window) and shows that a wrong fingerprint is refused before anything is sent. "No ls6t session
+runs there (its network panel answered)": the network panel holds port 8643; close it and start the session again.
+Each client keeps one pairing: two chats in the same app share it (a second client needs its own `LS6T_CLIENT_DIR`).
 
 **What the session allows**: the user-mode tools (study_format, validate_studies, run_studies, the flat measure,
 calibrate and laser-check tools, study_status, confirm, cancel, jobs, instrument status, references, get_file and

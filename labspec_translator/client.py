@@ -12,7 +12,13 @@ computer: a stdio MCP server for the chat app on one side, the session's /mcp ov
     app that the tool list changed.
   * It keeps, in ~/.ls6t-client (only for this user), the token while the session lasts (an app restart keeps it;
     dropped on any 401) and the certificate's fingerprint per address (a later change is refused, clearly).
-  * An unreachable PC gives one plain message, not a stack trace.
+  * An unreachable PC gives one plain message, not a stack trace; a refusal gives the PC's own reason.
+  * It lists the PC's tools even before pairing (the last list it saw, else the list shipped with it,
+    client_tools.json): the Claude app does not always refresh a server's tools when told the list changed
+    (2026-12-02: only `pair` showed after pairing until the app restarted). Before pairing they answer "pair first".
+  * `python -m labspec_translator.client check ADDRESS` checks the certificate check itself, with no code: it reads
+    the PC's fingerprint (compare it with the session window) and shows that a wrong one is refused before anything
+    is sent (T9.46 without editing a line by hand).
 """
 from __future__ import annotations
 
@@ -31,9 +37,10 @@ PROTOCOL = "2025-06-18"
 TIMEOUT_S = 70.0
 INSTRUCTIONS = """ls6t client for a shared Raman (HORIBA XploRA). To start, the person runs 'ls6t session' at the
 Raman PC; its window shows a line: the PC's address, a one-time code and fingerprint digits. Call pair with those
-three exactly as the person typed them; never guess, reuse or invent a code. After pairing, the PC's tools appear
-(study_format first). A question waiting (study_status awaiting_confirmation): show it word for word; confirm only
-with the person's own answer."""
+three exactly as the person typed them; never guess, reuse or invent a code. If pairing fails, check_connection
+(the address only) says whether the PC answers and shows its fingerprint. The PC's tools are listed before pairing
+too: they answer "pair first" until then; after pairing, study_format first. A question waiting (study_status
+awaiting_confirmation): show it word for word; confirm only with the person's own answer."""
 
 PAIR_TOOL = {"name": "pair", "description": (
     "Connects this chat to a Raman session the person started at the instrument PC ('ls6t session'). Give the three "
@@ -43,6 +50,15 @@ PAIR_TOOL = {"name": "pair", "description": (
     "inputSchema": {"type": "object", "properties": {"address": {"type": "string"}, "code": {"type": "string"},
                                                      "fingerprint": {"type": "string"}},
                     "required": ["address", "code", "fingerprint"]}}
+
+CHECK_TOOL = {"name": "check_connection", "description": (
+    "Checks the connection to the Raman PC without pairing and without a code: reads the PC's certificate "
+    "fingerprint (the person compares it with the third part of the session window's line) and shows that a wrong "
+    "fingerprint is refused before anything is sent. address: the first part of the line (e.g. "
+    "raman-pc.mit.edu:8643). Use it when pairing fails, or when the person asks to check the connection."),
+    "inputSchema": {"type": "object", "properties": {"address": {"type": "string"}}, "required": ["address"]}}
+LOCAL_TOOLS = (PAIR_TOOL, CHECK_TOOL)
+LOCAL_NAMES = (None, "", "pair", "check_connection")
 
 
 def data_dir() -> Path:
@@ -69,6 +85,44 @@ def _save(name: str, data: dict) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=1)
     os.replace(tmp, p)
+
+
+SHIPPED_TOOLS = Path(__file__).with_name("client_tools.json")
+
+
+def known_tools() -> list:
+    """The PC's tools as last listed (kept after each pairing), else the list shipped with the client."""
+    for p in (data_dir() / "tools.json", SHIPPED_TOOLS):
+        try:
+            t = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(t, list) and t:
+                return [x for x in t if isinstance(x, dict) and x.get("name") not in LOCAL_NAMES]
+        except (OSError, ValueError):
+            continue
+    return []
+
+
+def _err_text(body) -> str:
+    """The PC's reason in an answer: a JSON-RPC error's message, or a page's {"error": "..."}."""
+    if not isinstance(body, dict):
+        return ""
+    e = body.get("error")
+    if isinstance(e, dict):
+        return str(e.get("message") or "")
+    return str(e or "")
+
+
+def _refusal(address: str, status: int, body) -> str:
+    why = _err_text(body)
+    if status == 401 and why.startswith("no session"):
+        return (f"{address} answered, but no ls6t session runs there (its network panel answered): start "
+                "'ls6t session' at the Raman (close the network panel first: they share the port)")
+    return f"{address} refused (HTTP {status}): {why}" if why else f"unexpected answer from {address} (HTTP {status})"
+
+
+def _fmt_fp(fp: str) -> str:
+    h = _hex(fp)[:16]
+    return "-".join(h[i:i + 4] for i in range(0, len(h), 4))
 
 
 def _hex(s: str) -> str:
@@ -106,18 +160,49 @@ class Client:
         self._lk = threading.Lock()
 
     # -- HTTPS with a pinned certificate
-    def _post(self, address: str, msg: dict, token: str | None, expect_fp: str | None = None) -> tuple[int, dict]:
+    @staticmethod
+    def _connect(address: str, timeout: float = TIMEOUT_S):
+        """(connection, the certificate's SHA-256 in hex): TLS only, nothing sent yet."""
         host, port = _split(address)
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE             # self-signed: the fingerprint is the check (pinned below)
         try:
-            c = http.client.HTTPSConnection(host, port, context=ctx, timeout=TIMEOUT_S)
+            c = http.client.HTTPSConnection(host, port, context=ctx, timeout=timeout)
             c.connect()
         except (OSError, ssl.SSLError) as exc:
-            raise Unreachable(f"cannot reach the Raman PC at {address}: on campus or VPN? ({exc})") from exc
+            raise Unreachable(f"cannot reach the Raman PC at {address}: on campus or VPN? Is 'ls6t session' "
+                              f"running there? ({exc})") from exc
+        return c, hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest().upper()
+
+    def check(self, address: str) -> dict:
+        """The certificate check, without a code: the PC's fingerprint, then the same connection with a wrong one,
+        which must be refused before anything is sent."""
         try:
-            fp = hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest().upper()
+            c, fp = self._connect(address, timeout=15)
+            c.close()
+        except Unreachable as exc:
+            return {"ok": False, "error": str(exc)}
+        wrong = ("0" if fp[0] != "0" else "1") + fp[1:16]
+        sent = True
+        try:
+            self._post(address, {"jsonrpc": "2.0", "id": 0, "method": "ping"}, None, expect_fp=wrong)
+        except Mismatch:
+            sent = False
+        except Unreachable as exc:
+            return {"ok": False, "error": str(exc)}
+        pinned = self.pins.get(address.lower())
+        return {"ok": not sent, "address": address, "fingerprint": _fmt_fp(fp),
+                "compare": "the same 16 digits as the third part of the line in the session window",
+                "wrong_fingerprint_tried": _fmt_fp(wrong),
+                "wrong_fingerprint_refused": not sent,
+                "sent_with_the_wrong_fingerprint": "something (a fault: report it)" if sent else "nothing",
+                "pinned_here": None if not pinned else (pinned == fp)}
+
+    def _post(self, address: str, msg: dict, token: str | None, expect_fp: str | None = None) -> tuple[int, dict]:
+        c, fp = self._connect(address)
+        host, port = _split(address)
+        try:
             pinned = self.pins.get(address.lower())
             if expect_fp is not None:
                 if not fp.startswith(_hex(expect_fp)) or len(_hex(expect_fp)) < 16:
@@ -160,17 +245,23 @@ class Client:
         return bool(self.state.get("address") and self.state.get("token"))
 
     def tools(self) -> list:
+        """pair + the PC's tools; unpaired or unreachable: the tools last seen (they answer "pair first")."""
         if not self.paired():
-            return [PAIR_TOOL]
+            return list(LOCAL_TOOLS) + known_tools()
         try:
             st, body = self._rpc(self.state["address"], "tools/list", {}, self.state["token"])
         except (Unreachable, Mismatch):
-            return [PAIR_TOOL]
+            return list(LOCAL_TOOLS) + known_tools()
         if st == 401:
             self._drop()
-            return [PAIR_TOOL]
-        remote = [t for t in (body.get("result") or {}).get("tools", []) if t.get("name") != "pair"]
-        return [PAIR_TOOL] + remote
+            return list(LOCAL_TOOLS) + known_tools()
+        remote = [t for t in (body.get("result") or {}).get("tools", []) if t.get("name") not in LOCAL_NAMES]
+        if remote:
+            try:
+                _save("tools.json", remote)
+            except OSError:
+                pass
+        return list(LOCAL_TOOLS) + (remote or known_tools())
 
     def _drop(self):
         self.state = {}
@@ -187,7 +278,7 @@ class Client:
         try:
             out = json.loads(body["result"]["content"][0]["text"])
         except (KeyError, IndexError, TypeError, ValueError):
-            return {"ok": False, "error": f"unexpected answer from {address} (HTTP {st})"}
+            return {"ok": False, "error": _refusal(address, st, body)}
         if out.get("ok") and out.get("token"):
             self.state = {"address": address.lower(), "token": out.pop("token"), "user": out.get("user")}
             _save("session.json", self.state)
@@ -199,6 +290,9 @@ class Client:
         if name == "pair":
             out = self.pair(args.get("address", ""), args.get("code", ""), args.get("fingerprint", ""))
             return _text(out, not out.get("ok"))
+        if name == "check_connection":
+            out = self.check(args.get("address", ""))
+            return _text(out, not out.get("ok"))
         if not self.paired():
             return _text({"ok": False, "error": "pair first: start 'ls6t session' at the Raman PC and give me the "
                                                 "line it shows"}, True)
@@ -208,11 +302,12 @@ class Client:
         except (Unreachable, Mismatch) as exc:
             return _text({"ok": False, "error": str(exc)}, True)
         if st == 401:
-            why = ((body.get("error") or {}).get("message")) or "the session ended"
+            why, addr = _err_text(body), self.state.get("address") or "the PC"
             self._drop()
-            return _text({"ok": False, "error": f"{why}"}, True)
+            return _text({"ok": False, "error": _refusal(addr, st, body)
+                          if why.startswith("no session") else (why or "the session ended: pair again")}, True)
         if "error" in body:
-            return _text({"ok": False, "error": (body["error"] or {}).get("message")}, True)
+            return _text({"ok": False, "error": _err_text(body) or f"HTTP {st}"}, True)
         return body.get("result") or _text({"ok": False, "error": f"HTTP {st}"}, True)
 
 
@@ -266,4 +361,25 @@ def serve(inp=None, out=None) -> int:
             continue
         threading.Thread(target=handle, args=(msg,), daemon=True).start()
     return 0
+
+
+def main(argv=None) -> int:
+    """`python -m labspec_translator.client`: the stdio MCP server (no packages needed, any Python 3.8+);
+    `... client check ADDRESS`: the certificate check without a code."""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["check"]:
+        if len(argv) != 2:
+            print("usage: python -m labspec_translator.client check ADDRESS   (e.g. raman-pc.mit.edu:8643)")
+            return 2
+        r = Client().check(argv[1])
+        print(json.dumps(r, indent=1))
+        return 0 if r.get("ok") else 1
+    if argv:
+        print("usage: python -m labspec_translator.client [check ADDRESS]")
+        return 2
+    return serve()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
 

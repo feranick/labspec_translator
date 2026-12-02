@@ -306,7 +306,8 @@ def test_the_python_client(sess, tmp_path, monkeypatch):
     monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
     host, code, fp = sess.line().split()
     cl = CL.Client()
-    assert [t["name"] for t in cl.tools()] == ["pair"]
+    names = [t["name"] for t in cl.tools()]                        # the PC's tools are listed before pairing too
+    assert names[:2] == ["pair", "check_connection"] and "study_format" in names, names
     r = json.loads(cl.call("jobs", {})["content"][0]["text"])
     assert r["error"].startswith("pair first")
     wrong = ("0" if fp[0] != "0" else "1") + fp[1:]
@@ -316,6 +317,7 @@ def test_the_python_client(sess, tmp_path, monkeypatch):
     assert r["ok"] and r["user"] == ME, r
     names = [t["name"] for t in cl.tools()]
     assert names[0] == "pair" and "run_studies" in names and names.count("pair") == 1
+    assert (tmp_path / "client" / "tools.json").exists()            # kept for the next start
     res = cl.call("jobs", {})
     assert not res["isError"] and "requests" in json.loads(res["content"][0]["text"])
     cl2 = CL.Client()                                              # an app restart: the token is kept
@@ -349,9 +351,44 @@ def test_the_client_over_stdio(sess, tmp_path):
 
     init = ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t"}})
     assert init["result"]["serverInfo"]["name"] == "ls6t-client"
-    assert [t["name"] for t in ask(2, "tools/list")["result"]["tools"]] == ["pair"]
+    assert [t["name"] for t in ask(2, "tools/list")["result"]["tools"]][:2] == ["pair", "check_connection"]
     r = ask(3, "tools/call", {"name": "pair", "arguments": {"address": host, "code": code, "fingerprint": fp}})
     assert json.loads(r["result"]["content"][0]["text"])["ok"]
     assert "study_format" in [t["name"] for t in ask(4, "tools/list")["result"]["tools"]]
     p.stdin.close()
     p.wait(10)
+
+
+def test_the_shipped_tool_list_is_the_sessions():
+    """client_tools.json (what the client lists before pairing) is the session's own list: regenerate it with
+    sessions.tool_list() when a tool changes."""
+    from labspec_translator import client as CL
+    shipped = json.loads(CL.SHIPPED_TOOLS.read_text(encoding="utf-8"))
+    assert shipped == [t for t in SS.tool_list() if t["name"] not in ("pair", "check_connection")]
+
+
+def test_check_connection_needs_no_code(sess, tmp_path, monkeypatch):
+    """check_connection (and `python -m labspec_translator.client check ADDRESS`): the PC's fingerprint as the window
+    shows it, and a wrong one refused with nothing sent; the code stays unused (T9.46 without editing a line)."""
+    from labspec_translator import client as CL
+    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
+    host, code, fp = sess.line().split()
+    cl = CL.Client()
+    r = json.loads(cl.call("check_connection", {"address": host})["content"][0]["text"])
+    assert r["ok"] and r["fingerprint"] == fp and r["wrong_fingerprint_refused"], r
+    assert r["sent_with_the_wrong_fingerprint"] == "nothing" and r["wrong_fingerprint_tried"] != fp
+    assert sess.code_left_s() > 0 and not cl.paired()
+    assert CL.main(["check", host]) == 0
+    r = cl.check("127.0.0.1:1")
+    assert not r["ok"] and "Is 'ls6t session' running there?" in r["error"]
+
+
+def test_a_refusal_says_why():
+    """The PC's reason, not "unexpected answer (HTTP 401)"; the network panel answering instead of a session is
+    named (2026-12-02: the panel held port 8643)."""
+    from labspec_translator import client as CL
+    t = CL._refusal("pc:8643", 401, {"ok": False, "error": "no session: open the panel with the link from the chat"})
+    assert "no ls6t session runs there" in t and "network panel" in t
+    assert CL._refusal("pc:8643", 403, {"error": {"code": 1, "message": "forbidden"}}) == \
+        "pc:8643 refused (HTTP 403): forbidden"
+    assert CL._refusal("pc:8643", 500, {}) == "unexpected answer from pc:8643 (HTTP 500)"

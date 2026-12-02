@@ -193,6 +193,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("admin-feed", help="for the admin page on another computer, over SSH")
     s = sub.add_parser("client", help="the facility session's client for a chat app (stdio MCP server): pair with "
                                       "the line from `ls6t session`, then the PC's tools")
+    s.add_argument("client_args", nargs="*", metavar="check ADDRESS",
+                   help="check ADDRESS: the PC's certificate fingerprint and a wrong one refused (no code, nothing sent)")
     s = sub.add_parser("session", help="a facility session at the Raman: the line to type in the chat, the panel, "
                                        "End session (the window; --no-window: in this console)")
     s.add_argument("--no-window", action="store_true", help="in this console (no tkinter)")
@@ -440,7 +442,7 @@ def main(argv=None) -> int:
         return sessionui.main(a.port, a.network_host)
     elif a.cmd == "client":
         from . import client
-        return client.serve()
+        return client.main(a.client_args)
     elif a.cmd == "admin-feed":
         from . import adminpanel as AP
         return AP.feed()
