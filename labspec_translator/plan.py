@@ -1082,8 +1082,9 @@ def hold_shutter(study: dict, prof: dict, laser) -> bool:
     """Whether a study's spectra are taken with the laser shutter held open between them (acquire.shutter 'hold', or
     the laser's lasers.<k>.hold_shutter — defaulting to True when the laser's shutter is verified — unless the study
     says 'auto' or hold_shutter is False), as HORIBA's mapping scripts do. A series whose spectra are further apart
-    than the laser's settle_s (the time it needs to recover after LabSpec closes and opens the shutter: 5 s for the
-    XploRA's 637.75 nm) is not held: the beam is then off the sample between spectra."""
+    than the laser's settle_s (the time it needs to recover after LabSpec closes and opens the shutter) is not held:
+    the beam is then off the sample between spectra; except on a laser that drifts after opening (mode_hops,
+    unstable_multi), held unless the sample is marked sensitive (2026-12-02)."""
     a = (study.get("acquire") or {}).get("shutter")
     if a in ("hold", "auto"):
         return a == "hold"
@@ -1096,8 +1097,37 @@ def hold_shutter(study: dict, prof: dict, laser) -> bool:
     if hs is None and SH.gate(prof, laser) is not None:
         return False
     if _series_recovers_between_spectra(study, prof, laser, lk):
-        return False
+        # a laser that drifts for a while after its shutter opens (mode_hops, unstable_multi: ~40 s at 637.75 nm)
+        # would start every spectrum unsettled with the beam off in between (T9.46, 2 Dec: the laser line broad at
+        # 9 of 20 spectra 30 s apart): held, with one wait at the start; a sample marked sensitive keeps the beam
+        # off (series_beam_off_warning says what that costs)
+        return _drifting(prof, lk) and not (study.get("sample") or {}).get("sensitive")
     return True
+
+
+def _drifting(prof: dict, lk: str) -> bool:
+    L = prof["lasers"].get(lk) or {}
+    return bool(L.get("mode_hops") or L.get("unstable_multi"))
+
+
+def series_beam_off_warning(study: dict, prof: dict, laser) -> str | None:
+    """A series with the beam off between spectra on a laser that drifts after its shutter opens: each spectrum
+    starts unsettled (a sample marked sensitive, or acquire.shutter 'auto')."""
+    if study.get("kind") != "series" or (study.get("acquire") or {}).get("shutter") == "hold":
+        return None
+    lk = laser_key(prof, laser) if laser is not None else None
+    if not lk or not _drifting(prof, lk) or hold_shutter(study, prof, laser):
+        return None
+    if (study.get("acquire") or {}).get("shutter") == "auto":
+        why = "acquire.shutter 'auto'"
+    elif (study.get("sample") or {}).get("sensitive") and _series_recovers_between_spectra(study, prof, laser, lk):
+        why = "the sample is marked sensitive"
+    else:
+        why = f"lasers.{lk}.hold_shutter false, or its shutter not verified"
+    return (f"the beam is off between the series' spectra ({why}): the {float(laser):g} nm laser drifts for about "
+            f"{hold_open_s(prof, laser):g} s after its shutter opens, so each spectrum starts unsettled and its zero is "
+            "less certain (the laser line followed where it can be); acquire.shutter 'hold' keeps the beam on and "
+            "waits once")
 
 
 def calibration_video_before(prof: dict) -> bool:

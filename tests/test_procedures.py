@@ -808,6 +808,19 @@ def test_series_hold_native_and_estimate():
     assert plan.hold_shutter(dict(ser, acquire=dict(ser["acquire"], shutter="hold")), P.load(), 532)
     e = plan.estimate(ser, P.load())["seconds"]
     assert e["series_waits"] > 0
+    # a laser that drifts after its shutter opens (mode_hops): held even with the gap, one wait at the start; a
+    # sample marked sensitive keeps the beam off, with a warning (T9.46, 2 Dec: laser line broad at 9 of 20)
+    prof["lasers"][lk].update(mode_hops=True)
+    P.save(prof)
+    assert plan.hold_shutter(ser, P.load(), 532) and plan.series_beam_off_warning(ser, P.load(), 532) is None
+    sens = dict(ser, sample={"name": "cells", "sensitive": True})
+    assert not plan.hold_shutter(sens, P.load(), 532)
+    v = api.validate({"s": sens})["s"]
+    assert any("the beam is off between the series' spectra (the sample is marked sensitive)" in w
+               for w in v["warnings"]), v["warnings"]
+    auto = dict(ser, acquire=dict(ser["acquire"], shutter="auto"))
+    assert "acquire.shutter 'auto'" in plan.series_beam_off_warning(auto, P.load(), 532)
+    prof["lasers"][lk].update(mode_hops=False)
     prof["lasers"][lk].update(hold_shutter=False, settle_s=0)
     P.save(prof)
     st = run_inline({"s": dict(ser, series={"count": 2, "interval_s": 1})})

@@ -1251,7 +1251,8 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
     ctx.laser_health = None                  # a laser check (process.laser_check, calibration.precheck)
     laser = _study_laser(study, ctx)
     ctx.hold_wanted = kind not in NO_HOLD_KINDS and plan.hold_shutter(study, ctx.prof, laser)
-    hold_expired_warn = None if ctx.hold_wanted else plan.hold_shutter_expired_warning(study, ctx.prof, laser)
+    hold_warns = [] if ctx.hold_wanted else [w_ for w_ in (plan.hold_shutter_expired_warning(study, ctx.prof, laser),
+                                                          plan.series_beam_off_warning(study, ctx.prof, laser)) if w_]
     ctx.study_kind = kind
     ctx.hold_log = []
     if ctx.hold_wanted:
@@ -1299,9 +1300,10 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
                 ctx.hold_log.append({"released": bool(r.get("ok"))})
             except Stop as exc:
                 ctx.hold_log.append({"released": False, "why": exc.why})
-    if isinstance(res, dict) and (ctx.hold_log or hold_expired_warn):
-        if hold_expired_warn and hold_expired_warn not in (res.get("warnings") or []):
-            res.setdefault("warnings", []).append(hold_expired_warn)
+    if isinstance(res, dict) and (ctx.hold_log or hold_warns):
+        for w_ in hold_warns:
+            if w_ not in (res.get("warnings") or []):
+                res.setdefault("warnings", []).append(w_)
         if ctx.hold_log:
             holds = [h for h in ctx.hold_log if "held" in h]
             for h in ctx.hold_log:
