@@ -88,7 +88,8 @@ DEFAULT_PROFILE: dict = {
                "z_travel_um_by_objective": {"100": 100.0},
                "max_exposure_s": 600.0, "max_accumulations": 500, "max_points": 10000,
                "max_minutes": 480.0, "max_filter_pct": 100.0, "sensitive_max_filter_pct": 10.0,
-               "max_laser_on_s": 60.0},     # longest the laser may be left on for viewing (instrument laser_on)
+               "max_laser_on_s": 60.0},     # longest the laser may be left on for viewing (instrument laser_on) only;
+                                     # measurements report their own laser_on_s (a held series can be longer)
     # measured on the XploRA (2026-11-21): laser 1.6-2.8 s, grating 0.1-0.3 s (5 s kept: whether the turret turns
     # then is still to see, TESTING T3.16), filter ~1 s, pinhole 2-6 s, slit 2-3 s; the objective: the operator
     "timing": {"acquire_settle_s": 0.0, "status_before_each": False, "held_overhead_s": 1.0, "command_s": 0.3, "move_s": 2.0, "laser_s": 3.0, "grating_s": 5.0, "grating_settle_s": 3.0, "spectro_after_grating_s": 53.0, "objective_s": 20.0,

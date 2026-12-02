@@ -71,6 +71,9 @@ def test_init_and_modes(fac, monkeypatch):
     assert st["mode"] == "user" and st["allowed"] is False
     # no entry for the account: said (T9.45, 2 Dec)
     assert "no entry for" in st["policy_entry"] and "not allowed" in st["policy_entry"], st
+    # not allowed: no kinds or limits that read as usable; what would apply is under if_allowed (T9.49, 2 Dec)
+    assert st["kinds"] == [] and st["limits"].startswith("none") and "laser_power_pct_max" in \
+        st["if_allowed"]["limits"], st
     _as_user(monkeypatch, allowed=True, kinds=["spectrum"])
     assert "policy_entry" not in api.tool_status()["facility"]
     # an admin's status says the instrument's own limits and all kinds apply (T9.46)

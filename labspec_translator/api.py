@@ -90,6 +90,14 @@ def tool_status() -> dict:
                     eff = facility.effective(pol, acc["user"])
                     acc["allowed"], acc["kinds"] = eff.get("allowed"), eff.get("kinds")
                     acc["limits"], acc["unsupervised"] = eff.get("limits"), eff.get("unsupervised")
+                    if not eff.get("allowed"):
+                        # not usable now: said as what would apply once allowed (T9.49, 2 Dec: kinds and 10 % read
+                        # as if spectra up to 10 % could run)
+                        acc["if_allowed"] = {"kinds": acc.pop("kinds"), "limits": acc.pop("limits"),
+                                             "unsupervised": acc.pop("unsupervised")}
+                        acc["kinds"], acc["limits"] = [], ("none: this account may not run the Raman through ls6t "
+                                                           f"now ({facility.NOT_ADMIN}); if_allowed shows what would "
+                                                           "apply once the admin allows it")
                     if not eff.get("listed"):
                         # (T9.45, 2 Dec: allowed false and the defaults' limits, with no word why)
                         acc["policy_entry"] = (f"no entry for {acc['user']} in the policy: the policy's defaults "

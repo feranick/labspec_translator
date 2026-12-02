@@ -631,14 +631,17 @@ def test_laser_mode_hop_is_seen_and_corrected_with_the_laser_line():
     assert [j["point"] for j in ll["jumps"]] == [1] and ll["jumps"][0]["moved_cm1"] == pytest.approx(-8.7, abs=0.6)
     assert not ll["jumps"][0]["after_spectrometer_move"] and "did not move" in ll["jumps"][0]["what"]
     assert ll["points_after_a_jump"] == [1, 2] and ll["jumps"][0]["confirmed_by_peaks"] == pytest.approx(-8.7, abs=0.6)
-    assert not s["reliable"] and any("laser line moved" in u for u in s["unreliable_because"])
+    assert not s["reliable"] and any("the laser line jumped" in u and "it sat at" in u
+                                     for u in s["unreliable_because"]), s["unreliable_because"]
     sim = S.ensure(bdir)
     sim._shift_armed = False                                    # a new 'first spectrum'
     st = run_inline({"s": dict(st0, acquire=dict(st0["acquire"], laser_reference="correct"))})
     s = st["studies"]["s"]
     pos = [p["peaks"][0]["position_cm1"] for p in s["spectra"]]
     assert max(pos) - min(pos) < 1.0, pos                       # corrected: Si where point 0 had it
-    assert any("corrected" in w for w in s["warnings"]) and not s["checks"]["same_spot"]["disagree"]
+    assert any("the laser line jumped" in w and "followed (acquire.laser_reference 'correct') at point(s) 1-2" in w
+               for w in s["warnings"]), s["warnings"]
+    assert not s["checks"]["same_spot"]["disagree"]
     # a warm-up acquisition first: the hop happens there, the measured spectra agree
     sim._shift_armed = False
     st = run_inline({"s": dict(st0, acquire=dict(st0["acquire"], warmup_s=1))})
@@ -1192,6 +1195,12 @@ def test_hold_open_wait_native_map_hold_read_back_and_reopened_hold(tmp_path):
     st = run_inline({"a": one, "b": one})
     a, b = st["studies"]["a"]["shutter_hold"], st["studies"]["b"]["shutter_hold"]
     assert a["open_wait_s"] == 3.5 and b["continued_from_previous_study"] and sim.hold_open_waits == 1
+    # the laser-on time in each study's result (T9.49, 2 Dec: a held series kept the beam on 165 s, nothing said)
+    for n_ in ("a", "b"):
+        r_ = st["studies"][n_]
+        assert r_["laser_on_s"] > 0 and "max_laser_on_s" in r_["laser_on_note"], r_.get("laser_on_s")
+    st_auto = run_inline({"u": dict(one, acquire=dict(one["acquire"], shutter="auto", accumulations=2))})
+    assert st_auto["studies"]["u"]["laser_on_s"] == pytest.approx(2 * 2 * 0.2, abs=0.05)   # 2 points x 2 x 0.2 s
     # the reason is the wait that ran (T9.45, 2 Dec: "none for a spectrum" next to a 40 s wait)
     why = st["studies"]["a"]["settle"]["why"]
     assert why.startswith("the shutter opened afresh") and f"lasers.{lk}.hold_open_s" in why, why
@@ -4170,3 +4179,24 @@ def test_embeddable_pth_lists_its_folder_and_ui_check_without_tkinter(tmp_path, 
         has_tk = False
     if not has_tk:
         assert U.check() == 1 and "embeddable" in capsys.readouterr().out
+
+
+def test_the_hop_message_says_where_the_line_sat_and_what_was_followed():
+    """T9.49, 2 Dec: the first spectrum after a fresh shutter opening hopped (line -9.5, Si -7.3 from the reference);
+    points 1-4 sat +0.53 from the calibration's line and were not followed. The warning said "at point 1 ... 4 spectra
+    on ... corrected (acquire.laser_reference 'correct')"; it now says where the line sat, that point 0 is the odd
+    one, the mode asked, what was followed and what may remain."""
+    from labspec_translator import analysis as A
+    assert A._pts([0]) == "0" and A._pts([1, 2, 3, 4]) == "1-4" and A._pts([1, 3, 4]) == "1, 3-4"
+    plateaus = [[(0, -9.45)], [(1, -3.40), (2, -3.42), (3, -3.43), (4, -3.41)]]
+    report = [{"points": [0], "laser_line_cm1": -9.45, "step_cm1": -5.5, "raman_moved_cm1": -7.3, "applied": True,
+               "residual_cm1": -1.8},
+              {"points": [1, 2, 3, 4], "laser_line_cm1": -3.41, "step_cm1": 0.53, "raman_moved_cm1": 1.0,
+               "applied": False, "not_applied_because": "the Raman peaks moved +1.00 cm-1, not +0.53"}]
+    m = A._hop_message(plateaus, report, False, "correct", "anchor", False)
+    assert "it sat at -9.4 cm-1 at point(s) 0; -3.4 cm-1 at point(s) 1-4" in m or \
+        "it sat at -9.5 cm-1 at point(s) 0; -3.4 cm-1 at point(s) 1-4" in m, m
+    assert "the first spectrum, right after the shutter opened, is the odd one" in m
+    assert "followed (acquire.laser_reference 'anchor') at point(s) 0" in m and "not followed at point(s) 1-4" in m
+    assert "about 1.8 cm-1 may remain there" in m and "'correct'" not in m, m
+    assert "followed" not in A._hop_message(plateaus, report, False, "report", "report", False)

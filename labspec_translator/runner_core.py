@@ -277,6 +277,10 @@ class Ctx:
         self.confirmed = False
         self.acq_s = 0.0                    # time spent acquiring (exposure x accumulations; native maps: the call)
         self.calls: list = []                  # every bridge command: verb, seconds, the bridge's own t_*_s phases
+        self._holding = False
+        self._held_since = None                # when the current hold opened the shutter
+        self._hold_open_t = None               # set by _hold_on just before it asks the bridge to open
+        self.laser_on_s = 0.0                  # this study's laser-on time: held intervals + unheld exposures
         self.holding = False                   # the laser shutter held open for a study's spectra
         self.keep_hold = False                 # and kept into the next study (same laser, holds too)
         self.hold_idle_s = 60.0
@@ -331,6 +335,28 @@ class Ctx:
                 os.utime(lock_path(), None)
             except OSError:
                 pass
+
+    # the laser-on time (T9.49, 2 Dec: a held series kept the beam on 165 s and nothing said so): every hold
+    # counted from the shutter's opening to its release, wherever it is set or cleared
+    @property
+    def holding(self) -> bool:
+        return self._holding
+
+    @holding.setter
+    def holding(self, v) -> None:
+        v, now = bool(v), time.time()
+        if v and not self._holding:
+            self._held_since = self._hold_open_t or now
+            self._hold_open_t = None
+        elif not v and self._holding and self._held_since is not None:
+            self.laser_on_s += max(0.0, now - self._held_since)
+            self._held_since = None
+        self._holding = v
+
+    def laser_on_now(self) -> float:
+        """This study's laser-on time so far (a hold still open counted to now)."""
+        return self.laser_on_s + (max(0.0, time.time() - self._held_since)
+                                  if self._holding and self._held_since is not None else 0.0)
 
     def call(self, verb: str, timeout_s: float = 60.0, **params) -> dict:
         if verb == "acquire" and "mode" in params:
@@ -449,6 +475,12 @@ class Ctx:
         if self.holding and (verb not in HOLD_VERBS or laser_off or (verb == "shutter_hold" and params.get("state") == "off")):
             self.holding = False                 # the bridge let it go (bridge_main.vbs, LaserGuard)
             self.hold_log.append({"released": True, "by": verb})
+        if verb == "acquire" and r["ok"] and not self.holding and not laser_off:
+            # LabSpec opens and closes the shutter around the exposures
+            try:
+                self.laser_on_s += float(params.get("exposure_s") or 0) * int(params.get("accumulations") or 1)
+            except (TypeError, ValueError):
+                pass
         if verb == "acquire" and r["ok"] and params.get("out"):
             self._exposure_used(r, params)
             if str(r.get("spectro_double_landed", "")) == "1":
@@ -530,9 +562,11 @@ class Ctx:
                             "hold_open_s": round(w_open, 1), "why": why_, "how": "the shutter held open"}
         if w > 0 and getattr(self, "study_dir", None) is not None:
             _progress(self.study_dir, stage="settling", settle_s=round(w, 1))
+        self._hold_open_t = time.time()           # the shutter opens at the start of the wait
         r = self.call("shutter_hold", timeout_s=30 + w, state="on", max_s=getattr(self, "hold_max_s", 3600),
                       idle_s=getattr(self, "hold_idle_s", 60), open_wait_s=w, **motor_args(self.prof))
         if not r.get("ok"):
+            self._hold_open_t = None
             if r.get("stopped_by"):
                 raise Stop("stopped by the operator in LabSpec" if r.get("stopped_by") == "operator" else "cancelled",
                            "operator" if r.get("stopped_by") == "operator" else "cancel")
@@ -1255,6 +1289,9 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
                                                           plan.series_beam_off_warning(study, ctx.prof, laser)) if w_]
     ctx.study_kind = kind
     ctx.hold_log = []
+    ctx.laser_on_s = 0.0                     # per study; a hold kept from the previous study counts from here
+    if ctx.holding:
+        ctx._held_since = time.time()
     if ctx.hold_wanted:
         try:
             ctx.hold_max_s = round(plan.estimate(study, ctx.prof)["seconds"]["total"] * 1.5 + 300)
@@ -1300,6 +1337,15 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
                 ctx.hold_log.append({"released": bool(r.get("ok"))})
             except Stop as exc:
                 ctx.hold_log.append({"released": False, "why": exc.why})
+    if isinstance(res, dict) and kind not in NO_HOLD_KINDS:
+        lon_ = round(ctx.laser_on_now(), 1)
+        lim_ = float(ctx.prof["limits"].get("max_laser_on_s", 60.0))
+        res["laser_on_s"] = lon_
+        res["laser_on_note"] = ("the laser reached the sample about this long in this study: the shutter held open "
+                                "(the settling wait included), plus the exposures LabSpec opened it for. "
+                                f"limits.max_laser_on_s ({lim_:g} s) limits only the beam left on for viewing "
+                                "(instrument laser_on), not measurements; acquire.shutter 'auto' or a sample marked "
+                                "sensitive keeps the beam off between spectra")
     if isinstance(res, dict) and (ctx.hold_log or hold_warns):
         for w_ in hold_warns:
             if w_ not in (res.get("warnings") or []):

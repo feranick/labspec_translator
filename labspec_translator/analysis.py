@@ -37,6 +37,7 @@ def _f(v):
 
 LASER_JUMP_CM1 = 1.5     # the laser line moving more than this between spectra: a mode hop
 ZERO_JUMP_CM1 = 3.0      # followed, but more than this: the corrected zero is uncertain (about 1 cm-1 left)
+RESIDUAL_MAX_CM1 = 0.5   # followed, but the Raman peaks moved this much more or less than the laser line: uncertain
 WEAK_POINT_FRAC = 0.2    # a spectrum whose signal is under this fraction of the study's median: kept out
 FOLLOW_MIN_CM1 = 3.0     # 'correct' applies a laser-line step only above this (and with the Raman peaks moving too)
 STALE_DRIFT_CM1 = 0.5        # the laser line this far from the calibration's: the correction is stale (warned)
@@ -142,6 +143,54 @@ def calibration_window(study: dict, grating, n_lines: int) -> float:
     if g and g < 1200:
         base = min(90.0, base * 1200.0 / g)
     return base
+
+
+def _pts(points: list) -> str:
+    """Point numbers as ranges: [0] -> "0", [1, 2, 3, 4] -> "1-4", [1, 3] -> "1, 3"."""
+    pts = sorted(int(p) for p in points)
+    out, i = [], 0
+    while i < len(pts):
+        j = i
+        while j + 1 < len(pts) and pts[j + 1] == pts[j] + 1:
+            j += 1
+        out.append(str(pts[i]) if i == j else f"{pts[i]}-{pts[j]}")
+        i = j + 1
+    return ", ".join(out)
+
+
+def _hop_message(plateaus: list, plateau_report: list, smv: bool, ll_mode: str, ll_mode_asked: str,
+                 follow_each: bool) -> str:
+    """A laser-line jump said by where the line sat (its plateaus), which spectrum was the odd one, and which were
+    followed (T9.49, 2 Dec: "at point 1 ... 4 spectra on ... corrected (acquire.laser_reference 'correct')" when the
+    first spectrum after a fresh shutter opening was the odd one, the mode asked was 'anchor', and points 1-4 were
+    not followed)."""
+    sat = "; ".join(f"{float(np.median([v for _, v in pl])):+.1f} cm-1 at point(s) {_pts([p for p, _ in pl])}"
+                    for pl in plateaus[:6])
+    msg = ("the laser line jumped ("
+           + ("a laser hop or the spectrometer repositioning: it was moved just before" if smv else
+              "a laser mode hop: the spectrometer did not move")
+           + f"): it sat at {sat}")
+    if len(plateaus) > 1 and len(plateaus[0]) == 1 and plateaus[0][0][0] == 0 and \
+            sum(len(pl) for pl in plateaus[1:]) >= 2:
+        msg += " (the first spectrum, right after the shutter opened, is the odd one)"
+    if ll_mode != "correct":
+        return msg
+    if follow_each or not plateau_report:
+        return msg + f"; every spectrum followed (acquire.laser_reference '{ll_mode_asked}')"
+    fol = [p for pr in plateau_report if pr.get("applied") and abs(float(pr.get("step_cm1") or 0)) > 1e-9
+           for p in pr["points"]]
+    nfol = [p for pr in plateau_report if not pr.get("applied") for p in pr["points"]]
+    res = [pr for pr in plateau_report if pr.get("applied") and pr.get("residual_cm1") is not None
+           and abs(float(pr["residual_cm1"])) > RESIDUAL_MAX_CM1]
+    msg += (f"; followed (acquire.laser_reference '{ll_mode_asked}') at point(s) {_pts(fol)}" if fol else
+            f"; not followed anywhere (acquire.laser_reference '{ll_mode_asked}')")
+    if nfol and fol:
+        msg += f"; not followed at point(s) {_pts(nfol)} (checks.zero_correction.plateaus says why)"
+    for pr in res:
+        msg += (f"; at point(s) {_pts(pr['points'])} the Raman peaks moved {float(pr['raman_moved_cm1']):+.1f} "
+                f"cm-1 against the laser line's {float(pr['step_cm1']):+.1f}: about "
+                f"{abs(float(pr['residual_cm1'])):.1f} cm-1 may remain there")
+    return msg
 
 
 def laser_line_fit(shift, y) -> dict | None:
@@ -951,6 +1000,10 @@ def _analyse_laser_line_tracking(study, per_point, prof, laser, rng, warnings, c
                                    "drift_cm1": round(pl[-1][1] - pl[0][1], 3), "step_cm1": round(d_, 3),
                                    "raman_moved_cm1": None if dpk is None else round(dpk, 3),
                                    "applied": why is None, **({"not_applied_because": why} if why else {}),
+                                   # followed, but the Raman peaks moved otherwise: what may remain (T9.49, 2 Dec:
+                                   # line -5.5, Si -7.3 at a fresh opening's hop)
+                                   **({"residual_cm1": round(dpk - d_, 3)}
+                                      if why is None and dpk is not None and abs(d_) > 1e-9 else {}),
                                    **({"landing": True} if landing else {}),
                                    **({"unconfirmed": True} if why is None and dpk is None else {})})
             if why is None and dpk is None and not landing:
@@ -1266,6 +1319,11 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
         c_ = r.get("laser_line_correction_cm1")
         if c_ is not None and abs(float(c_)) > ZERO_JUMP_CM1:
             why.append(f"the laser line moved {-float(c_):+.1f} cm-1 (a hop)")
+        res_ = next((p_.get("residual_cm1") for p_ in plateau_report if r["point"] in p_.get("points", [])
+                     and p_.get("applied")), None)
+        if res_ is not None and abs(float(res_)) > RESIDUAL_MAX_CM1:
+            why.append(f"followed, but the Raman peaks moved {float(res_):+.1f} cm-1 more than the laser line: about "
+                       "that much may remain")
         w_ = (r.get("laser_line") or {}).get("fwhm_cm1")
         if ref_w and w_ and float(w_) > 1.2 * ref_w and r["point"] not in ll_bad:
             wtxt_ = (f"the laser line is {float(w_) / ref_w:.1f} x as wide as "
@@ -1436,16 +1494,10 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
                     dpk_ = max(dpks_) if dpks_ else None
                     _unfollowed_term(cu_, dr, dpk_)
         if jumps:
-            after_ = checks["laser_line"]["points_after_a_jump"]
             smv = any(h.get("after_spectrometer_move") for h in hop_info)
-            msg = (f"the laser line moved by {', '.join(f'{d:+.1f}' for _, d in jumps[:6])} cm-1 at point(s) "
-                   f"{', '.join(str(p) for p, _ in jumps[:6])} ("
-                   + ("a laser hop or the spectrometer repositioning: it was moved just before; " if smv else
-                      "a laser mode hop: the spectrometer did not move; ")
-                   + f"the Raman peaks moved with it), {len(after_)} spectra on from there: every Raman shift there "
-                   "moves with it")
+            msg = _hop_message(plateaus, plateau_report, smv, ll_mode, ll_mode_asked, follow_each)
             if ll_mode == "correct":
-                warnings.append(msg + "; corrected (acquire.laser_reference 'correct')")
+                warnings.append(msg)
             elif kind == "calibration" and len(per_point) > 1:
                 # the repeats are judged by the calibration itself: relative to a narrow laser line (a landing
                 # moves both), or by their step test (2026-11-25: a -1.9 landing made a 1200 calibration unreliable
