@@ -590,8 +590,10 @@ the policy's limits, from their own computer. The client for users' computers (a
 is not built yet: until then `ls6t client` (Python) does its job, on any computer with ls6t installed.
 
 **At the Raman PC**
-1. Close the network panel if it runs (`ls6t panel --web --network`): the session serves the panel itself, on the
-   same port (8643) and certificate. The firewall rule for that port is needed once, as for the network panel.
+1. Close the network panel if it runs (`ls6t panel --web --network`; a *network panel* shortcut in the Startup folder,
+   `shell:startup`, starts it at login): the session serves the panel itself, on the same port (8643) and
+   certificate. A session started while the panel runs is refused, naming the panel's process. The firewall rule for
+   that port is needed once, as for the network panel.
 2. *Start > ls6t > ls6t session* (or `ls6t session`; `ls6t session --no-window` in a console). It refuses, saying
    why, when the account is not allowed, the policy is missing, or someone else has the Raman (their session or
    their running request: who, and until when).
@@ -619,6 +621,8 @@ session's token, the certificate (to refuse a different one later) and the PC's 
 No code is used. It says whether the PC answers, shows its fingerprint (the same 16 digits as the third part of the
 line in the session window) and shows that a wrong fingerprint is refused before anything is sent. "No ls6t session
 runs there (its network panel answered)": the network panel holds port 8643; close it and start the session again.
+"The session has probably ended … pair again": the PC no longer answers (an ended session closes its port); start a
+new session and pair with its line.
 Each client keeps one pairing: two chats in the same app share it (a second client needs its own `LS6T_CLIENT_DIR`).
 
 **What the session allows**: the user-mode tools (study_format, validate_studies, run_studies, the flat measure,

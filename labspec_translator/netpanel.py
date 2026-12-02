@@ -31,6 +31,7 @@ Windows: the firewall must allow the port once (as administrator):
 from __future__ import annotations
 
 import datetime as _dt
+import errno
 import hashlib
 import hmac
 import ipaddress
@@ -64,6 +65,9 @@ FIREWALL_RULE = "ls6t panel (network)"
 START_HINT = ("On the Raman PC: Start menu > ls6t > 'ls6t panel (network)', or in a console: ls6t panel --web "
               "--network")
 
+NO_SESSION_MCP = json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": (
+    "no ls6t session runs on this PC: its network panel answered. Start 'ls6t session' at the Raman (close the "
+    "network panel first: they share the port)")}}).encode("utf-8")
 USED_PAGE = ("<!doctype html><html lang=en><meta charset=utf-8><title>ls6t panel</title>"
              "<body style='font:16px system-ui,sans-serif;margin:40px'>"
              "<p>This link was used already or has expired: ask Claude for panel access again.</p></body></html>")
@@ -380,6 +384,26 @@ def running() -> dict | None:
     return w
 
 
+def port_in_use(port: int, force: bool = False) -> str | None:
+    """Why the panel or a session cannot take this port (something already listens on it), or None."""
+    if not port:
+        return None
+    if not force:
+        try:
+            with socket.create_connection(("127.0.0.1", int(port)), timeout=1.0):
+                pass
+        except OSError:
+            return None
+    w = read_json(web_json())
+    who = "another program"
+    if isinstance(w, dict) and int(w.get("port") or 0) == int(port) and pid_alive(w.get("pid")) is not False:
+        who = (f"{'an ls6t session' if w.get('kind') == 'session' else 'the ls6t network panel'} "
+               f"(pid {w.get('pid')})")
+    return (f"port {port} is in use by {who}: close it first, then start this again. A session includes the network "
+            "panel, so the two cannot run together (a 'network panel' shortcut in the Startup folder starts the panel "
+            "at login)")
+
+
 def access(now: float | None = None) -> dict:
     """What panel_access returns: a one-time link to the running network panel, with its certificate fingerprint."""
     w = running()
@@ -414,6 +438,14 @@ class NetPanelServer(ThreadingHTTPServer):
     """HTTPS on all interfaces; the TLS handshake happens in each request's thread (a slow client cannot block
     the others)."""
     daemon_threads = True
+    # Windows: SO_REUSEADDR lets a second program listen on a port already in use, and the first keeps the
+    # connections (2026-12-02: a network panel started at login took a session's pairing calls). Exclusive there.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, source, port: int = DEFAULT_PORT, link_host: str | None = None, bind: str = "0.0.0.0",
                  write_state: bool = True, mcp=None):
@@ -431,7 +463,16 @@ class NetPanelServer(ThreadingHTTPServer):
                                             + list(self.tls.get("ips") or []) + extra) if x}
         self.link_host = link_host or self.nm.get("primary_ip") or self.nm["fqdn"] or "127.0.0.1"
         self._write_state = write_state
-        super().__init__((bind, int(port)), _NetHandler)
+        busy = port_in_use(int(port))
+        if busy:
+            raise OSError(busy)
+        try:
+            super().__init__((bind, int(port)), _NetHandler)
+        except OSError as exc:
+            if getattr(exc, "errno", None) in (errno.EADDRINUSE, 10048, 10013) or \
+                    getattr(exc, "winerror", None) in (10048, 10013):
+                raise OSError(port_in_use(int(port), force=True)) from exc
+            raise
         if write_state:
             write_json(web_json(), self.state_info())
 
@@ -454,7 +495,8 @@ class NetPanelServer(ThreadingHTTPServer):
     def state_info(self) -> dict:
         return {"url": self.url, "port": self.port, "fingerprint": self.tls["fingerprint"], "pid": os.getpid(),
                 "host": socket.gethostname(), "other_urls": self.other_urls(), "own_certificate": self.tls["own"],
-                "certificate": self.tls["cert"], "started": time.time(), "version": __version__}
+                "certificate": self.tls["cert"], "started": time.time(), "version": __version__,
+                "kind": "session" if self.mcp is not None else "panel"}
 
     # sessions: only their SHA-256 kept, in memory (a restart ends them)
     def new_session(self) -> str:
@@ -612,6 +654,9 @@ class _NetHandler(BaseHTTPRequestHandler):
         except (ValueError, OSError):
             self.close_connection = True
             return self._json(400, {"ok": False, "error": "a JSON body"})
+        if p == "/mcp" and self.server.mcp is None:
+            # the network panel alone: say so to a session client (2026-12-02: it got the panel's 401)
+            return self._send(404, NO_SESSION_MCP, "application/json")
         if p == "/mcp" and self.server.mcp is not None:
             # the facility session's MCP server (Streamable HTTP, JSON responses): its own auth (a bearer token
             # from pairing; never the panel's cookie)

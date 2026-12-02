@@ -34,7 +34,8 @@ from pathlib import Path
 from . import __version__
 
 PROTOCOL = "2025-06-18"
-TIMEOUT_S = 70.0
+TIMEOUT_S = 70.0            # a call, once connected (the PC's tools wait up to 40 s)
+CONNECT_S = 10.0            # the connection itself (an ended session's port is silent: the firewall drops it)
 INSTRUCTIONS = """ls6t client for a shared Raman (HORIBA XploRA). To start, the person runs 'ls6t session' at the
 Raman PC; its window shows a line: the PC's address, a one-time code and fingerprint digits. Call pair with those
 three exactly as the person typed them; never guess, reuse or invent a code. If pairing fails, check_connection
@@ -114,6 +115,8 @@ def _err_text(body) -> str:
 
 def _refusal(address: str, status: int, body) -> str:
     why = _err_text(body)
+    if why.startswith("no ls6t session runs"):             # the network panel of 2026.12.02.2 on, alone on the port
+        return f"{address}: {why}"
     if status == 401 and why.startswith("no session"):
         return (f"{address} answered, but no ls6t session runs there (its network panel answered): start "
                 "'ls6t session' at the Raman (close the network panel first: they share the port)")
@@ -168,8 +171,9 @@ class Client:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE             # self-signed: the fingerprint is the check (pinned below)
         try:
-            c = http.client.HTTPSConnection(host, port, context=ctx, timeout=timeout)
+            c = http.client.HTTPSConnection(host, port, context=ctx, timeout=min(CONNECT_S, timeout))
             c.connect()
+            c.sock.settimeout(timeout)
         except (OSError, ssl.SSLError) as exc:
             raise Unreachable(f"cannot reach the Raman PC at {address}: on campus or VPN? Is 'ls6t session' "
                               f"running there? ({exc})") from exc
@@ -299,7 +303,14 @@ class Client:
         try:
             st, body = self._rpc(self.state["address"], "tools/call", {"name": name, "arguments": args},
                                  self.state["token"])
-        except (Unreachable, Mismatch) as exc:
+        except Unreachable as exc:
+            # paired, and the PC is silent: most often the session ended, which closes its port (T9.46, 2 Dec:
+            # "on campus or VPN?" after the admin ended it, and only after a full timeout)
+            return _text({"ok": False, "error": (
+                f"the Raman PC at {self.state['address']} does not answer: the session has probably ended (at the "
+                "Raman, or from the admin page): pair again with the line from a new session. If no session was "
+                f"ended: on campus or VPN? ({exc})")}, True)
+        except Mismatch as exc:
             return _text({"ok": False, "error": str(exc)}, True)
         if st == 401:
             why, addr = _err_text(body), self.state.get("address") or "the PC"

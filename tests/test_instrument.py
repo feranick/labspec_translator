@@ -1338,6 +1338,21 @@ def test_horiba_qc_reports_and_ics_responses(tmp_path, monkeypatch):
                             "setup": {"laser_nm": 637.75, "grating": 1200, "filter": "10%"},
                             "acquire": {"range_cm1": [40, 1000], "exposure_s": 1}}})["s"]
     assert any("below the measured cut-off (58.7" in w for w in v["warnings"])
+    # one window centred on a line above the cut-off: what the detector also covers below it is not warned about
+    # (T9.45, 2 Dec: two warnings on every Si spectrum); a requested peak below the cut-off still is
+    sp_ = {"kind": "spectrum", "sample": {"name": "x"}, "setup": {"laser_nm": 637.75, "grating": 1200, "filter": "10%"},
+           "acquire": {"center_cm1": 300, "exposure_s": 1},
+           "process": {"peaks": [{"name": "Si", "near_cm1": 520.7}]}}
+    v_ = api.validate({"s": sp_})["s"]
+    w_ = v_["warnings"]
+    assert not any("cut-off" in w or "below 0 cm-1" in w for w in w_), w_
+    sp_["process"]["peaks"].append({"name": "low", "near_cm1": 30})
+    w_ = api.validate({"s": sp_})["s"]["warnings"]
+    assert any("below the measured cut-off (58.7" in w for w in w_), w_
+    sp_["process"]["peaks"].pop()
+    sp_["acquire"] = {"range_cm1": [-100, 700], "exposure_s": 1}       # a range asked for: still warned
+    w_ = api.validate({"s": sp_})["s"]["warnings"]
+    assert any("below the measured cut-off (58.7" in w for w in w_), w_
     # ICS responses in LabSpec's folder
     acq = tmp_path / "LabSpec" / "Parameters" / "ACQUISITION"
     (acq / "Responses").mkdir(parents=True)

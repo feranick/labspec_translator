@@ -231,7 +231,10 @@ def _t_references() -> dict:
 
 def _t_get_file(path: str, max_mb: float = 20) -> dict:
     """A file of this account's requests (spectrum, map data), as base64."""
-    return api.read_file(path, max_mb)
+    try:
+        return api.read_file(path, max_mb)
+    except (ValueError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def _t_get_image(path: str):
@@ -343,10 +346,10 @@ class Session:
                 self.server = NP.NetPanelServer(self.source, port, link_host or line_host(self.nm), mcp=self)
             except OSError as exc:
                 self.source.close()
-                w = read_json(NP.web_json()) or {}
-                raise Refused(f"port {port} is in use ({exc})" + (
-                    f": the network panel (process {w.get('pid')}) serves it; close it, the session serves the "
-                    "panel itself" if w.get("pid") else "")) from exc
+                msg = str(exc)
+                if "in use" not in msg:
+                    msg = NP.port_in_use(int(port), force=True) or f"port {port}: {exc}"
+                raise Refused(msg) from exc
             threading.Thread(target=self.server.serve_forever, daemon=True).start()
         FA.SESSION = self
         self._write()

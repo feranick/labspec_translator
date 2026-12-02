@@ -410,7 +410,10 @@ def panel_access() -> dict:
 @server.tool()
 def get_file(path: str, max_mb: float = 20) -> dict:
     """A file written by a request (spectrum, map data, LabSpec file, discovery dump) as base64."""
-    return api.read_file(path, max_mb)
+    try:
+        return api.read_file(path, max_mb)
+    except (ValueError, OSError) as exc:          # a refusal said plainly, not as an exception
+        return {"ok": False, "error": str(exc)}
 
 
 @server.tool()

@@ -69,6 +69,14 @@ def test_init_and_modes(fac, monkeypatch):
     _as_user(monkeypatch)
     st = api.tool_status()["facility"]
     assert st["mode"] == "user" and st["allowed"] is False
+    # no entry for the account: said (T9.45, 2 Dec)
+    assert "no entry for" in st["policy_entry"] and "not allowed" in st["policy_entry"], st
+    _as_user(monkeypatch, allowed=True, kinds=["spectrum"])
+    assert "policy_entry" not in api.tool_status()["facility"]
+    # an admin's status says the instrument's own limits and all kinds apply (T9.46)
+    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    st = api.tool_status()["facility"]
+    assert st["mode"] == "admin" and st["kinds"] == "all" and "instrument's own" in st["limits"], st
 
 
 def test_effective_limits_are_the_lowest(fac):
@@ -114,13 +122,27 @@ def test_user_refusals(fac, monkeypatch):
     _as_user(monkeypatch, allowed=True, kinds=["spectrum"], limits={"laser_power_pct_max": 5},
              request_hours_max=0.01)
     v = api.validate({"s": _spectrum("10%")})["s"]
-    assert not v["ok"] and any("max_filter_pct" in e and "facility limits" in e for e in v["errors"]), v["errors"]
+    caps = [e for e in v["errors"] if "setup.filter" in e]
+    # one error, the facility's cap, no profile keys (T9.45, 2 Dec: two errors naming limits./lasers. keys)
+    assert len(caps) == 1 and "the facility's power cap for" in caps[0] and "(5%)" in caps[0], v["errors"]
+    assert not any("max_filter_pct" in e for e in v["errors"]) and "ask the instrument's admin" in caps[0]
+    v = api.validate({"s": _spectrum("1%", exposure_s=5000)})["s"]
+    assert any("the longest exposure allowed for" in e for e in v["errors"]), v["errors"]
+    assert not any("limits.max_exposure_s" in e for e in v["errors"])
     v = api.validate({"s": _spectrum("1%"), "m": _spectrum("1%", kind="map")})
     assert not v["m"]["ok"] and "kind 'map' is not allowed" in v["m"]["errors"][0]
     _as_user(monkeypatch, allowed=True, kinds=["spectrum"], limits={"laser_power_pct_max": 5},
              request_hours_max=0.001)
     v = api.validate({"s": _spectrum("1%", accumulations=20, exposure_s=5)})["s"]
     assert not v["ok"] and any("longest request" in e for e in v["errors"]), v["errors"]
+    # said once, as the policy's: not again as a "ceiling ... LS6T_MAX_MINUTES" (T9.45, 2 Dec)
+    assert sum("longest request" in e for e in v["errors"]) == 1 and \
+        not any("LS6T_MAX_MINUTES" in e or "ceiling" in e for e in v["errors"]), v["errors"]
+    # a file outside the account's runs: refused in words, the folder once (T9.45, 2 Dec)
+    with pytest.raises(ValueError) as ei:
+        api.read_file(str(FA.policy_path()))
+    m = str(ei.value)
+    assert "outside your own runs" in m and m.count(str(config.out_dir().resolve())) == 1, m
     # the profile cannot be changed by a user (only its admin)
     r = api.profile_set("limits.max_points", "5")
     assert not r["ok"] and "admin" in r["error"]

@@ -842,16 +842,24 @@ def _validate_range_and_estimate(study: dict, kind: str, prof: dict, errors: lis
         if lo_nm and float(rng.get("from_nm") or 1e9) < lo_nm:
             errors.append(f"grating {(study.get('setup') or {}).get('grating')} starts at {lo_nm:g} nm (profile "
                           f"min_nm): the range from {float(rng['from_nm']):.0f} nm is below it")
-        if rng.get("from_cm1") is not None and rng["from_cm1"] < 0 and kind != "cutoff":
+        # one window centred on a line (acquire.center_cm1): what the detector covers below the cut-off is not
+        # what was asked for, unless a requested peak lies there (T9.45, 2 Dec: two warnings on every Si spectrum)
+        centred_ = bool(rng.get("single")) and (study.get("acquire") or {}).get("center_cm1") is not None
+        near_ = [float(p_["near_cm1"]) for p_ in ((study.get("process") or {}).get("peaks") or [])
+                 if isinstance(p_, dict) and _num(p_.get("near_cm1"))]
+
+        def _low_unasked(th: float) -> bool:
+            return centred_ and all(x >= th for x in near_)
+        if rng.get("from_cm1") is not None and rng["from_cm1"] < 0 and kind != "cutoff" and not _low_unasked(0.0):
             warnings.append("acquire range starts below 0 cm-1 (anti-Stokes or the laser line): check the edge "
                             "filter allows it")
         if rng.get("from_cm1") is not None and kind != "cutoff":
             from . import perf
             cut = perf.cutoff_for(laser, (study.get("setup") or {}).get("grating"))
-            if cut is not None and rng["from_cm1"] < cut:
+            if cut is not None and rng["from_cm1"] < cut and not _low_unasked(cut):
                 warnings.append(f"the range starts at {rng['from_cm1']:g} cm-1, below the measured cut-off "
                                 f"({cut:g} cm-1 for this laser and grating): the edge filter blocks part of it")
-            elif cut is None and 0 <= rng["from_cm1"] < 100:
+            elif cut is None and 0 <= rng["from_cm1"] < 100 and not _low_unasked(100.0):
                 warnings.append(f"the range starts at {rng['from_cm1']:g} cm-1: an edge filter usually blocks below "
                                 "about 50-100 cm-1, and this laser's cut-off is not measured yet (a 'cutoff' study "
                                 "measures it)")

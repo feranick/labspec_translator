@@ -1311,9 +1311,13 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
                         "the laser line jumped or broadened"
                         + ("; positions there may be off by about a cm-1 even after following it" if followed else
                            " (not followed): see checks.zero.correction_used.expected_uncertainty_cm1"))
-        if len(uncertain) > max(1, len(per_point) // 10):
-            unreliable.append(f"zero uncertain at {len(uncertain)} of {len(per_point)} spectra (the laser line jumped "
-                              "or broadened: checks.zero_correction.uncertain_points)")
+        n_used = len([r for r in per_point if r["point"] not in excluded]) or len(per_point)
+        # every spectrum uncertain counts too: a single spectrum could never pass "more than one and a tenth"
+        # (T9.46, 2 Dec: one Si spectrum with zero_uncertain reported reliable at +-1.03)
+        if len(uncertain) > max(1, n_used // 10) or len(uncertain) >= n_used:
+            unreliable.append(f"zero uncertain at {len(uncertain)} of {n_used} spectra (the laser line jumped "
+                              "or broadened: checks.zero_correction.uncertain_points); positions may be off by about "
+                              "a cm-1: calibrate again")
     miss = [r["point"] for r in per_point if not (r.get("laser_line") or {}).get("ok") and r["point"] not in excluded]
     if ll_mode == "correct" and miss and not (anchor and not study.get("acquire", {}).get("laser_reference")):
         # (2026-11-24: 'no laser line was found in spectra :' with an empty list, when every spectrum after the

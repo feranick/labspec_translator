@@ -267,3 +267,23 @@ def test_a_browser_opens_the_link_and_lands_on_the_panel(net):
         browser.close()
     finally:
         pw.stop()
+
+
+def test_the_port_is_one_programs_and_mcp_without_a_session_says_so(net):
+    """2026-12-02 (T9.46): a network panel started at login kept port 8643 while a session also listened on it
+    (Windows' SO_REUSEADDR), and took the session client's pairing calls as its own 401. A second server on a port in
+    use is refused, naming who has it; the panel alone answers /mcp in words."""
+    src = PN.LocalSource(interval=0.2)
+    try:
+        with pytest.raises(OSError) as ei:
+            NP.NetPanelServer(src, net.port)
+    finally:
+        src.close()
+    m = str(ei.value)
+    assert f"port {net.port} is in use by the ls6t network panel (pid {os.getpid()})" in m and "close it first" in m, m
+    assert NP.port_in_use(0) is None
+    r, body = _https(net, "POST", "/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    msg = json.loads(body)["error"]["message"]
+    assert r.status == 404 and msg.startswith("no ls6t session runs on this PC"), (r.status, body)
+    from labspec_translator import client as CL
+    assert "no ls6t session runs on this PC" in CL._refusal("pc:8643", 404, json.loads(body))

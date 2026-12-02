@@ -1043,6 +1043,9 @@ def test_laser_line_and_stored_correction_do_not_count_the_zero_twice():
     # a hop over 3 cm-1 was followed, but the zero there is flagged uncertain (2026-11-24: about 1 cm-1 left)
     assert zc["uncertain_points"] == [0] and "a hop" in s["spectra"][0]["zero_uncertain"]
     assert any("zero uncertain" in w for w in s["warnings"])
+    # the only spectrum uncertain: not reliable (T9.46, 2 Dec: one Si spectrum reported reliable at +-1.03)
+    assert not s["reliable"] and any("zero uncertain at 1 of 1" in u for u in s["unreliable_because"]), \
+        s["unreliable_because"]
     # report mode (asked: with a laser line in the correction the default is 'anchor', 2026.11.25.13): the stored
     # correction only
     st = run_inline({"s": dict(sp, acquire=dict(acq, laser_reference="report"))})
@@ -1176,6 +1179,10 @@ def test_hold_open_wait_native_map_hold_read_back_and_reopened_hold(tmp_path):
     st = run_inline({"a": one, "b": one})
     a, b = st["studies"]["a"]["shutter_hold"], st["studies"]["b"]["shutter_hold"]
     assert a["open_wait_s"] == 3.5 and b["continued_from_previous_study"] and sim.hold_open_waits == 1
+    # the reason is the wait that ran (T9.45, 2 Dec: "none for a spectrum" next to a 40 s wait)
+    why = st["studies"]["a"]["settle"]["why"]
+    assert why.startswith("the shutter opened afresh") and f"lasers.{lk}.hold_open_s" in why, why
+    assert "after selection" in why
     # native map: the hold read back from LabSpec after the map
     nat = {"kind": "map", "sample": {"name": "x"}, "setup": SETUP,
            "acquire": {"center_cm1": 520, "exposure_s": 0.2, "shutter": "hold"},
@@ -2936,7 +2943,7 @@ def test_laser_go_ahead_optional_with_an_interlocked_enclosure():
     sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
           "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}
     s = run_inline({"s": sp})["studies"]["s"]
-    assert "go_ahead" not in s["checks"]                                   # asked (the default)
+    assert s["checks"]["go_ahead"]["answer"] == "yes" and s["checks"]["go_ahead"]["answered_in"]   # asked (default)
     assert api.profile_set("safety.interlocked_enclosure", "true")["ok"]
     assert api.profile_set("safety.laser_go_ahead", "false")["ok"]
     r = run_inline({"s": sp})

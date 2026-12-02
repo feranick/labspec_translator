@@ -185,6 +185,25 @@ def settle_reason(prof: dict, laser, kind, changed_now: bool) -> tuple:
                  "no laser change in this request, and no selection by ls6t on record (selected by hand in LabSpec?)")
 
 
+def hold_open_reason(prof: dict, laser, kind, seconds: float) -> str:
+    """Why the shutter, opened afresh, was held this long before the first spectrum (plan.hold_open_s)."""
+    lk = plan.laser_key(prof, laser) if laser is not None else None
+    L = (prof.get("lasers") or {}).get(lk) or {} if lk else {}
+    name = f"{float(laser):g} nm" if laser is not None else "the laser"
+    if kind == "calibration" and L.get("calibration_open_s") is not None:
+        src = f"lasers.{lk}.calibration_open_s"
+    elif L.get("hold_open_s") is not None:
+        src = f"lasers.{lk}.hold_open_s"
+    elif L.get("mode_hops") or L.get("unstable_multi"):
+        src = (f"the default for a laser marked {'mode_hops' if L.get('mode_hops') else 'unstable_multi'}; "
+               f"lasers.{lk}.hold_open_s changes it")
+    else:
+        return (f"the shutter opened afresh: {seconds:g} s for {name} to settle before the first spectrum "
+                f"(lasers.{lk}.settle_s)")
+    return (f"the shutter opened afresh: {name} drifts for a while after opening, so ls6t waits {seconds:g} s with "
+            f"the shutter open before the first spectrum ({src})")
+
+
 def _warmup(ctx: Ctx, acq: dict, sd: Path, seconds: float) -> dict:
     params = dict(acq, exposure_s=seconds, accumulations=1, out=str(sd / "spectra" / "warmup.txt"),
                   sample="ls6t laser warm-up (discarded)")
@@ -502,6 +521,10 @@ class Ctx:
         w_sel, why_ = settle_reason(self.prof, self.optics[0] if self.optics else None,
                                     getattr(self, "settle_kind", None) or getattr(self, "study_kind", None),
                                     getattr(self, "laser_changed_now", False))
+        if w_open > 0 and w_open >= w_sel:
+            # the wait that ran is the hold's (T9.45, 2 Dec: "none for a spectrum" next to 40 s with the shutter open)
+            why_ = hold_open_reason(self.prof, self.optics[0] if self.optics else None,
+                                    getattr(self, "study_kind", None), w_open) + f"; after selection: {why_}"
         w = max(w, w_sel)
         self.settle_info = {"settle_waited_s": round(w, 1), "after_selection_s": round(w_sel, 1),
                             "hold_open_s": round(w_open, 1), "why": why_, "how": "the shutter held open"}
@@ -1168,12 +1191,19 @@ def _setup(name: str, study: dict, ctx: Ctx, warnings: list, unreliable: list, c
                  if prof.get("manual_objective", True) else f" Objective {after.get('objective')}.")
         what = (f"ls6t is about to expose '{study.get('sample', {}).get('name', name)}' ({kind}, {n_points} "
                 f"point(s)) with laser {laser:g} nm, filter {after.get('filter')}.{obj_q} Continue?")
+        t_q = time.time()
         r = ctx.call("confirm", timeout_s=3600, text=what)
         if r.get("answer") != "yes":
             raise Stop("the operator declined" + (f" (answered in {r['answered_in']})" if r.get("answered_in")
                                                   else " in LabSpec"), "operator")
         ctx.confirmed = True
         ctx.objective_by_operator = after.get("objective")
+        # where the go-ahead came from, in the result (T9.46, 2 Dec: only runner.log said)
+        ctx.go_ahead = {"answer": "yes", "answered_in": r.get("answered_in") or "LabSpec",
+                        "waited_s": round(time.time() - t_q, 1), "study": name}
+        checks["go_ahead"] = dict(ctx.go_ahead)
+    elif confirm and not skip_go and getattr(ctx, "go_ahead", None):
+        checks["go_ahead"] = dict(ctx.go_ahead, note="given once for this request")
     # the objective is LabSpec's record: on a manual turret only the operator can tell which lens is in place
     if prof.get("manual_objective", True):
         by_op = getattr(ctx, "objective_by_operator", None) == after.get("objective")

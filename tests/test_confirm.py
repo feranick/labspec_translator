@@ -102,6 +102,9 @@ def test_a_run_goes_ahead_with_the_chats_yes():
     assert s["reliable"] and s.get("ok", True), s.get("unreliable_because")
     log_ = (Path(res["request"]) / "runner.log").read_text()
     assert "-> confirm" in log_
+    # where the go-ahead was answered, in the result itself (T9.46, 2 Dec: only runner.log said)
+    ga = s["checks"]["go_ahead"]
+    assert ga["answer"] == "yes" and ga["answered_in"] == "the chat" and ga["waited_s"] >= 0, ga
 
 
 def test_the_confirm_tool_is_offered():
@@ -127,3 +130,4 @@ def test_the_flat_tool_returns_the_question_at_once():
     assert api.confirm(r["request"], "yes", a["question_id"])["ok"]
     done = api.status(r["request"], wait_s=90)
     assert done["state"] == "done", done.get("why")
+    assert api._summary(done)["studies"]["spectrum"]["go_ahead_answered_in"] == "the chat"

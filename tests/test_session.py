@@ -392,3 +392,31 @@ def test_a_refusal_says_why():
     assert CL._refusal("pc:8643", 403, {"error": {"code": 1, "message": "forbidden"}}) == \
         "pc:8643 refused (HTTP 403): forbidden"
     assert CL._refusal("pc:8643", 500, {}) == "unexpected answer from pc:8643 (HTTP 500)"
+
+
+def test_a_silent_pc_after_pairing_says_pair_again(tmp_path, monkeypatch):
+    """An ended session closes its port and the PC's firewall stays silent: with a token held, the client says the
+    session has probably ended and to pair again, after a short connection timeout (T9.46, 2 Dec: "on campus or
+    VPN?" after a full timeout)."""
+    from labspec_translator import client as CL
+    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
+    assert CL.CONNECT_S <= 10
+    cl = CL.Client()
+    cl.state = {"address": "127.0.0.1:1", "token": "t"}
+    r = json.loads(cl.call("jobs", {})["content"][0]["text"])
+    assert "the session has probably ended" in r["error"] and "pair again" in r["error"], r
+    assert cl.paired()                                  # kept: a network blip must not unpair the chat
+
+
+def test_a_session_refuses_a_port_in_use(fac, monkeypatch):
+    """A session does not start on a port something else listens on: it says who has it (T9.46, 2 Dec)."""
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    try:
+        with pytest.raises(SS.Refused) as ei:
+            SS.Session(s.getsockname()[1])
+    finally:
+        s.close()
+    assert "is in use by another program" in str(ei.value) and "close it first" in str(ei.value)

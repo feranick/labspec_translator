@@ -90,6 +90,15 @@ def tool_status() -> dict:
                     eff = facility.effective(pol, acc["user"])
                     acc["allowed"], acc["kinds"] = eff.get("allowed"), eff.get("kinds")
                     acc["limits"], acc["unsupervised"] = eff.get("limits"), eff.get("unsupervised")
+                    if not eff.get("listed"):
+                        # (T9.45, 2 Dec: allowed false and the defaults' limits, with no word why)
+                        acc["policy_entry"] = (f"no entry for {acc['user']} in the policy: the policy's defaults "
+                                               f"apply{'' if eff.get('allowed') else ' (not allowed)'}; "
+                                               f"{facility.NOT_ADMIN}")
+            elif acc["mode"] == "admin":
+                # (T9.46, 2 Dec: an admin's status gave no kinds or limits)
+                acc["limits"] = "the instrument's own (the profile's limits); the policy's do not apply to an admin"
+                acc["kinds"] = "all"
             out["facility"] = acc
     except Exception as exc:  # noqa: BLE001 - only reported
         out["facility"] = {"error": f"{type(exc).__name__}: {exc}"}
@@ -172,14 +181,51 @@ def _validate(studies: dict) -> tuple[dict, dict]:
         over = [f"facility policy: the request takes about {total:.0f} min, above the longest request allowed for "
                 f"{fr['user']} ({hours:g} h): split it, or {facility.NOT_ADMIN}"]
     for name, r in v.items():
-        # a limit the policy lowered: said, so the LLM does not look for the profile's value
-        r["errors"] = [e + f" (with {fr['user']}'s facility limits: study_format status.facility.limits)"
-                       if ("limits." in e or "max_filter_pct" in e) else e for e in (r.get("errors") or [])]
+        # a limit the policy set, said as the facility's limit for this account, once (T9.45, 2 Dec: the power cap
+        # came as two errors naming profile keys, the request time as a "ceiling ... LS6T_MAX_MINUTES" as well)
+        r["errors"] = _user_errors(r.get("errors") or [], fr["user"], bool(over))
         extra = fr["errors"] + fr["study_errors"].get(name, []) + over
         if extra:
             r["errors"] = extra + list(r.get("errors") or [])
             r["ok"] = False
     return v, fr
+
+
+_FILTER_CAP = re.compile(r"^setup\.filter (.+?) \(([\d.]+)%\) is above "
+                         r"(limits\.max_filter_pct|lasers\.\S+\.max_filter_pct|limits\.sensitive_max_filter_pct) = "
+                         r"([\d.]+)%")
+_LIMIT_KEY = re.compile(r"\blimits\.(max_exposure_s|max_accumulations|max_points)\b")
+_LIMIT_WORDS = {"max_exposure_s": "longest exposure", "max_accumulations": "most accumulations",
+                "max_points": "most points in a study"}
+
+
+def _user_errors(errors: list, user: str, over_request: bool) -> list:
+    """A facility user's validation errors in the policy's words: the power cap once, as the facility's; the
+    request's time only as the policy's longest request; other lowered limits named as this account's."""
+    out, caps = [], {}
+    for e in errors:
+        m = _FILTER_CAP.match(e)
+        if m:
+            filt, pct, what, cap = m.groups()
+            if what.endswith("sensitive_max_filter_pct"):
+                caps.setdefault(("s", cap), f"setup.filter {filt} ({pct}%) is above {cap}% for a sample marked "
+                                            f"sensitive (the facility's cap for {user}): choose a stronger "
+                                            f"attenuation, or {facility.NOT_ADMIN}")
+            else:
+                caps.setdefault(("p", cap), f"setup.filter {filt} ({pct}%) is above the facility's power cap for "
+                                            f"{user} ({cap}%): choose a stronger attenuation, or {facility.NOT_ADMIN}")
+            continue
+        if e.startswith("estimated ") and "LS6T_MAX_MINUTES" in e:
+            if over_request:
+                continue                                # said once, as the policy's longest request
+            e = e.split(": above the ceiling", 1)[0] + (f": above the longest request allowed for {user}: fewer "
+                                                        f"points, shorter exposures, or {facility.NOT_ADMIN}")
+        k = _LIMIT_KEY.search(e)
+        if k:
+            e = _LIMIT_KEY.sub(f"the {_LIMIT_WORDS[k.group(1)]} allowed for {user}", e) + \
+                " (study_format status.facility.limits)"
+        out.append(e)
+    return list(caps.values()) + out
 
 
 def validate(studies: dict) -> dict:
@@ -383,6 +429,9 @@ def _summary(st: dict) -> dict:
         cu_ = ((r.get("checks") or {}).get("zero") or {}).get("correction_used") or {}
         if cu_.get("expected_uncertainty_cm1") is not None:
             s["expected_uncertainty_cm1"] = cu_["expected_uncertainty_cm1"]
+        ga_ = (r.get("checks") or {}).get("go_ahead")
+        if isinstance(ga_, dict) and ga_.get("answered_in"):
+            s["go_ahead_answered_in"] = ga_["answered_in"]
         cal = r.get("calibration") or {}
         if cal:
             s["calibration"] = {k: cal.get(k) for k in ("offset_cm1", "pass", "trusted", "outcome", "stored_as",
@@ -2770,10 +2819,14 @@ def install_bridge(dest: Path | None = None) -> dict:
 def read_file(path: str, max_mb: float = 20) -> dict:
     p = Path(path).expanduser().resolve()
     allowed = [config.out_dir().resolve(), config.home().resolve()]
-    if facility.access()["mode"] == "user":
-        allowed = [allowed[0], allowed[0]]      # a facility user: its own requests only, not the shared folder
+    user = facility.access()["mode"] == "user"
+    if user:
+        allowed = allowed[:1]                   # a facility user: its own requests only, not the shared folder
     if not any(a == p or a in p.parents for a in allowed):
-        raise ValueError(f"{path}: only files under {allowed[0]} or {allowed[1]}")
+        # (T9.45, 2 Dec: a raw ValueError naming the same folder twice, without saying why)
+        raise ValueError(f"not readable: {path} is outside your own runs ({allowed[0]}); a facility user reads only "
+                         "files of their own requests" if user else
+                         f"not readable: {path} is outside ls6t's folders ({allowed[0]} or {allowed[1]})")
     size = p.stat().st_size
     if size > max_mb * 1e6:
         raise ValueError(f"{path}: {size / 1e6:.1f} MB is above max_mb={max_mb}")
