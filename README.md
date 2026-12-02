@@ -44,6 +44,7 @@ detectors. See `planning.md`.
 **Contents:**
 
 - [Installation](#installation) (the steps: [INSTALL.md](INSTALL.md))
+- A shared Raman: [ADMIN_GUIDE.md](ADMIN_GUIDE.md) (set-up and the admin page) and [USER_GUIDE.md](USER_GUIDE.md) (a session from your chat)
 - [First session at the instrument](#first-session-at-the-instrument)
 - [Use](#use)
 - [A study](#a-study)
@@ -650,7 +651,7 @@ install the scripts again with the same settings.
 
 ```
 labspec_translator/
-  README.md  INSTALL.md  FUNCTIONALITY.md  TESTING.md  PROMPTS.md  CHANGELOG.md  planning.md  planning_log.md  pyproject.toml
+  README.md  INSTALL.md  ADMIN_GUIDE.md  USER_GUIDE.md  FUNCTIONALITY.md  TESTING.md  PROMPTS.md  CHANGELOG.md  planning.md  planning_log.md  pyproject.toml
   examples/studies.json          thirteen studies covering the scope
   labspec_translator/            the package (config, profile, format, plan, bridge, runner, spectra, render, spot,
                                  xcal, background, store, video, sim, bench, api, cli, mcp_server, typelib, winsetup;

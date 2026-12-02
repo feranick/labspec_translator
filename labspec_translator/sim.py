@@ -1272,7 +1272,16 @@ class SimLabSpec:
                 self._ll_first_n = n_ + 1
                 if n_ == 0:
                     ll0 += float(ff.read_text().strip() or -3.0)
-            rate = rate + 3000.0 * np.exp(-0.5 * ((1e7 / las - 1e7 / nm_true - ll0) / 2.0) ** 2)
+            sig_ = 2.0
+            fw = self.dir / "sim_laser_line_width"
+            if fw.exists():
+                # the line's width alone, one sigma (cm-1) per acquisition in turn, the Raman lines unchanged (T9.51:
+                # a line 1.3-1.7 x as wide at some spectra of a series while Si agreed)
+                vals_ = [float(v) for v in fw.read_text().split(",") if v.strip()]
+                k_ = getattr(self, "_ll_width_n", 0)
+                self._ll_width_n = k_ + 1
+                sig_ = vals_[k_ % len(vals_)] if vals_ else 2.0
+            rate = rate + 3000.0 * (2.0 / sig_) * np.exp(-0.5 * ((1e7 / las - 1e7 / nm_true - ll0) / sig_) ** 2)
         if exp <= 0:   # auto exposure: reach the target at the peak, within [min, max]
             target = float(p.get("ae_target", 30000))
             peak = float(rate.max()) or 1.0

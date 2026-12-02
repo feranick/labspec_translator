@@ -1311,8 +1311,10 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
 
     lls = [(r["point"], r["laser_line"]["position_cm1"]) for r in per_point
            if (r.get("laser_line") or {}).get("ok") and r["point"] not in excluded and r["point"] not in ll_bad]
-    if ll_bad:
+    if ll_bad or any((r_.get("laser_line") or {}).get("ok") for r_ in per_point):
+        # always there when the laser line was fitted: {} says no fit was set aside (T9.51)
         checks["laser_line_bad_fits"] = {str(p_): w_ for p_, w_ in list(ll_bad.items())[:50]}
+    if ll_bad:
         # where those lines were fitted, kept apart from the trusted positions (T9.50: only one point listed)
         checks["laser_line_bad_fit_positions_cm1"] = {
             str(r["point"]): round(float(r["laser_line"]["position_cm1"]), 3) for r in per_point
@@ -1343,7 +1345,10 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
     pos_ = {r["point"]: float(pk_["position_cm1"]) for r in per_point
             for pk_ in [next((p for p in (r.get("peaks") or []) if p.get("ok") and p.get("position_cm1") is not None),
                              None)] if pk_ is not None and r["point"] not in excluded}
-    if kind == "calibration" and len(pos_) >= 3:
+    # a broader laser line does not count where the Raman line agrees with the others: in a calibration and in a
+    # series (the same spot) (T9.51, 2 Dec: a series reliable in Si, residual < 0.1, marked not reliable for a line
+    # 1.3-1.7 x as wide at 2-3 of 5 spectra)
+    if kind in ("calibration", "series") and len(pos_) >= 3:
         med_p = float(np.median(list(pos_.values())))
         sd_p = 1.4826 * float(np.median([abs(v - med_p) for v in pos_.values()]))
         raman_off = {k: abs(v - med_p) > max(0.3, 3.0 * sd_p) for k, v in pos_.items()}
@@ -2726,12 +2731,12 @@ def _point_summary(r: dict) -> dict:
     keys = ("point", "offset", "stage", "file", "native", "t", "exposure_s", "accumulations", "max_counts",
             "saturated", "noise_sigma", "noise_sigma_pixel", "noise_correlation", "denoise", "spikes", "spike_cm1",
             "spike_info", "from_cm1", "to_cm1", "peaks", "bands",
-            "x_correction", "laser_line_correction_cm1", "zero_uncertain", "excluded",
+            "x_correction", "laser_line_correction_cm1", "zero_uncertain", "laser_line_broad", "excluded",
             "background", "auto_peaks_rejected", "spikes_in_requested_peaks",
             "ics", "auto_exposure", "optics_check", "t_start", "shutter_hold_after")
     out = {k: r.get(k) for k in keys if k not in ("auto_exposure", "optics_check", "t_start",
                                                     "laser_line_correction_cm1", "zero_uncertain", "excluded",
-                                                    "shutter_hold_after", "noise_sigma_pixel", "noise_correlation",
+                                                    "laser_line_broad", "shutter_hold_after", "noise_sigma_pixel", "noise_correlation",
                                                     "denoise")
            or r.get(k) is not None}
     if r.get("auto_peaks"):

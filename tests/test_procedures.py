@@ -4226,3 +4226,47 @@ def test_one_odd_laser_line_does_not_overrule_the_others():
     ll = s["checks"]["laser_line"]
     assert sorted(ll["positions_cm1"]) == ["1", "2", "3", "4"] and not ll["jumps"], ll
     assert float(s["checks"]["laser_line_bad_fit_positions_cm1"]["0"]) < min(ll["positions_cm1"].values()) - 2.0
+
+
+def test_a_broader_laser_line_with_si_agreeing_keeps_a_series_reliable():
+    """T9.51, 2 Dec: in a series (one spot) the laser line was 1.3-1.7 x as wide at 2-3 of 5 spectra while Si agreed
+    (residual < 0.1): the series was marked not reliable. As in a calibration, a broader line where the Raman line
+    agrees with the others is not counted. laser_line_bad_fits is there even when empty."""
+    bdir = config.active_bridge_dir()
+    sim = S.ensure(bdir)
+    (bdir / "sim_laser_line").write_text("1")
+    (bdir / "sim_laser_line_width").write_text("2,2,3.4,3.4,2")
+    sim._ll_width_n = 0
+    ser = {"kind": "series", "sample": {"name": "Si"}, "setup": SETUP,
+           "acquire": {"center_cm1": 250, "exposure_s": 0.2, "laser_reference": "correct", "shutter": "auto"},
+           "series": {"count": 5, "interval_s": 0},
+           "process": {"peaks": [{"name": "Si", "near_cm1": 520.7, "window_cm1": 30}]}}
+    try:
+        s = run_inline({"s": ser})["studies"]["s"]
+    finally:
+        (bdir / "sim_laser_line_width").unlink()
+        (bdir / "sim_laser_line").unlink()
+    broad = [r_ for r_ in s["spectra"] if r_.get("laser_line_broad")]
+    assert broad and all("not counted" in r_["laser_line_broad"] for r_ in broad), \
+        [r_.get("laser_line_broad") or r_.get("zero_uncertain") for r_ in s["spectra"]]
+    assert not any(r_.get("zero_uncertain") for r_ in s["spectra"]) and s["reliable"], s["unreliable_because"]
+    assert s["checks"]["laser_line_bad_fits"] == {}
+
+
+def test_a_return_home_says_where_the_stage_was_and_why():
+    """T9.51, 2 Dec: a series that moves nothing ended with returned.xy_um [0.1, 0.1] and no word of how far the stage
+    had gone. The record now has where it read, the home spot and why (no study moves it: by hand, LabSpec, drift)."""
+    from types import SimpleNamespace
+    from labspec_translator import runner_core as RC
+    calls = []
+
+    def call(verb, timeout_s=0, **p):
+        calls.append(verb)
+        return {"ok": True, "x_um": "0.7", "y_um": "0.1", "z_um": "5"} if verb == "status" else \
+            {"ok": True, "x_um": "0.1", "y_um": "0.1"}
+    ctx = SimpleNamespace(call=call, prof=P.load(), z_focus=None, home_xy=(0.0, 0.0), xy_movers=[])
+    r = RC._return_home(ctx)
+    assert calls == ["status", "move_xy"] and r["xy_before_um"] == [0.7, 0.1] and r["xy_home_um"] == [0.0, 0.0]
+    assert "0.71 µm from the home spot" in r["xy_why"] and "no study in this request moves it" in r["xy_why"], r
+    ctx.xy_movers = [{"study": "m", "kind": "map"}]
+    assert "studies that move it: m (map)" in RC._return_home(ctx)["xy_why"]

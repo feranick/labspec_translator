@@ -1288,6 +1288,10 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
     hold_warns = [] if ctx.hold_wanted else [w_ for w_ in (plan.hold_shutter_expired_warning(study, ctx.prof, laser),
                                                           plan.series_beam_off_warning(study, ctx.prof, laser)) if w_]
     ctx.study_kind = kind
+    pts_ = study.get("points") if isinstance(study.get("points"), list) else []
+    if kind in ("map", "move", "spot", "depth") or any(
+            isinstance(p_, dict) and (p_.get("x_um") or p_.get("y_um")) for p_ in pts_):
+        ctx.xy_movers = (getattr(ctx, "xy_movers", None) or []) + [{"study": name, "kind": kind}]
     ctx.hold_log = []
     ctx.laser_on_s = 0.0                     # per study; a hold kept from the previous study counts from here
     if ctx.holding:
@@ -1969,6 +1973,15 @@ def _return_home(ctx: Ctx) -> dict:
             out["z_um"] = move_z(ctx, ctx.z_focus, "returning to the focus")
         hx, hy = ctx.home_xy
         if None not in (hx, hy, x, y) and math.hypot(x - hx, y - hy) > 0.5:
+            # said with where the stage read and why it moved (T9.51, 2 Dec: a series that moves nothing returned
+            # xy_um [0.1, 0.1], with no word of how far the stage had gone)
+            out["xy_before_um"] = [round(x, 3), round(y, 3)]
+            out["xy_home_um"] = [round(hx, 3), round(hy, 3)]
+            moved_by = [f"{s_['study']} ({s_['kind']})" for s_ in (getattr(ctx, "xy_movers", None) or [])]
+            out["xy_why"] = (f"the stage read {math.hypot(x - hx, y - hy):.2f} µm from the home spot at the end"
+                             + (f" (studies that move it: {', '.join(moved_by)})" if moved_by else
+                                ": no study in this request moves it (moved by hand or by LabSpec, or the stage "
+                                "drifted)") + "; moved back")
             r = ctx.call("move_xy", timeout_s=300, x_um=round(hx, 3), y_um=round(hy, 3), **motor_args(ctx.prof))
             out["xy_um"] = [_f(r.get("x_um")), _f(r.get("y_um"))]
         out["done"] = True

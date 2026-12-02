@@ -552,6 +552,8 @@ records `answered_in: the chat`.
 
 ## A shared facility PC: user mode, step 1 (policy and admin page)
 
+The how-to guides: [ADMIN_GUIDE.md](ADMIN_GUIDE.md) for the admin, [USER_GUIDE.md](USER_GUIDE.md) for users. This section is the reference.
+
 The user-mode brief (1 Dec 2026) is built in five steps; this is step 1. Steps 2-5 (the session server and pairing,
 the client for users' computers, the per-machine installer, the acceptance tests U0-U7) follow.
 
