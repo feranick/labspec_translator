@@ -75,6 +75,19 @@ the touched paths at the instrument.
    series (ManageTemperature has rates only: set points need RS232 through Send); a translators.json entry
    (llmt's bin/ scripts are bash: decide how a Windows install fits llm-translators).
 
+## Open questions (Nicola to decide)
+
+- **Ending a session while its measurement runs** (2026-12-02, session window test): today the measurement keeps
+  running after the session ends, by design (T9.46: "the series outlives the session"); the admin page's *End this
+  session* has an "Also stop the request that is running" box, the session window's *End session* gives no choice.
+  Seen: a held series went on with the shutter open and no remote chat could see or stop it (cancelled through the
+  SSH connector). Proposed, not done: without unsupervised runs, ending the session (window, admin, time-out) stops
+  its request and the bridge closes the shutter; with unsupervised runs, the window's *End session* asks "stop it, or
+  let it finish?". Kept as it is for now (Nicola: "I need to think about it").
+- **A definite "session ended" for the client**: an ended session closes its port, so the client infers it from a
+  timeout ("probably ended … pair again", about 10 s). A definite answer would need something still listening on the
+  PC after the end (which would block the next session's port), or a record the client can check.
+
 ## Open ideas
 
 - Per-objective laser offsets (if T5b.4 shows they differ): video.laser_offset_um as {objective: [dx, dy]}.
