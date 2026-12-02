@@ -876,6 +876,33 @@ def _analyse_laser_line_tracking(study, per_point, prof, laser, rng, warnings, c
                      and (f_.get("r2") is None or float(f_["r2"]) >= 0.8))
             pks_.append(float(f_["position_cm1"]) if good_ else None)
         raw.append((rec["point"], float(l_["position_cm1"]), pks_))
+    # A bad laser-line fit judged against the majority first (T9.50, 2 Dec: the first spectrum after the shutter
+    # opened had a broad line 3 cm-1 low while Si sat with the others; judged one by one from it, the four good
+    # spectra were each called a bad fit and the odd one became the reference): a spectrum whose line sits over
+    # LASER_JUMP_CM1 from the median of the others while its Raman peaks do not move alike is the bad fit.
+    if len(raw) >= 3:
+        for i_, (pt, pos_, pks_) in enumerate(raw):
+            others = [r_ for k_, r_ in enumerate(raw) if k_ != i_]
+            d_ = pos_ - float(np.median([v for _, v, _ in others]))
+            if abs(d_) <= LASER_JUMP_CM1:
+                continue
+            moved = []
+            for j, v in enumerate(pks_):
+                prev = [o[2][j] for o in others if o[2][j] is not None]
+                if v is not None and prev:
+                    moved.append(v - float(np.median(prev)))
+            # most of the others agree among themselves (a real majority, not a scatter)
+            near_ = [v for _, v, _ in others if abs(v - float(np.median([w for _, w, _ in others]))) <= 1.0]
+            if moved and abs(float(np.median(moved)) - d_) > max(0.5 * abs(d_), 1.0) and \
+                    len(near_) >= max(2, (len(others) + 1) // 2):
+                first_ = " (the first spectrum, right after the shutter opened)" if pt == raw[0][0] else ""
+                ll_bad[pt] = (f"the laser line fitted {d_:+.1f} cm-1 from the other spectra{first_} while the Raman "
+                              f"peaks moved {float(np.median(moved)):+.1f}: a bad fit (a broad or narrow line on the "
+                              "edge filter), not a hop; not used")
+        if ll_bad:
+            raw = [r_ for r_ in raw if r_[0] not in ll_bad]
+            for pt in ll_bad:
+                ll_bad_idx[pt] = 0
     cur: list = []
     for pt, pos_, pks_ in raw:
         if cur:
@@ -914,6 +941,10 @@ def _analyse_laser_line_tracking(study, per_point, prof, laser, rng, warnings, c
         med = float(np.median([v for _, v in pl]))
         for pt, _ in pl:
             plateau_of[pt] = med
+    for pt, idx_ in ll_bad_idx.items():              # a bad fit found against the majority: its neighbours' line
+        if pt not in plateau_of and plateaus:
+            pl_ = plateaus[min(idx_, len(plateaus) - 1)]
+            plateau_of[pt] = float(np.median([v for _, v in pl_]))
     # Which plateaus 'correct' follows (2026-11-24: three cases where following a small laser-line offset made Si
     # worse, the line on the edge filter's slope moving about twice as much as the Raman lines; 600 gr/mm: -1.28
     # applied, Si 519.18 instead of 520.46): only a step over FOLLOW_MIN_CM1 from the reference that the Raman peaks
@@ -1282,6 +1313,10 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
            if (r.get("laser_line") or {}).get("ok") and r["point"] not in excluded and r["point"] not in ll_bad]
     if ll_bad:
         checks["laser_line_bad_fits"] = {str(p_): w_ for p_, w_ in list(ll_bad.items())[:50]}
+        # where those lines were fitted, kept apart from the trusted positions (T9.50: only one point listed)
+        checks["laser_line_bad_fit_positions_cm1"] = {
+            str(r["point"]): round(float(r["laser_line"]["position_cm1"]), 3) for r in per_point
+            if r["point"] in ll_bad and (r.get("laser_line") or {}).get("position_cm1") is not None}
         warnings.append(f"the laser-line fit is not trusted at points {', '.join(map(str, list(ll_bad)[:10]))}: the "
                         "Raman peaks did not move with it (not a hop; those spectra keep their neighbours' zero)")
     if excluded:

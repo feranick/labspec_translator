@@ -4200,3 +4200,29 @@ def test_the_hop_message_says_where_the_line_sat_and_what_was_followed():
     assert "followed (acquire.laser_reference 'anchor') at point(s) 0" in m and "not followed at point(s) 1-4" in m
     assert "about 1.8 cm-1 may remain there" in m and "'correct'" not in m, m
     assert "followed" not in A._hop_message(plateaus, report, False, "report", "report", False)
+
+
+def test_one_odd_laser_line_does_not_overrule_the_others():
+    """T9.50, 2 Dec: a sensitive series' first spectrum (right after the shutter opened) had its laser line 3 cm-1
+    low while Si sat with the other four. Judged one by one from point 0, points 1-4 were each called a bad fit and
+    point 0 became the reference. Against the majority, point 0 is the bad fit, named as the first spectrum, and its
+    fitted position is still reported."""
+    bdir = config.active_bridge_dir()
+    sim = S.ensure(bdir)
+    (bdir / "sim_laser_line").write_text("1")
+    (bdir / "sim_laser_line_first").write_text("-3.0")
+    sim._ll_first_n = 0
+    ser = {"kind": "series", "sample": {"name": "Si"}, "setup": SETUP,
+           "acquire": {"center_cm1": 250, "exposure_s": 0.2, "laser_reference": "correct", "shutter": "auto"},
+           "series": {"count": 5, "interval_s": 0},
+           "process": {"peaks": [{"name": "Si", "near_cm1": 520.7, "window_cm1": 30}]}}
+    try:
+        s = run_inline({"s": ser})["studies"]["s"]
+    finally:
+        (bdir / "sim_laser_line_first").unlink()
+        (bdir / "sim_laser_line").unlink()
+    bad = s["checks"].get("laser_line_bad_fits") or {}
+    assert list(bad) == ["0"] and "the first spectrum, right after the shutter opened" in bad["0"], bad
+    ll = s["checks"]["laser_line"]
+    assert sorted(ll["positions_cm1"]) == ["1", "2", "3", "4"] and not ll["jumps"], ll
+    assert float(s["checks"]["laser_line_bad_fit_positions_cm1"]["0"]) < min(ll["positions_cm1"].values()) - 2.0

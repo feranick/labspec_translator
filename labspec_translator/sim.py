@@ -1264,6 +1264,14 @@ class SimLabSpec:
                     ll0 = float(fd.read_text().strip() or 0.15) * self._ll_drift_n
                 else:                                   # a constant offset of the line alone
                     ll0 = float(fd.read_text().strip() or 0.15)
+            ff = self.dir / "sim_laser_line_first"
+            if ff.exists():
+                # the line alone off in the first spectrum after the knob appears, the Raman lines where they are
+                # (T9.50, 2 Dec: the first spectrum after the shutter opened, line -3 cm-1 and broad, Si with the rest)
+                n_ = getattr(self, "_ll_first_n", 0)
+                self._ll_first_n = n_ + 1
+                if n_ == 0:
+                    ll0 += float(ff.read_text().strip() or -3.0)
             rate = rate + 3000.0 * np.exp(-0.5 * ((1e7 / las - 1e7 / nm_true - ll0) / 2.0) ** 2)
         if exp <= 0:   # auto exposure: reach the target at the peak, within [min, max]
             target = float(p.get("ae_target", 30000))
