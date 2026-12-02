@@ -1439,6 +1439,7 @@ def test_start_menu_has_the_status_panel_not_at_login():
     nsi = (_P(__file__).resolve().parents[1] / "installer" / "ls6t.nsi").read_text(encoding="utf-8")
     menu = nsi.split('Section "Start menu shortcuts" SecMenu')[1].split("SectionEnd")[0]
     assert "ls6t status panel.lnk" in menu and "pythonw.exe" in menu and "labspec_translator.cli ui" in menu
+    assert "ls6t session.lnk" in menu and "labspec_translator.cli session" in menu     # user-mode step 2
     assert "CurrentVersion\\Run" not in nsi
     # at login only the browser panel, and only when ticked (unticked by default; /WEBPANEL; removed on every update
     # before it is re-added, and by the uninstaller) (Nicola, 2026-12-01)

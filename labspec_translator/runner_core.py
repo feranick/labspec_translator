@@ -802,7 +802,11 @@ def _acquire_lock(folder: Path, ctx_beat) -> None:
         try:
             fd = os.open(lp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             with os.fdopen(fd, "w") as fh:
-                fh.write(json.dumps({"request": str(folder), "pid": os.getpid(), "time": time.time()}))
+                lk_ = {"request": str(folder), "pid": os.getpid(), "time": time.time()}
+                if config.facility_active():        # who has the instrument (a facility session shows it)
+                    from .facility import current_user
+                    lk_["user"] = current_user()
+                fh.write(json.dumps(lk_))
             return
         except FileExistsError:
             try:
@@ -994,7 +998,7 @@ def run_request(folder: Path | str) -> dict:
         if config.facility_active():
             from . import facility
             facility.record_usage({
-                "user": req.get("user"), "access": req.get("access"), "request": folder.name, "folder": str(folder),
+                "type": "request", "user": req.get("user"), "access": req.get("access"), "request": folder.name, "folder": str(folder),
                 "start": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(started)),
                 "end": time.strftime("%Y-%m-%dT%H:%M:%S"), "minutes": round((time.time() - started) / 60, 2),
                 "acquisition_s": round(getattr(ctx, "acq_s", 0.0) or 0.0, 1) if ctx is not None else 0.0,
@@ -1166,7 +1170,8 @@ def _setup(name: str, study: dict, ctx: Ctx, warnings: list, unreliable: list, c
                 f"point(s)) with laser {laser:g} nm, filter {after.get('filter')}.{obj_q} Continue?")
         r = ctx.call("confirm", timeout_s=3600, text=what)
         if r.get("answer") != "yes":
-            raise Stop("the operator declined in LabSpec", "operator")
+            raise Stop("the operator declined" + (f" (answered in {r['answered_in']})" if r.get("answered_in")
+                                                  else " in LabSpec"), "operator")
         ctx.confirmed = True
         ctx.objective_by_operator = after.get("objective")
     # the objective is LabSpec's record: on a manual turret only the operator can tell which lens is in place

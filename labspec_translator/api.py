@@ -135,10 +135,22 @@ def tool_status() -> dict:
         out["profile"]["drift"] = d + ["the profile is a person's: if the new inventory is right, they run ls6t "
                                        "profile propose, check profile.proposed.json and ls6t profile import it"]
     lock = runner.other_lock()
-    out["instrument_busy"] = (lock.get("request") or lock.get("action")) if lock else None
-    if lock and lock.get("action"):
+    out["instrument_busy"] = _busy(lock)
+    if lock and lock.get("action") and facility.access()["mode"] != "user":
         out["instrument_busy_by"] = {"pid": lock.get("pid"), "host": lock.get("host")}
     return out
+
+
+def _busy(lock: dict | None):
+    """What holds the instrument, for this caller: a facility user sees another account's request named by its
+    account, not its folder."""
+    if not lock:
+        return None
+    what = lock.get("request") or lock.get("action")
+    if facility.access()["mode"] == "user" and \
+            facility.norm(lock.get("user")) != facility.norm(facility.current_user()):
+        return f"another account's {'request' if lock.get('request') else 'action'} ({lock.get('user') or 'unknown'})"
+    return what
 
 
 def study_format() -> dict:
@@ -247,7 +259,9 @@ def log_rejected(tool: str, args, errors) -> None:
             fh.write(json.dumps({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "tool": tool,
                                  "args": json.loads(json.dumps(args, default=str))
                                  if len(json.dumps(args, default=str)) < 4000 else str(args)[:4000],
-                                 "errors": errors}, default=str) + "\n")
+                                 "errors": errors,
+                                 **({"user": facility.current_user()} if config.facility_active() else {})},
+                                default=str) + "\n")
     except (OSError, TypeError, ValueError):
         pass
 
@@ -563,6 +577,15 @@ def start(studies: dict, inline: bool = False, order: list | None = None) -> dic
         studies = {n: studies[n] for n in order}
     v, fr = _validate(studies)
     bad = {n: r["errors"] for n, r in v.items() if not r["ok"]}
+    sess = facility.SESSION
+    if not bad and sess is not None and not getattr(sess, "unsupervised", True):
+        # a facility session without unsupervised runs: the request must end within the session (the brief)
+        total = sum((r.get("estimate") or {}).get("minutes", 0) or 0 for r in v.values())
+        if time.time() + total * 60 > sess.expires:
+            left = max(0.0, (sess.expires - time.time()) / 60)
+            bad = {"_": [f"facility session: the request takes about {total:.0f} min and the session ends in "
+                         f"{left:.0f} min ({time.strftime('%H:%M', time.localtime(sess.expires))}); {fr['user']} "
+                         f"is not allowed unsupervised runs: shorten it, or {facility.NOT_ADMIN}"]}
     if bad:
         log_rejected("run_studies", {"studies": list(studies)}, bad)
         return {"ok": False, "errors": bad, "next": "fix every error (validate_studies), then run again"}
@@ -639,7 +662,7 @@ def _state(folder: Path) -> dict:
                 rq = runner.read_json(folder / "request.json", {}) or {}
                 t0 = float(st.get("started") or rq.get("created") or time.time())
                 facility.record_usage({
-                    "user": rq.get("user"), "access": rq.get("access"), "request": folder.name, "folder": str(folder),
+                    "type": "request", "user": rq.get("user"), "access": rq.get("access"), "request": folder.name, "folder": str(folder),
                     "start": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)),
                     "end": time.strftime("%Y-%m-%dT%H:%M:%S"), "minutes": round((time.time() - t0) / 60, 2),
                     "acquisition_s": None, "kinds": sorted({str((s or {}).get("kind", "spectrum")) for s in
@@ -789,6 +812,13 @@ def jobs(limit: int = 20, active: bool = False) -> dict:
             if len(rows) >= limit:
                 break
     lock = runner.other_lock()
+    if facility.access()["mode"] == "user":
+        # a facility user: its own refused calls only; another account's request is named, not its folder
+        me = facility.norm(facility.current_user())
+        busy = _busy(lock)
+        return {"requests": rows, "rejected_calls": [r for r in rejected_log(50)
+                                                     if facility.norm(r.get("user")) == me][-10:],
+                "instrument_busy": busy}
     return {"requests": rows, "instrument_actions": action_log(10), "rejected_calls": rejected_log(10),
             "instrument_busy": (lock.get("request") or lock.get("action")) if lock else None,
             **({"instrument_lock_stale": "its holder is gone: the next request takes the instrument (cancel it to "
@@ -2732,6 +2762,8 @@ def install_bridge(dest: Path | None = None) -> dict:
 def read_file(path: str, max_mb: float = 20) -> dict:
     p = Path(path).expanduser().resolve()
     allowed = [config.out_dir().resolve(), config.home().resolve()]
+    if facility.access()["mode"] == "user":
+        allowed = [allowed[0], allowed[0]]      # a facility user: its own requests only, not the shared folder
     if not any(a == p or a in p.parents for a in allowed):
         raise ValueError(f"{path}: only files under {allowed[0]} or {allowed[1]}")
     size = p.stat().st_size

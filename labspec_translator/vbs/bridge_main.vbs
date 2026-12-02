@@ -3154,7 +3154,13 @@ Sub VAskRemote(cmd, res, yesWord, noWord)
         a = ReadPanelAnswer()
         If a <> "" Then
             If a = "yes" Or a = "ok" Then res("answer") = yesWord Else res("answer") = noWord
-            If gAnswerBy = "chat" Then res("answered_in") = "the chat" Else res("answered_in") = "the ls6t panel"
+            If gAnswerBy = "chat" Then
+                res("answered_in") = "the chat"
+            ElseIf gAnswerBy = "session" Then
+                res("answered_in") = "the ls6t session window"
+            Else
+                res("answered_in") = "the ls6t panel"
+            End If
             Exit Do
         End If
         r = LabSpec.Message("", LS_MB_NON_BLOCKING)

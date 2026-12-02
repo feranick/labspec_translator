@@ -277,6 +277,12 @@ Section "Start menu shortcuts" SecMenu
   CreateShortcut "$SMPROGRAMS\ls6t\ls6t panel (network).lnk" "$INSTDIR\bin\ls6t.cmd" 'panel --web --network' \
     "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" \
     "The browser panel, here and for other computers (opened there with a one-time link: ask Claude for panel access)"
+  ; a facility session (`ls6t session`, user-mode step 2): the window with the line to type in the chat and the
+  ; panel; pythonw, no console (all accounts' Start menu comes with the per-machine installer, step 4)
+  SetOutPath "$INSTDIR"
+  CreateShortcut "$SMPROGRAMS\ls6t\ls6t session.lnk" "$INSTDIR\python\pythonw.exe" \
+    '-m labspec_translator.cli session' "$INSTDIR\python\pythonw.exe" 0 SW_SHOWNORMAL "" \
+    "A Raman session for this Windows account: the line to type in the chat, the panel, End session"
   ; the read-only status panel (`ls6t ui`), with pythonw: no console window behind it (Nicola, 2026-12-01: not opened
   ; at login; the update ends it with the other ls6t processes)
   SetOutPath "$INSTDIR"

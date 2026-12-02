@@ -48,6 +48,7 @@ USER_KEYS = {"allowed": bool, "kinds": list, "unsupervised": bool, "request_hour
              "session_hours_max": (int, float), "limits": dict, "email": str, "name": str, "note": str}
 DEFAULTS = {"allowed": False, "kinds": ["spectrum", "calibration"], "unsupervised": False, "session_hours_max": 4.0}
 NOT_ADMIN = "ask the instrument's admin"
+SESSION = None          # the facility session this process serves (sessions.Session), if any
 
 
 # ---------------------------------------------------------------- who
@@ -68,9 +69,19 @@ def norm(user: str) -> str:
     return str(user or "").strip().lower()
 
 
+def forced_user() -> bool:
+    """LS6T_ACCESS=user (or `ls6t-mcp --access user`): this process is a facility user whatever its account and
+    elevation. It only lowers rights (Nicola, 2026-12-01: an SSH login is elevated, so user mode could not be tried
+    from the Mac)."""
+    return os.environ.get("LS6T_ACCESS", "").strip().lower() == "user"
+
+
 def is_windows_admin() -> bool:
     """Whether this process may write the policy: Windows, elevated as an Administrator (IsUserAnAdmin; the policy's
-    ACL lets only Administrators write it); elsewhere root, or the owner of the facility folder (a developer's)."""
+    ACL lets only Administrators write it); elsewhere root, or the owner of the facility folder (a developer's).
+    Never with LS6T_ACCESS=user."""
+    if forced_user():
+        return False
     if os.name == "nt":
         try:
             import ctypes
@@ -101,6 +112,8 @@ def access(pol: dict | None = None) -> dict:
     user = current_user()
     if not config.facility_active():
         return {"facility": False, "mode": "single", "user": user}
+    if forced_user():
+        return {"facility": True, "mode": "user", "user": user, "why": "LS6T_ACCESS=user (rights lowered on purpose)"}
     pol = pol if pol is not None else (read_json(policy_path()) or {})
     admins = {norm(a) for a in (pol.get("admins") or []) if isinstance(a, str)}
     if norm(user) in admins:
@@ -297,7 +310,7 @@ def for_request(studies: dict) -> dict:
 
 def save_policy(pol: dict, change: str, prof: dict | None = None) -> dict:
     """The admin page's only way to write the policy: an Administrator, a valid policy, an atomic write, a log line."""
-    if not is_windows_admin():
+    if forced_user() or not is_windows_admin():
         raise PermissionError(f"only a Windows Administrator (elevated) writes the facility policy: {NOT_ADMIN}")
     if prof is None:
         from . import profile as P
@@ -374,7 +387,7 @@ def read_usage(since: str | None = None, until: str | None = None, user: str | N
     return rows
 
 
-CSV_COLUMNS = ["user", "request", "start", "end", "minutes", "acquisition_s", "kinds", "studies", "outcome"]
+CSV_COLUMNS = ["type", "user", "request", "start", "end", "minutes", "acquisition_s", "kinds", "studies", "outcome"]
 
 
 def usage_csv(rows: list) -> str:
@@ -382,7 +395,8 @@ def usage_csv(rows: list) -> str:
     w = csv.writer(buf, lineterminator="\r\n")
     w.writerow(CSV_COLUMNS)
     for r in rows:
-        w.writerow([";".join(r.get(c) or []) if c == "kinds" else r.get(c, "") for c in CSV_COLUMNS])
+        w.writerow([";".join(r.get(c) or []) if c == "kinds" else (r.get("type") or "request") if c == "type"
+                    else r.get(c, "") for c in CSV_COLUMNS])
     return buf.getvalue()
 
 
@@ -392,6 +406,8 @@ def known_users(pol: dict | None) -> list:
     for k in ((pol or {}).get("users") or {}):
         seen.setdefault(norm(k), {"user": k, "last_use": None, "requests": 0})
     for r in read_usage():
+        if r.get("type") == "session":
+            continue
         e = seen.setdefault(norm(r.get("user")), {"user": r.get("user"), "last_use": None, "requests": 0})
         e["requests"] += 1
         if not e["last_use"] or str(r.get("start")) > str(e["last_use"]):
@@ -417,7 +433,7 @@ def init(copy_from: Path | None = None) -> dict:
     f = config.facility_dir()
     if f is None:
         return {"ok": False, "error": "no facility folder on this system: set LS6T_FACILITY"}
-    if not is_windows_admin():
+    if forced_user() or not is_windows_admin():
         return {"ok": False, "error": f"`ls6t admin init` needs a Windows Administrator (an elevated console): "
                                       f"{NOT_ADMIN}"}
     src = Path(copy_from) if copy_from else config._path("LS6T_HOME", Path.home() / "ls6t")

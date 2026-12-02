@@ -573,6 +573,50 @@ the client for users' computers, the per-machine installer, the acceptance tests
 4. **Who is admin**: accounts listed in the policy's `admins` (e.g. the SSH accounts of the people who run the PC),
    and any Administrator running elevated. Only an elevated Administrator writes the policy.
 
+**Trying user mode with your own account.** An SSH login to the PC counts as elevated, so a session over SSH is
+always admin. To try user mode from the Mac, add a second ls6t entry to the Claude app's config (e.g. `ls6t-user`, a
+copy of the `ls6t` entry) whose remote command is `ls6t-mcp --access user` (or that sets `LS6T_ACCESS=user`): that
+session is then a user whatever its rights, with the policy applied to it. It only lowers rights; it never raises
+them.
+
 Until the per-machine installer (step 4) sets the folder's permissions, other accounts cannot write the lock and the
 learned data in `C:\ProgramData\ls6t`: try user mode with a second account only after step 4. The limits are
 guardrails on what an LLM does through ls6t, not a security boundary: anyone with a Windows login can use LabSpec.
+
+## A facility session: user mode, step 2 (`ls6t session`, `ls6t client`)
+
+A person at the Raman starts a session for their Windows account; their chat then drives the Raman through it, with
+the policy's limits, from their own computer. The client for users' computers (a Claude Desktop extension, step 3)
+is not built yet: until then `ls6t client` (Python) does its job, on any computer with ls6t installed.
+
+**At the Raman PC**
+1. Close the network panel if it runs (`ls6t panel --web --network`): the session serves the panel itself, on the
+   same port (8643) and certificate. The firewall rule for that port is needed once, as for the network panel.
+2. *Start > ls6t > ls6t session* (or `ls6t session`; `ls6t session --no-window` in a console). It refuses, saying
+   why, when the account is not allowed, the policy is missing, or someone else has the Raman (their session or
+   their running request: who, and until when).
+3. The window shows a line such as `brkrspc-rama.mit.edu:8643 K7QM-3XRA 3AF9-C046-B2BF-E618`: the PC's address, a
+   one-time code (5 minutes, once; *New code* for another) and the first 16 digits of the certificate's SHA-256.
+   Keep the window open (minimized is fine) while the session lasts. Leaving the Raman: lock the screen, do not log
+   off (that ends the session and stops the measurements).
+
+**On your computer (for now: `ls6t client`)**, add an entry to the Claude app's config
+(`~/Library/Application Support/Claude/claude_desktop_config.json` on a Mac), with the full path of the Python
+that has ls6t (`which python3`):
+
+```
+"ls6t-raman": {"command": "/usr/local/bin/python3", "args": ["-m", "labspec_translator.cli", "client"],
+               "env": {"PYTHONPATH": "/Users/<you>/Software/labspec_translator"}}
+```
+
+Restart the app. In the chat: *"Connect to the Raman: brkrspc-rama.mit.edu:8643 K7QM-3XRA 3AF9-C046-B2BF-E618"*.
+The client checks the PC's certificate against the digits before it sends the code, then the PC's tools appear.
+It keeps the session's token (and the certificate, to refuse a different one later) in `~/.ls6t-client`.
+
+**What the session allows**: the user-mode tools (study_format, validate_studies, run_studies, the flat measure,
+calibrate and laser-check tools, study_status, confirm, cancel, jobs, instrument status, references, get_file and
+get_image of the account's own requests, panel_access); every call with the account's limits. A new pairing (New
+code, typed in another chat) replaces the previous chat. The session ends at *End session*, from the admin page, at
+the account's longest session (a running request keeps it open until it ends, then 30 minutes to fetch results), or
+when its process ends; a running request is never stopped by that. Without unsupervised runs, a request that would
+run past the session's end is refused.

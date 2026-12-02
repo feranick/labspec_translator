@@ -136,7 +136,11 @@ def act(cmd: dict) -> dict:
         ans = str(cmd.get("answer") or "").lower()
         if not q:
             return {"ok": False, "error": "no question is waiting"}
-        by = "chat" if str(cmd.get("by") or "panel") == "chat" else "panel"
+        by = str(cmd.get("by") or "panel")
+        by = by if by in ("chat", "session") else "panel"
+        if by == "session" and ("panel" not in str(q.get("answer_in")) and "chat" not in str(q.get("answer_in"))):
+            # the facility session's window, at the PC: any question asked remotely (panel or chat answers on)
+            return {"ok": False, "error": "answer it in LabSpec (this question was not asked remotely)"}
         if by == "panel" and not q.get("panel_answers"):
             return {"ok": False, "error": q.get("why_not_here") or "answer it in LabSpec"}
         if by == "chat" and not q.get("chat_answers"):

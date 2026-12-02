@@ -1,0 +1,269 @@
+"""client.py — `ls6t client`: the facility session's client for the chat app, in Python (user-mode brief).
+
+The brief's client for facility users is a Node Claude Desktop extension (.mcpb, step 3), so users need no Python.
+This is the same client in Python, for testing a session before the extension exists and for an admin's own
+computer: a stdio MCP server for the chat app on one side, the session's /mcp over HTTPS on the other.
+
+  * Before pairing it offers only `pair(address, code, fingerprint)`: the line the person types from the session
+    window ("raman-pc.mit.edu:8643 K7QM-3XRA 3AF9-C046-B2BF-E618"). It connects to the address, checks the PC's
+    certificate against the fingerprint digits (so the code goes to the PC on the screen, not to whoever answers),
+    then sends the code; the session token it gets back is kept for the session.
+  * After pairing it lists and forwards the tools the PC offers (new ls6t tools need no new client), and tells the
+    app that the tool list changed.
+  * It keeps, in ~/.ls6t-client (only for this user), the token while the session lasts (an app restart keeps it;
+    dropped on any 401) and the certificate's fingerprint per address (a later change is refused, clearly).
+  * An unreachable PC gives one plain message, not a stack trace.
+"""
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+import ssl
+import sys
+import threading
+from pathlib import Path
+
+from . import __version__
+
+PROTOCOL = "2025-06-18"
+TIMEOUT_S = 70.0
+INSTRUCTIONS = """ls6t client for a shared Raman (HORIBA XploRA). To start, the person runs 'ls6t session' at the
+Raman PC; its window shows a line: the PC's address, a one-time code and fingerprint digits. Call pair with those
+three exactly as the person typed them; never guess, reuse or invent a code. After pairing, the PC's tools appear
+(study_format first). A question waiting (study_status awaiting_confirmation): show it word for word; confirm only
+with the person's own answer."""
+
+PAIR_TOOL = {"name": "pair", "description": (
+    "Connects this chat to a Raman session the person started at the instrument PC ('ls6t session'). Give the three "
+    "parts of the line the session window shows, as the person typed them: address (e.g. raman-pc.mit.edu:8643), "
+    "code (e.g. K7QM-3XRA) and fingerprint (e.g. 3AF9-C046-B2BF-E618). The certificate is checked against the "
+    "fingerprint before the code is sent. Only with the person's own line; never guess a code."),
+    "inputSchema": {"type": "object", "properties": {"address": {"type": "string"}, "code": {"type": "string"},
+                                                     "fingerprint": {"type": "string"}},
+                    "required": ["address", "code", "fingerprint"]}}
+
+
+def data_dir() -> Path:
+    d = Path(os.environ.get("LS6T_CLIENT_DIR") or Path.home() / ".ls6t-client")
+    d.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(d, 0o700)
+    except OSError:
+        pass
+    return d
+
+
+def _load(name: str) -> dict:
+    try:
+        return json.loads((data_dir() / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save(name: str, data: dict) -> None:
+    p = data_dir() / name
+    tmp = p.with_name(p.name + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, p)
+
+
+def _hex(s: str) -> str:
+    return "".join(ch for ch in str(s or "").upper() if ch in "0123456789ABCDEF")
+
+
+def _split(address: str) -> tuple[str, int]:
+    a = str(address or "").strip()
+    for pre in ("https://", "http://"):
+        if a.lower().startswith(pre):
+            a = a[len(pre):]
+    a = a.split("/", 1)[0]
+    if a.startswith("["):
+        h, _, rest = a[1:].partition("]")
+        return h, int(rest[1:]) if rest.startswith(":") else 443
+    if a.count(":") == 1:
+        h, p = a.split(":")
+        return h, int(p)
+    return a, 443
+
+
+class Unreachable(Exception):
+    pass
+
+
+class Mismatch(Exception):
+    """The PC's certificate is not the one the line (or an earlier pairing) names."""
+
+
+class Client:
+    def __init__(self):
+        self.state = _load("session.json")          # {address, token}
+        self.pins = _load("pins.json")              # {address: fingerprint (64 hex)}
+        self._mid = 0
+        self._lk = threading.Lock()
+
+    # -- HTTPS with a pinned certificate
+    def _post(self, address: str, msg: dict, token: str | None, expect_fp: str | None = None) -> tuple[int, dict]:
+        host, port = _split(address)
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE             # self-signed: the fingerprint is the check (pinned below)
+        try:
+            c = http.client.HTTPSConnection(host, port, context=ctx, timeout=TIMEOUT_S)
+            c.connect()
+        except (OSError, ssl.SSLError) as exc:
+            raise Unreachable(f"cannot reach the Raman PC at {address}: on campus or VPN? ({exc})") from exc
+        try:
+            fp = hashlib.sha256(c.sock.getpeercert(binary_form=True)).hexdigest().upper()
+            pinned = self.pins.get(address.lower())
+            if expect_fp is not None:
+                if not fp.startswith(_hex(expect_fp)) or len(_hex(expect_fp)) < 16:
+                    raise Mismatch(f"the certificate of {address} does not match the fingerprint digits "
+                                          f"{expect_fp}: the code was NOT sent. Check the address and the line in the "
+                                          "session window")
+            elif pinned and pinned != fp:
+                raise Mismatch(f"the certificate of {address} changed since this computer last paired with "
+                                      "it: refused. If the PC's certificate was renewed, pair again with the line "
+                                      "from the session window")
+            h = {"Host": f"{host}:{port}" if port != 443 else host, "Content-Type": "application/json",
+                 "Accept": "application/json, text/event-stream"}
+            if token:
+                h["Authorization"] = f"Bearer {token}"
+            c.request("POST", "/mcp", body=json.dumps(msg).encode("utf-8"), headers=h)
+            r = c.getresponse()
+            raw = r.read()
+            try:
+                body = json.loads(raw) if raw else {}
+            except ValueError:
+                body = {"error": {"message": raw[:300].decode("utf-8", "replace")}}
+            if expect_fp is not None and r.status == 200:
+                self.pins[address.lower()] = fp
+                _save("pins.json", self.pins)
+            return r.status, body
+        except (OSError, http.client.HTTPException) as exc:
+            raise Unreachable(f"cannot reach the Raman PC at {address}: on campus or VPN? ({exc})") from exc
+        finally:
+            c.close()
+
+    def _rpc(self, address, method, params, token, expect_fp=None):
+        with self._lk:
+            self._mid += 1
+            mid = self._mid
+        return self._post(address, {"jsonrpc": "2.0", "id": mid, "method": method, "params": params}, token,
+                          expect_fp)
+
+    # -- what the chat app sees
+    def paired(self) -> bool:
+        return bool(self.state.get("address") and self.state.get("token"))
+
+    def tools(self) -> list:
+        if not self.paired():
+            return [PAIR_TOOL]
+        try:
+            st, body = self._rpc(self.state["address"], "tools/list", {}, self.state["token"])
+        except (Unreachable, Mismatch):
+            return [PAIR_TOOL]
+        if st == 401:
+            self._drop()
+            return [PAIR_TOOL]
+        remote = [t for t in (body.get("result") or {}).get("tools", []) if t.get("name") != "pair"]
+        return [PAIR_TOOL] + remote
+
+    def _drop(self):
+        self.state = {}
+        _save("session.json", self.state)
+
+    def pair(self, address: str, code: str, fingerprint: str) -> dict:
+        if len(_hex(fingerprint)) < 16:
+            return {"ok": False, "error": "the fingerprint is the third part of the line: 16 hex digits"}
+        try:
+            st, body = self._rpc(address, "tools/call", {"name": "pair", "arguments": {"code": code}}, None,
+                                 expect_fp=fingerprint)
+        except (Unreachable, Mismatch) as exc:
+            return {"ok": False, "error": str(exc)}
+        try:
+            out = json.loads(body["result"]["content"][0]["text"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return {"ok": False, "error": f"unexpected answer from {address} (HTTP {st})"}
+        if out.get("ok") and out.get("token"):
+            self.state = {"address": address.lower(), "token": out.pop("token"), "user": out.get("user")}
+            _save("session.json", self.state)
+            out["paired_with"] = address
+        return out
+
+    def call(self, name: str, args: dict) -> dict:
+        """A tools/call result for the app."""
+        if name == "pair":
+            out = self.pair(args.get("address", ""), args.get("code", ""), args.get("fingerprint", ""))
+            return _text(out, not out.get("ok"))
+        if not self.paired():
+            return _text({"ok": False, "error": "pair first: start 'ls6t session' at the Raman PC and give me the "
+                                                "line it shows"}, True)
+        try:
+            st, body = self._rpc(self.state["address"], "tools/call", {"name": name, "arguments": args},
+                                 self.state["token"])
+        except (Unreachable, Mismatch) as exc:
+            return _text({"ok": False, "error": str(exc)}, True)
+        if st == 401:
+            why = ((body.get("error") or {}).get("message")) or "the session ended"
+            self._drop()
+            return _text({"ok": False, "error": f"{why}"}, True)
+        if "error" in body:
+            return _text({"ok": False, "error": (body["error"] or {}).get("message")}, True)
+        return body.get("result") or _text({"ok": False, "error": f"HTTP {st}"}, True)
+
+
+def _text(obj, is_error: bool) -> dict:
+    return {"content": [{"type": "text", "text": json.dumps(obj, default=str)}], "isError": bool(is_error)}
+
+
+def serve(inp=None, out=None) -> int:
+    """The stdio MCP server (newline-delimited JSON-RPC), each request in its own thread."""
+    inp = inp or sys.stdin
+    out = out or sys.stdout
+    cl = Client()
+    wlk = threading.Lock()
+
+    def send(obj):
+        with wlk:
+            out.write(json.dumps(obj, default=str) + "\n")
+            out.flush()
+
+    def handle(msg):
+        mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+        try:
+            if method == "initialize":
+                res = {"protocolVersion": params.get("protocolVersion") or PROTOCOL,
+                       "capabilities": {"tools": {"listChanged": True}},
+                       "serverInfo": {"name": "ls6t-client", "title": "ls6t: XploRA Raman", "version": __version__},
+                       "instructions": INSTRUCTIONS}
+            elif method == "ping":
+                res = {}
+            elif method == "tools/list":
+                res = {"tools": cl.tools()}
+            elif method == "tools/call":
+                was = cl.paired()
+                res = cl.call(params.get("name"), params.get("arguments") or {})
+                if cl.paired() != was:
+                    send({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+            else:
+                send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"{method}: not found"}})
+                return
+            send({"jsonrpc": "2.0", "id": mid, "result": res})
+        except Exception as exc:  # noqa: BLE001
+            send({"jsonrpc": "2.0", "id": mid, "result": _text({"ok": False, "error": f"{type(exc).__name__}: "
+                                                                                     f"{exc}"}, True)})
+
+    for line in inp:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(msg, dict) or "id" not in msg:          # notifications (initialized, cancelled...)
+            continue
+        threading.Thread(target=handle, args=(msg,), daemon=True).start()
+    return 0
+

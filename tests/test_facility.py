@@ -262,3 +262,26 @@ def test_cli_admin_refuses_users(fac, monkeypatch, capsys):
     monkeypatch.setenv("LS6T_FACILITY", "")
     assert cli.main(["admin", "--no-browser"]) == 1
     assert "admin init" in capsys.readouterr().out
+
+
+def test_ls6t_access_user_only_lowers_rights(fac, monkeypatch):
+    """LS6T_ACCESS=user (`ls6t-mcp --access user`): an elevated admin, listed in admins, is a user for that process:
+    its policy applies, the policy and the profile cannot be written, the admin page refuses (Nicola, 2026-12-01:
+    an SSH login is elevated, so user mode could not be tried from the Mac otherwise)."""
+    assert FA.access()["mode"] == "admin"
+    d = AP.data()
+    me = [u for u in d["users"] if FA.norm(u["user"]) == FA.norm(ME)]
+    assert not me or me[0]["admin"]                       # listed admins are marked on the page
+    monkeypatch.setenv("LS6T_ACCESS", "user")
+    a = FA.access()
+    assert a["mode"] == "user" and "LS6T_ACCESS" in a["why"] and FA.forced_user()
+    v = api.validate({"s": _spectrum()})["s"]
+    assert not v["ok"] and "not allowed" in v["errors"][0]
+    assert not api.profile_set("limits.max_points", "5")["ok"]
+    assert not AP.data()["ok"]
+    with pytest.raises(PermissionError):
+        FA.save_policy(json.loads(FA.policy_path().read_text()), "test")
+    assert not FA.init()["ok"]
+    assert api.tool_status()["facility"]["mode"] == "user"
+    monkeypatch.setenv("LS6T_ACCESS", "admin")            # anything else changes nothing (it never raises rights)
+    assert FA.access()["mode"] == "admin"

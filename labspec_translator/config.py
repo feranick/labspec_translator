@@ -4,6 +4,7 @@
 |---|---|---|
 | LS6T_OUT | request folders | ~/ls6t_runs |
 | LS6T_HOME | profile, bridge folder, instrument lock | ~/ls6t |
+| LS6T_ACCESS | "user": on a facility PC, this process is a user whatever its rights (only lowers them) | unset |
 | LS6T_FACILITY | the shared folder of a facility PC (user mode): it replaces LS6T_HOME once `ls6t admin init` made it; "" turns it off | Windows: %ProgramData%\ls6t |
 | LS6T_BRIDGE_DIR | the folder the LabSpec bridge script watches | $LS6T_HOME/bridge |
 | LS6T_PROFILE | the machine profile (a person edits its limits) | $LS6T_HOME/profile.json |

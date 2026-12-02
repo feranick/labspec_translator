@@ -79,16 +79,45 @@ def data(since: str | None = None, until: str | None = None, user: str | None = 
     prof = P.load()
     pol = _policy_raw()
     users = FA.known_users(pol)
+    admins = {FA.norm(a) for a in (pol.get("admins") or []) if isinstance(a, str)}
     for u in users:
+        u["admin"] = FA.norm(u["user"]) in admins
         e = FA.effective(pol, u["user"], prof)
         u.update(settings=FA._user_entry(pol, u["user"]), effective={k: e.get(k) for k in (
             "allowed", "kinds", "unsupervised", "request_hours_max", "session_hours_max", "limits", "email")})
     rows = FA.read_usage(since or None, until or None, user or None)
-    return {"ok": True, "translator": __version__, "access": FA.access(pol), "writable": FA.is_windows_admin(),
+    return {"ok": True, "translator": __version__, "access": FA.access(pol), "writable": FA.is_windows_admin() and not FA.forced_user(),
             "facility": str(config.facility_dir()), "policy": pol, "policy_problems": FA.check_policy(pol, prof),
             "instrument_max": FA.instrument_max(prof), "limit_text": FA.LIMIT_TEXT, "kinds": list(KINDS),
-            "users": users, "session": FA.session(), "usage": rows[:1000], "usage_count": len(rows),
+            "users": users, "session": _session(), "usage": rows[:1000], "usage_count": len(rows),
             "for_users": _for_users(), "log": FA.policy_log(30)}
+
+
+def _session() -> dict | None:
+    from . import sessions as SS
+    return SS.current()
+
+
+def _end_session(stop_request: bool) -> dict:
+    """Asks the running session to end (it sees end_requested within a second or two and revokes its token)."""
+    from . import sessions as SS
+    if not FA.is_windows_admin() or FA.forced_user():
+        return {"ok": False, "error": f"only a Windows Administrator (elevated) ends a session: {FA.NOT_ADMIN}"}
+    cur = SS.current()
+    if not cur:
+        return {"ok": False, "error": "no session is running"}
+    from .io_util import write_json
+    cur["end_requested"] = {"by": FA.current_user(), "time": time.time(), "stop_request": bool(stop_request)}
+    write_json(SS.session_path(), cur)
+    try:
+        with open(FA.policy_path().with_name("policy_log.jsonl"), "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "by": FA.current_user(),
+                                 "change": f"ended {cur.get('user')}'s session"
+                                           + (" and stopped its request" if stop_request else "")}) + "\n")
+    except OSError:
+        pass
+    return {"ok": True, "ended": cur.get("user"), "stop_request": bool(stop_request),
+            "note": "the session ends within a few seconds"}
 
 
 def _num(v):
@@ -160,7 +189,7 @@ def act(cmd: dict) -> dict:
             pol["admins"] = adm
             change = f"admins: {json.dumps(adm)}"
         elif op == "end_session":
-            return {"ok": False, "error": "sessions come with the session server (step 2 of the brief): none to end"}
+            return _end_session(bool(cmd.get("stop_request")))
         else:
             return {"ok": False, "error": f"unknown op {op!r}"}
         return FA.save_policy(pol, change)
@@ -350,7 +379,7 @@ function show(d){
   $("defaults").innerHTML = settingsForm("d_", P.defaults || {}, false);
   $("users").innerHTML = "<tr><th>Account</th><th>Allowed</th><th>Kinds</th><th>Unsup.</th><th>Request / session h</th>"
     + "<th>Power cap %</th><th>Contact</th><th>Last use</th><th>Requests</th><th></th></tr>" +
-    d.users.map(u => { const e = u.effective || {}; return `<tr><td>${esc(u.user)}${u.settings && Object.keys(u.settings).length ? "" : ' <span class="mute">(defaults)</span>'}</td>
+    d.users.map(u => { const e = u.effective || {}; return `<tr><td>${esc(u.user)}${u.settings && Object.keys(u.settings).length ? "" : ' <span class="mute">(defaults)</span>'}${u.admin ? '<br><span class="ok">admin: not limited by the policy</span>' : ""}</td>
       <td>${e.allowed ? '<span class="ok">yes</span>' : '<span class="bad">no</span>'}</td><td>${esc((e.kinds||[]).join(", "))}</td>
       <td>${e.unsupervised ? "yes" : "no"}</td><td>${esc(e.request_hours_max)} / ${esc(e.session_hours_max)}</td>
       <td>${esc((e.limits||{}).laser_power_pct_max)}</td><td>${esc(e.email)}</td><td>${esc(u.last_use || "")}</td>
@@ -358,8 +387,17 @@ function show(d){
   document.querySelectorAll("button[data-u]").forEach(b => b.onclick = () => edit(b.dataset.u));
   $("admins").value = (P.admins || []).join("\\n");
   const s = d.session;
-  $("session").innerHTML = s ? `<table>${Object.entries(s).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>`
-    : '<span class="mute">No session (sessions come with the session server, step 2).</span>';
+  $("session").innerHTML = s ? `<table>${[["Account", s.display && s.display !== s.user ? s.display + " (" + s.user + ")" : s.user],
+      ["Since", s.started_at], ["Until", s.until], ["Paired with a chat", s.paired ? "yes, " + (s.paired_at || "") : "not yet"],
+      ["Request running", s.request || "none"], ["Requests in this session", s.requests], ["Unsupervised runs", s.unsupervised ? "yes" : "no"],
+      ["Contact", s.contact || ""], ["PC", (s.host || "") + " (process " + s.pid + ")"]].map(([k, v]) =>
+      `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>
+      <p><button id="endSession" ${d.writable ? "" : "disabled"}>End this session</button></p>`
+    : '<span class="mute">No session.</span>';
+  if (s && $("endSession")) $("endSession").onclick = async () => {
+    if (!confirm("End " + s.user + "'s session? Its chat loses access at once.")) return;
+    const stop = !!s.request && confirm("Also stop the request that is running (" + s.request + ")? Cancel keeps it running.");
+    say(await post({op:"end_session", stop_request: stop}), "session ended"); };
   $("ucount").textContent = `${d.usage_count} rows`;
   $("usage").innerHTML = "<tr><th>Account</th><th>Request</th><th>Start</th><th>End</th><th>min</th><th>Acquiring s</th>"
     + "<th>Kinds</th><th>Outcome</th></tr>" + d.usage.map(r => `<tr><td>${esc(r.user)}</td><td>${esc(r.request)}</td>

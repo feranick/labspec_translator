@@ -416,8 +416,9 @@ class NetPanelServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, source, port: int = DEFAULT_PORT, link_host: str | None = None, bind: str = "0.0.0.0",
-                 write_state: bool = True):
+                 write_state: bool = True, mcp=None):
         self.source = source
+        self.mcp = mcp                      # a facility session (sessions.Session): /mcp, its MCP server
         self.nm = names()
         extra = [link_host] if link_host else []
         self.tls = ensure_cert(self.nm, extra)
@@ -564,6 +565,8 @@ class _NetHandler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._refuse_host()
         u = urlsplit(self.path)
+        if u.path == "/mcp":                # no server-sent event stream: POST only (allowed by the MCP spec)
+            return self._send(405, b"", extra={"Allow": "POST"})
         q = parse_qs(u.query)
         if u.path == "/" and "code" in q:
             ok, _why = redeem(q["code"][0])
@@ -585,6 +588,11 @@ class _NetHandler(BaseHTTPRequestHandler):
             return self._json(200, self.server.source.get())
         return self._json(404, {"error": "not found"})
 
+    def do_DELETE(self):
+        if not self._host_ok():
+            return self._refuse_host()
+        self._send(405 if urlsplit(self.path).path == "/mcp" else 404, b"")
+
     def do_HEAD(self):
         if not self._host_ok():
             return self._refuse_host()
@@ -593,12 +601,22 @@ class _NetHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_ok():
             return self._refuse_host()
+        p = urlsplit(self.path).path
+        limit = 4 * 1024 * 1024 if p == "/mcp" else 65536
         try:
-            n = min(int(self.headers.get("Content-Length") or 0), 65536)
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > limit:
+                self.close_connection = True
+                return self._json(413, {"ok": False, "error": "too large"})
             raw = self.rfile.read(n) if n else b""
         except (ValueError, OSError):
             self.close_connection = True
             return self._json(400, {"ok": False, "error": "a JSON body"})
+        if p == "/mcp" and self.server.mcp is not None:
+            # the facility session's MCP server (Streamable HTTP, JSON responses): its own auth (a bearer token
+            # from pairing; never the panel's cookie)
+            code, hdrs, body = self.server.mcp.handle_mcp(dict(self.headers.items()), raw)
+            return self._send(code, body, hdrs.pop("Content-Type", "application/json"), hdrs)
         if not self.server.session_ok(self._token()):
             return self._json(401, {"ok": False, "error": "no session: open the panel with the link from the chat"})
         if self.headers.get("X-Ls6t") != "1":
@@ -612,7 +630,6 @@ class _NetHandler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self._json(400, {"ok": False, "error": "a JSON body"})
-        p = urlsplit(self.path).path
         if p == "/stop":
             return self._json(200, self.server.source.act({"op": "stop"}))
         if p == "/answer":

@@ -191,6 +191,14 @@ def main(argv=None) -> int:
     s.add_argument("--from", dest="from_dir", help="init: the folder to copy the instrument data from (default: "
                                                    "this account's LS6T_HOME)")
     s = sub.add_parser("admin-feed", help="for the admin page on another computer, over SSH")
+    s = sub.add_parser("client", help="the facility session's client for a chat app (stdio MCP server): pair with "
+                                      "the line from `ls6t session`, then the PC's tools")
+    s = sub.add_parser("session", help="a facility session at the Raman: the line to type in the chat, the panel, "
+                                       "End session (the window; --no-window: in this console)")
+    s.add_argument("--no-window", action="store_true", help="in this console (no tkinter)")
+    s.add_argument("--port", type=int, default=None, help="the HTTPS port (the network panel's, 8643)")
+    s.add_argument("--network-host", metavar="NAME", help="the PC's name or IP in the line (default: its full name, "
+                                                          "else its LAN IP)")
     s = sub.add_parser("panel-feed", help="for a panel on another computer, over SSH: state lines out, commands in")
     s.add_argument("--interval", type=float, default=1.0)
     s = sub.add_parser("ui", help="a window showing the Raman's state (read only)")
@@ -424,6 +432,15 @@ def main(argv=None) -> int:
             print(f"ls6t admin: {why}", flush=True)
             return 1
         return AP.serve(AP.LocalAdmin(), a.port, not a.no_browser)
+    elif a.cmd == "session":
+        if a.no_window:
+            from . import netpanel as NP, sessions as SS
+            return SS.run_console(a.port if a.port is not None else NP.DEFAULT_PORT, a.network_host)
+        from . import sessionui
+        return sessionui.main(a.port, a.network_host)
+    elif a.cmd == "client":
+        from . import client
+        return client.serve()
     elif a.cmd == "admin-feed":
         from . import adminpanel as AP
         return AP.feed()

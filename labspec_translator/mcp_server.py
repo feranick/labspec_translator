@@ -426,7 +426,11 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--http", type=int, help="serve MCP over streamable HTTP on this port (default: stdio)")
     ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--access", choices=["user"], help="facility PC: run as a user whatever the account's rights "
+                                                         "(LS6T_ACCESS=user; it only lowers rights)")
     a = ap.parse_args()
+    if a.access:
+        os.environ["LS6T_ACCESS"] = a.access
     if a.http is None:
         server.run()
     elif _V2:
