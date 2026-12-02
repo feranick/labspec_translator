@@ -110,3 +110,20 @@ def test_the_confirm_tool_is_offered():
     from labspec_translator import mcp_server
     assert callable(mcp_server.confirm) and "awaiting_confirmation" in mcp_server.INSTRUCTIONS
     assert "never on your own" in (mcp_server.confirm.__doc__ or "")
+
+
+def test_the_flat_tool_returns_the_question_at_once():
+    """measure_spectrum (the flat tools) returns as soon as a question the chat can answer waits, with it in its
+    answer (2026-12-01: the tool waited 90 s and its summary never showed the question)."""
+    S.ensure(config.active_bridge_dir())
+    (config.active_bridge_dir() / "sim_remote_wait").write_text("1")
+    t0 = time.time()
+    r = api.measure_spectrum(532, 520.7, exposure_s=0.2, accumulations=1, grating=1800, filter="10%",
+                             objective="x100", peak_cm1=520.7, wait_total_s=60, inline=True)
+    assert time.time() - t0 < 30 and not r["done"], r
+    a = r["awaiting_confirmation"]
+    assert a["question"].startswith("ls6t is about to expose") and "word for word" in r["next"]
+    assert "the chat" in r["waiting_for"]
+    assert api.confirm(r["request"], "yes", a["question_id"])["ok"]
+    done = api.status(r["request"], wait_s=90)
+    assert done["state"] == "done", done.get("why")

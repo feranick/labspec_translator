@@ -394,12 +394,17 @@ def _summary(st: dict) -> dict:
     out["studies"] = res
     if st.get("waiting_for"):
         out["waiting_for"] = st["waiting_for"]
+    if st.get("awaiting_confirmation"):
+        out["awaiting_confirmation"] = st["awaiting_confirmation"]
     rel = st.get("shutter_hold_released")
     if rel is not None:
         out["shutter_hold_released"] = rel
     if rel is not True and (rel is not None or LASER_MAY_BE_ON_TAG in str(st.get("why", ""))):
         out["next"] = ("the laser shutter may still be held open: call instrument(action=\"laser_off\") now (it only "
                        "closes the shutter) and tell the user")
+    elif not st.get("done") and st.get("awaiting_confirmation"):
+        out["next"] = (st.get("next") or "show the person awaiting_confirmation.question word for word; call confirm "
+                       "only with their own answer")
     elif not st.get("done") and st.get("waiting_for"):
         out["next"] = (f"waiting for the operator's go-ahead in LabSpec: tell the user someone at the instrument "
                        f"must answer it; then call study_status(request=\"{st.get('request')}\") until done")
@@ -438,8 +443,10 @@ def run_and_wait(studies: dict, wait_total_s: float | None = None, inline: bool 
     CURRENT_FLAT["request"] = s["request"]
     end = time.monotonic() + max(0.0, float(wait_total_s))
     st = status(s["request"], 0)
-    while not st.get("done") and time.monotonic() < end:
-        st = status(s["request"], min(30.0, max(0.5, end - time.monotonic())))
+    while not st.get("done") and time.monotonic() < end and not st.get("awaiting_confirmation"):
+        # a question the chat can answer: returned at once, so the person sees it (2026-12-01: the flat tool waited
+        # its 90 s and its summary never showed the question)
+        st = status(s["request"], min(2.0, max(0.5, end - time.monotonic())))
     st.setdefault("request", s["request"])
     return _summary(st)
 
@@ -682,7 +689,8 @@ def waiting_for(folder) -> str | None:
     w = runner.read_json(Path(folder) / "waiting.json", None)
     if not w:
         return None
-    return (f"the operator's go-ahead in LabSpec ({time.time() - float(w.get('since', time.time())):.0f} s so far)"
+    return (f"the operator's go-ahead in {w.get('answer_in') or 'LabSpec'} "
+            f"({time.time() - float(w.get('since', time.time())):.0f} s so far)"
             + (f": {w['text']}" if w.get("text") else ""))
 
 
