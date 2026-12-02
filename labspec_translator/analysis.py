@@ -22,7 +22,7 @@ from .calibration_learn import (
     UNFOLLOWED_MIN_CM1, WIDTH_CHANGE_FRAC, WINDOW_PAIR_MAX_H, WINDOW_PAIR_MIN_NM, WINDOW_SAME_NM,
     WINDOW_TERM_CAP_CM1, _anchor_repeats, _clean_rep_entry, _cm1_per_px, _common_creep,
     _landing_steps, _learn_first_landing, _repeat_offsets, _robust_sd, _tight_sd,
-    _u_total, _unfollowed_term, landing_threshold, learn_laser_line_sd,
+    _u_total, _unfollowed_term, _followed_residual_term, landing_threshold, learn_laser_line_sd,
     learn_window_rate, learn_zero_creep, learn_zero_drift, repeat_stats,
     spectro_repeatability, zero_creep,
 )
@@ -1607,6 +1607,7 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
         import re as _re
         cu_f["expected_uncertainty_from"] = _re.sub(r"; the first landing after a grating change \([^)]*\)", "",
                                                     str(cu_f.get("expected_uncertainty_from") or ""))
+    _followed_residual_term(cu_f, plateau_report)
     if isinstance(cu_f, dict) and cu_f.get("expected_uncertainty_cm1") is not None:
         tol_u = float(prof["checks"]["si_tol_cm1"])
         eu_ = float(cu_f["expected_uncertainty_cm1"])

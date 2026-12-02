@@ -4270,3 +4270,61 @@ def test_a_return_home_says_where_the_stage_was_and_why():
     assert "0.71 µm from the home spot" in r["xy_why"] and "no study in this request moves it" in r["xy_why"], r
     ctx.xy_movers = [{"study": "m", "kind": "map"}]
     assert "studies that move it: m (map)" in RC._return_home(ctx)["xy_why"]
+
+
+def test_a_followed_steps_residual_widens_the_expected_uncertainty():
+    """T9.52, 2 Dec: a landing of +1.18 cm-1 followed with Si at +0.90 left -0.28 in the result while it claimed
+    +-0.25 (two runs 3 min apart differed by 0.36). The largest residual of a followed step is its own part of the
+    expected uncertainty, in quadrature with the rest; a residual under 0.1 or a step not followed adds nothing."""
+    from labspec_translator.calibration_learn import _followed_residual_term
+    cu = {"expected_uncertainty_parts": {"repositioning": 0.25, "correction_sem": 0.03},
+          "expected_uncertainty_cm1": 0.252, "expected_uncertainty_from": "profile"}
+    _followed_residual_term(cu, [{"points": [0, 1, 2, 3, 4], "applied": True, "step_cm1": 1.18,
+                                  "raman_moved_cm1": 0.90, "residual_cm1": -0.28, "landing": True}])
+    assert cu["expected_uncertainty_parts"]["followed_residual"] == 0.28
+    assert cu["expected_uncertainty_cm1"] == pytest.approx((0.25 ** 2 + 0.03 ** 2 + 0.28 ** 2) ** 0.5, abs=0.002)
+    assert "a followed step's residual (0.28" in cu["expected_uncertainty_from"]
+    for rep in ([{"points": [0], "applied": True, "step_cm1": 0.8, "residual_cm1": 0.05}],
+                [{"points": [0], "applied": False, "step_cm1": 0.8, "residual_cm1": 0.6}]):
+        cu2 = {"expected_uncertainty_parts": {"repositioning": 0.25}, "expected_uncertainty_cm1": 0.25}
+        _followed_residual_term(cu2, rep)
+        assert "followed_residual" not in cu2["expected_uncertainty_parts"] and cu2["expected_uncertainty_cm1"] == 0.25
+
+
+def test_a_stop_during_the_settling_wait_is_recorded(tmp_path):
+    """Session window STOP, 2 Dec: stopped 6.5 s into a 40 s settling wait, the result said settle_waited_s 40 and had
+    no shutter_hold record, so nothing showed the shutter had closed. The wait as it ran, cut short, the laser-on
+    time, and the bridge's release at the stop are now in the result."""
+    import threading
+    _profile_with_shutter(tmp_path)
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    prof = P.load()
+    lk = next(k for k, v in prof["lasers"].items() if abs(v["nm"] - 532) < 1)
+    prof["lasers"][lk].update(hold_shutter=True, hold_open_s=200.0)       # 2 s in the sim's time (x 0.01)
+    P.save(prof)
+    sp = {"kind": "series", "sample": {"name": "Si"}, "setup": SETUP,
+          "acquire": {"center_cm1": 520, "exposure_s": 0.2, "shutter": "hold"}, "series": {"count": 3, "interval_s": 0}}
+    stop_ = {"done": False}
+
+    def press_stop():
+        t0 = time.time()
+        while time.time() - t0 < 60:
+            for f_ in config.out_dir().glob("run_*/runner.log"):
+                if "-> shutter_hold" in f_.read_text(errors="ignore"):
+                    time.sleep(0.5)
+                    (bdir / "sim_operator_stop").write_text("1")
+                    stop_["done"] = True
+                    return
+            time.sleep(0.05)
+    th = threading.Thread(target=press_stop, daemon=True)
+    th.start()
+    st = run_inline({"s": sp})
+    th.join(5)
+    s = st["studies"]["s"]
+    assert stop_["done"] and not s.get("spectra"), s.get("unreliable_because")
+    se = s["settle"]
+    assert 0.2 < se["settle_waited_s"] < 2.0 and "stopped after" in se["cut_short"], se
+    sh = s["shutter_hold"]
+    assert sh["released"] is True and "the shutter closed during the settling wait" in sh["released_by"], sh
+    assert 0.2 < s["laser_on_s"] < 2.0, s.get("laser_on_s")

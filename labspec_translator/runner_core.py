@@ -563,9 +563,17 @@ class Ctx:
         if w > 0 and getattr(self, "study_dir", None) is not None:
             _progress(self.study_dir, stage="settling", settle_s=round(w, 1))
         self._hold_open_t = time.time()           # the shutter opens at the start of the wait
-        r = self.call("shutter_hold", timeout_s=30 + w, state="on", max_s=getattr(self, "hold_max_s", 3600),
-                      idle_s=getattr(self, "hold_idle_s", 60), open_wait_s=w, **motor_args(self.prof))
+        try:
+            r = self.call("shutter_hold", timeout_s=30 + w, state="on", max_s=getattr(self, "hold_max_s", 3600),
+                          idle_s=getattr(self, "hold_idle_s", 60), open_wait_s=w, **motor_args(self.prof))
+        except Stop as exc:
+            if exc.by in ("operator", "cancel"):
+                self._stopped_in_wait(w)
+            self._hold_open_t = None
+            raise
         if not r.get("ok"):
+            if r.get("stopped_by") or str(r.get("cancelled", "")) == "1":
+                self._stopped_in_wait(w)
             self._hold_open_t = None
             if r.get("stopped_by"):
                 raise Stop("stopped by the operator in LabSpec" if r.get("stopped_by") == "operator" else "cancelled",
@@ -576,6 +584,21 @@ class Ctx:
                               "label_while_held": r.get("hold_label"),
                               **({"open_wait_s": _f(r.get("open_wait_s"))} if r.get("open_wait_s") not in (None, "")
                                  else {})})
+
+    def _stopped_in_wait(self, w: float) -> None:
+        """Stopped during the settling wait: the bridge closed the shutter and restored LabSpec's shutter mode
+        (HoldRelease "stopped"). The record says so, with the wait as it ran (session window STOP, 2 Dec:
+        settle_waited_s 40 after 6.5 s, and no shutter_hold record)."""
+        if self._hold_open_t is None:
+            return
+        ran = max(0.0, time.time() - self._hold_open_t)
+        self.laser_on_s += ran
+        info = getattr(self, "settle_info", None)
+        if isinstance(info, dict):
+            info.update(settle_waited_s=round(ran, 1), cut_short=f"stopped after {ran:.1f} of {w:g} s")
+        self.hold_log.append({"held": True, "open_wait_s": round(ran, 1), "cut_short": True})
+        self.hold_log.append({"released": True, "by": "the bridge at the stop: the shutter closed during the "
+                                                      "settling wait"})
 
     def _exposure_used(self, r: dict, params: dict) -> None:
         """The exposure LabSpec really used, from the spectrum's acquisition info. 2026-11-23: with LabSpec's
@@ -1327,9 +1350,15 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
         else:
             ctx.holding = False
             ctx.call("shutter_hold", timeout_s=30, state="off")
+    stop_ = None
     try:
         from . import runner as _R
         res = _R._run_kind(name, study, ctx)
+    except Stop as exc_:
+        # a stop (operator, cancel) after the study wrote its result: that result still gets the shutter and
+        # laser-on records below (session window STOP, 2 Dec: no shutter_hold, no laser_on_s after a stop)
+        stop_ = exc_
+        res = read_json(ctx.folder / name / f"{name}.json") if (ctx.folder / name / f"{name}.json").exists() else None
     finally:
         ctx.hold_wanted = False
         if ctx.holding and getattr(ctx, "keep_hold", False):
@@ -1372,6 +1401,8 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
                                    "times_held": len(holds),
                                    "continued_from_previous_study": any(h.get("continued") for h in ctx.hold_log),
                                    "kept_for_next_study": any(h.get("kept_for_next_study") for h in ctx.hold_log),
+                                   "released_by": next((h.get("by") for h in reversed(ctx.hold_log)
+                                                        if h.get("released") and h.get("by")), None),
                                    "released": ("kept for the next study (same laser)"
                                                 if any(h.get("kept_for_next_study") for h in ctx.hold_log) else
                                                 all(h.get("released", True) for h in ctx.hold_log if "released" in h)),
@@ -1398,6 +1429,12 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
         f = ctx.folder / name / f"{name}.json"
         if f.exists():
             write_json(f, clean(res))
+    if stop_ is not None:
+        if isinstance(res, dict) and kind not in NO_HOLD_KINDS:
+            f = ctx.folder / name / f"{name}.json"       # the laser-on time and shutter record written above
+            if f.exists() and not ctx.hold_log:
+                write_json(f, clean(res))
+        raise stop_
     return res
 
 

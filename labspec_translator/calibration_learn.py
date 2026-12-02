@@ -421,6 +421,30 @@ def _unfollowed_term(cu_, dr: float, dpk) -> None:
                                         ).lstrip("; ")
 
 
+FOLLOWED_RESIDUAL_MIN_CM1 = 0.1   # a followed step's residual below this is within the fit's own scatter
+
+
+def _followed_residual_term(cu_, plateau_report: list) -> None:
+    """A step that was followed (landing or hop) leaves what the Raman peaks moved beyond the laser line: the largest
+    such residual into the expected uncertainty as its own part (followed_residual) (T9.52, 2 Dec: a landing of
+    +1.18 followed with Si at +0.90 left -0.28 in the result while it claimed +-0.25; two runs 3 min apart differed
+    by 0.36)."""
+    if not isinstance(cu_, dict):
+        return
+    res_ = [abs(float(p_["residual_cm1"])) for p_ in (plateau_report or [])
+            if p_.get("applied") and p_.get("residual_cm1") is not None and abs(float(p_.get("step_cm1") or 0)) > 1e-9]
+    t_ = max(res_) if res_ else 0.0
+    if t_ < FOLLOWED_RESIDUAL_MIN_CM1:
+        return
+    parts_ = dict(cu_.get("expected_uncertainty_parts") or {})
+    parts_["followed_residual"] = round(t_, 3)
+    cu_["expected_uncertainty_parts"] = parts_
+    cu_["expected_uncertainty_cm1"] = _u_total(parts_)
+    cu_["expected_uncertainty_from"] = (str(cu_.get("expected_uncertainty_from") or "")
+                                        + f"; a followed step's residual ({t_:.2f}: the Raman peaks did not move "
+                                          "exactly with the laser line)").lstrip("; ")
+
+
 def _u_total(parts: dict) -> float:
     """The expected uncertainty from its independent parts (in quadrature); the learned first landing and a move seen
     in this study but not followed are the same landing: only the larger of the two counts."""
