@@ -262,19 +262,35 @@ jobs:
         run: |
           $dir = "$env:ProgramFiles\ls6t"
           $fac = "$env:ProgramData\ls6t"
-          $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait -PassThru
-          Start-Sleep -Seconds 20
-          if (Test-Path "$dir\python") { throw "the uninstaller left the program files" }
-          if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ls6t") { throw "the uninstaller left the Start menu" }
-          netsh advfirewall firewall show rule name="ls6t session" | Out-Null
-          if ($LASTEXITCODE -eq 0) { throw "the uninstaller left the firewall rule" }
-          if (-not (Test-Path "$fac\policy.json")) { throw "the uninstaller removed the facility folder (it keeps it)" }
+          # in place (_?=): the uninstaller then does not copy itself to TEMP and return at once, so -Wait waits for
+          # the whole uninstall (2026.12.03.10: a fixed 20 s was too short for the per-machine uninstall: it ends
+          # the sessions and requests first, then removes the program)
+          $t0 = Get-Date
+          $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait -PassThru
+          Write-Host "uninstaller: exit code $($u.ExitCode) after $([int]((Get-Date) - $t0).TotalSeconds) s"
+          $bad = @()
+          $state = [ordered]@{
+            program_files_left = (Test-Path "$dir\python")
+            start_menu_left = (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ls6t")
+            hklm_entry_left = [bool](Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ls6t" -ErrorAction SilentlyContinue)
+            facility_kept = (Test-Path "$fac\policy.json")
+          }
+          $fw = netsh advfirewall firewall show rule name="ls6t session"
+          $state.firewall_rule_left = ($LASTEXITCODE -eq 0)
           $claude = "$env:APPDATA\Claude\claude_desktop_config.json"
           $codex = "$env:USERPROFILE\.codex\config.toml"
-          if ((Get-Content $claude | ConvertFrom-Json).mcpServers.ls6t) { throw "the Claude entry is still there" }
-          if (Select-String -Path $codex -Pattern '^\[mcp_servers\.ls6t\]' -Quiet) { throw "the Codex entry is still there" }
+          $state.claude_entry_left = [bool]((Get-Content $claude -Raw | ConvertFrom-Json).mcpServers.ls6t)
+          $state.codex_entry_left = (Select-String -Path $codex -Pattern '^\[mcp_servers\.ls6t\]' -Quiet)
           $mp = [Environment]::GetEnvironmentVariable("Path", "Machine")
-          if ($mp -like "*$dir\bin*") { throw "the uninstaller left the machine PATH entry" }
+          $state.machine_path_left = ($mp -like "*$dir\bin*")
+          $state | ConvertTo-Json | Write-Host
+          if ($state.firewall_rule_left) { $fw | Write-Host }
+          foreach ($k in @("program_files_left", "start_menu_left", "hklm_entry_left", "firewall_rule_left",
+                           "claude_entry_left", "codex_entry_left", "machine_path_left")) {
+            if ($state[$k]) { $bad += $k }
+          }
+          if (-not $state.facility_kept) { $bad += "facility_folder_removed (the uninstaller keeps it)" }
+          if ($bad) { throw "the uninstall left or removed: $($bad -join ', ')" }
 
       - uses: actions/upload-artifact@v6
         if: always()
