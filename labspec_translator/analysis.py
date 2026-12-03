@@ -23,6 +23,7 @@ from .calibration_learn import (
     WINDOW_TERM_CAP_CM1, _anchor_repeats, _clean_rep_entry, _cm1_per_px, _common_creep,
     _landing_steps, _learn_first_landing, _repeat_offsets, _robust_sd, _tight_sd,
     _u_total, _unfollowed_term, _followed_residual_term, landing_threshold, learn_laser_line_sd,
+    FOLLOWED_RESIDUAL_MIN_CM1,
     learn_window_rate, learn_zero_creep, learn_zero_drift, repeat_stats,
     spectro_repeatability, zero_creep,
 )
@@ -37,7 +38,8 @@ def _f(v):
 
 LASER_JUMP_CM1 = 1.5     # the laser line moving more than this between spectra: a mode hop
 ZERO_JUMP_CM1 = 3.0      # followed, but more than this: the corrected zero is uncertain (about 1 cm-1 left)
-RESIDUAL_MAX_CM1 = 0.5   # followed, but the Raman peaks moved this much more or less than the laser line: uncertain
+RESIDUAL_MAX_CM1 = 0.5   # (before 2026.12.03.2: a followed step's leftover over this marked a point uncertain; the
+#                          profile's checks.si_tol_cm1 decides now, for the point and the result alike)
 WEAK_POINT_FRAC = 0.2    # a spectrum whose signal is under this fraction of the study's median: kept out
 FOLLOW_MIN_CM1 = 3.0     # 'correct' applies a laser-line step only above this (and with the Raman peaks moving too)
 STALE_DRIFT_CM1 = 0.5        # the laser line this far from the calibration's: the correction is stale (warned)
@@ -157,6 +159,13 @@ def _landing_tolerance(step: float, line_positions: list, sd_used: float) -> flo
     return max(0.3, 0.25 * abs(float(step)), 2.0 * sd / math.sqrt(n))
 
 
+def _mode_change_measured(plateau_report: list, jump: float) -> bool:
+    """Every plateau far from the calibration's laser line (another mode) was followed with its leftover measured by
+    a Raman peak."""
+    far = [p for p in (plateau_report or []) if abs(float(p.get("step_cm1") or 0.0)) > jump]
+    return bool(far) and all(p.get("applied") and p.get("residual_cm1") is not None for p in far)
+
+
 def _pts(points: list) -> str:
     """Point numbers as ranges: [0] -> "0", [1, 2, 3, 4] -> "1-4", [1, 3] -> "1, 3"."""
     pts = sorted(int(p) for p in points)
@@ -193,7 +202,7 @@ def _hop_message(plateaus: list, plateau_report: list, smv: bool, ll_mode: str, 
            for p in pr["points"]]
     nfol = [p for pr in plateau_report if not pr.get("applied") for p in pr["points"]]
     res = [pr for pr in plateau_report if pr.get("applied") and pr.get("residual_cm1") is not None
-           and abs(float(pr["residual_cm1"])) > RESIDUAL_MAX_CM1]
+           and abs(float(pr["residual_cm1"])) >= FOLLOWED_RESIDUAL_MIN_CM1]
     msg += (f"; followed (acquire.laser_reference '{ll_mode_asked}') at point(s) {_pts(fol)}" if fol else
             f"; not followed anywhere (acquire.laser_reference '{ll_mode_asked}')")
     if nfol and fol:
@@ -620,7 +629,9 @@ def _analyse_zero_and_bg(study, per_point, prof, laser, rng, warnings, unreliabl
                 "a", "b", "time", "centre_nm", "interpolated_between_nm", "centre_far", "laser_line_cm1", "placement",
                 "range_match", "range_cm1", "pooled", "pooled_from", "repeats", "expected_uncertainty_cm1",
                 "expected_uncertainty_from", "expected_uncertainty_parts", "age_min", "window_distance_nm", "hole_um",
-                "objective", "labspec_started", "focus_sensitive", "labspec_params")
+                "objective", "labspec_started", "focus_sensitive", "labspec_params",
+                # what a re-analysis needs to use it again (2026-12-03: its reference and lines were missing)
+                "reference", "lines", "laser_line_fwhm_cm1")
                 if corr.get(k) is not None}, "before_labspec_restart": before_restart, "key": xcal.key(laser, grating, setup_),
                 **({"newer_correction_at_another_window": newer_} if newer_ else {}),
                 **({"age_h": round(xcal.age_h(corr), 2)} if xcal.age_h(corr) is not None else {})},
@@ -1369,16 +1380,28 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
         raman_off = {k: abs(v - med_p) > max(0.3, 3.0 * sd_p) for k, v in pos_.items()}
     else:
         raman_off = None
+    # one tolerance for a point's zero and for the result (Nicola, 2026-12-03): the profile's checks.si_tol_cm1. A
+    # followed step's point is uncertain when its own expected uncertainty (the zero's parts and its leftover in
+    # quadrature) exceeds it; a hop over ZERO_JUMP_CM1 only when no Raman peak measured its leftover
+    tol_pt = float(prof["checks"]["si_tol_cm1"])
+    tol_from = str(prof["checks"].get("si_tol_from") or "profile checks.si_tol_cm1")
+    cu0_ = (checks.get("zero") or {}).get("correction_used") or {}
+    base_eu = _u_total({k_: v_ for k_, v_ in (cu0_.get("expected_uncertainty_parts") or {}).items()
+                        if k_ != "followed_residual"}) if cu0_.get("expected_uncertainty_parts") else \
+        float(cu0_.get("expected_uncertainty_cm1") or 0.0)
     for r in per_point:
         why = []
         c_ = r.get("laser_line_correction_cm1")
-        if c_ is not None and abs(float(c_)) > ZERO_JUMP_CM1:
-            why.append(f"the laser line moved {-float(c_):+.1f} cm-1 (a hop)")
         res_ = next((p_.get("residual_cm1") for p_ in plateau_report if r["point"] in p_.get("points", [])
                      and p_.get("applied")), None)
-        if res_ is not None and abs(float(res_)) > RESIDUAL_MAX_CM1:
-            why.append(f"followed, but the Raman peaks moved {float(res_):+.1f} cm-1 more than the laser line: about "
-                       "that much may remain")
+        if res_ is not None:
+            pt_eu = math.sqrt(base_eu ** 2 + float(res_) ** 2)
+            if pt_eu > tol_pt:
+                why.append(f"followed, but the Raman peaks moved {float(res_):+.1f} cm-1 more than the laser line: its "
+                           f"zero is good to about +-{pt_eu:.2f} cm-1, more than the tolerance ({tol_pt:g} cm-1, "
+                           f"{tol_from})")
+        elif c_ is not None and abs(float(c_)) > ZERO_JUMP_CM1:
+            why.append(f"the laser line moved {-float(c_):+.1f} cm-1 (a hop no Raman peak measured)")
         w_ = (r.get("laser_line") or {}).get("fwhm_cm1")
         if ref_w and w_ and float(w_) > 1.2 * ref_w and r["point"] not in ll_bad:
             wtxt_ = (f"the laser line is {float(w_) / ref_w:.1f} x as wide as "
@@ -1431,17 +1454,6 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
             unreliable.append(f"zero uncertain at {len(uncertain)} of {n_used} spectra (the laser line jumped "
                               "or broadened: checks.zero_correction.uncertain_points); positions may be off by about "
                               "a cm-1: calibrate again")
-    # a followed step whose Raman peaks moved otherwise by more than RESIDUAL_MAX_CM1 leaves that much in the
-    # positions it covers: not reliable while those spectra count (T9.55, 2 Dec: a hop at point 0 followed with
-    # 2.2 cm-1 left was reported reliable, only a warning saying +-2.24)
-    for p_ in plateau_report:
-        res_p = p_.get("residual_cm1")
-        pts_p = [q for q in (p_.get("points") or []) if q not in excluded]
-        if p_.get("applied") and res_p is not None and abs(float(res_p)) > RESIDUAL_MAX_CM1 and pts_p:
-            unreliable.append(f"the laser line was followed at point(s) {_pts(pts_p)}, but the Raman peaks moved "
-                              f"{float(p_.get('raman_moved_cm1') or 0):+.1f} cm-1 against its "
-                              f"{float(p_.get('step_cm1') or 0):+.1f}: about {abs(float(res_p)):.1f} cm-1 may remain "
-                              "there (checks.zero_correction.plateaus)")
     miss = [r["point"] for r in per_point if not (r.get("laser_line") or {}).get("ok") and r["point"] not in excluded]
     if ll_mode == "correct" and miss and not (anchor and not study.get("acquire", {}).get("laser_reference")):
         # (2026-11-24: 'no laser line was found in spectra :' with an empty list, when every spectrum after the
@@ -1476,6 +1488,12 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
             if abs(dr) > ZERO_JUMP_CM1 and kind == "calibration":
                 warnings.append(f"the laser line sits {dr:+.1f} cm-1 from where it was at the last calibration: the "
                                 "laser is in another mode; this calibration measures the zero in the mode it is in now")
+            elif abs(dr) > ZERO_JUMP_CM1 and not corr_broad and _mode_change_measured(plateau_report, ZERO_JUMP_CM1):
+                # followed, and the Raman peaks measured what is left: that leftover is in the expected uncertainty
+                # and the tolerance decides (Nicola, 2026-12-03: one rule)
+                warnings.append(f"the laser line sits {dr:+.1f} cm-1 from where it was at the calibration (another "
+                                "mode: a hop or multimode); followed, and what the Raman peaks show is left is in the "
+                                "expected uncertainty (checks.zero_correction.plateaus)")
             elif abs(dr) > ZERO_JUMP_CM1 and not corr_broad:
                 # (not with a broad line: at 600 it read +3.48 and +1.92 three seconds apart, no move: 2026-11-26)
                 # 2026-11-25: a native map ran with the 637.75 laser hopped (line -8.5 cm-1 from the calibration's,
@@ -1636,16 +1654,22 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
     _followed_residual_term(cu_f, plateau_report)
     if isinstance(cu_f, dict) and cu_f.get("expected_uncertainty_cm1") is not None:
         tol_u = float(prof["checks"]["si_tol_cm1"])
+        tol_src = str(prof["checks"].get("si_tol_from") or "profile checks.si_tol_cm1")
         eu_ = float(cu_f["expected_uncertainty_cm1"])
+        (checks.get("zero") or {}).update(tolerance_cm1=tol_u, tolerance_from=tol_src)
         if eu_ > tol_u:
-            # one statement with the final value (T9.18: three warnings quoted +-2.4, +-1.6 and "about a cm-1"
-            # while the field said +-2.84)
+            # over the tolerance, whatever the cause, the positions are not good to it: not reliable (Nicola,
+            # 2026-12-03: one rule, the number the result states and the profile sets; it was a warning, and a
+            # hop's 2.2 cm-1 leftover came out reliable). One statement with the final value (T9.18)
             parts_s = ", ".join(f"{k_.replace('_', ' ')} {float(v_):.2f}"
                                 for k_, v_ in (cu_f.get("expected_uncertainty_parts") or {}).items() if v_)
-            warnings.append(f"the zero here is good to about +-{eu_:.2f} cm-1 (checks.zero.correction_used: "
-                            f"{parts_s or cu_f.get('expected_uncertainty_from')}), more than the tolerance "
-                            f"({tol_u:g}): calibrate shortly before, and measure at the same centre without moving "
-                            "the spectrometer in between")
+            msg_ = (f"the zero here is good to about +-{eu_:.2f} cm-1 ({parts_s or cu_f.get('expected_uncertainty_from')}"
+                    f"), more than the tolerance ({tol_u:g} cm-1, {tol_src}): calibrate shortly before, and measure "
+                    "at the same centre without moving the spectrometer in between")
+            if kind == "calibration":
+                warnings.append(msg_ + " (the correction used before this calibration)")
+            else:
+                unreliable.append(msg_)
     if kind == "series" and laser:
         # the laser line's jitter with the spectrometer still (a series moves nothing): its own scatter, learned
         # for the landing threshold (Nicola, 2026-11-25); successive differences, so a creep does not count

@@ -95,6 +95,7 @@ def main(argv=None) -> int:
     s.add_argument("request")
     s.add_argument("--study", default=None)
     s.add_argument("--correction", default="as used", choices=["as used", "current"])
+    s.add_argument("--tolerance-cm1", type=float, default=None, help="the zero tolerance for this re-analysis only")
     s = sub.add_parser("jobs")
     s.add_argument("--limit", type=int, default=20)
     s.add_argument("--active", action="store_true")
@@ -234,7 +235,7 @@ def main(argv=None) -> int:
     elif a.cmd == "inputs":
         _print(api.inputs(_studies(a.studies)[a.name], a.name))
     elif a.cmd == "reanalyse":
-        _print(api.reanalyse(a.request, a.study, a.correction))
+        _print(api.reanalyse(a.request, a.study, a.correction, a.tolerance_cm1))
     elif a.cmd == "cancel":
         _print(api.cancel(a.request, by="ls6t cancel (a console)"))
     elif a.cmd == "jobs":

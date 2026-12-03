@@ -237,11 +237,12 @@ def _t_get_file(path: str, max_mb: float = 20) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
-def _t_reanalyse(request: str, study: str | None = None, correction: str = "as used") -> dict:
+def _t_reanalyse(request: str, study: str | None = None, correction: str = "as used",
+                 tolerance_cm1: float | None = None) -> dict:
     """One of this account's finished requests analysed again with this version (nothing on the instrument; learned
     data unchanged; the new result next to the original): the original's and the new outcomes side by side.
-    correction: "as used" (default) or "current"."""
-    return api.reanalyse(request, study, correction)
+    correction: "as used" (default) or "current"; tolerance_cm1: the zero tolerance for this re-analysis only."""
+    return api.reanalyse(request, study, correction, tolerance_cm1)
 
 
 def _t_get_image(path: str):

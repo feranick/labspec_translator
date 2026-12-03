@@ -288,7 +288,7 @@
   "name": "get_file"
  },
  {
-  "description": "One of this account's finished requests analysed again with this version (nothing on the instrument; learned data unchanged; the new result next to the original): the original's and the new outcomes side by side. correction: \"as used\" (default) or \"current\".",
+  "description": "One of this account's finished requests analysed again with this version (nothing on the instrument; learned data unchanged; the new result next to the original): the original's and the new outcomes side by side. correction: \"as used\" (default) or \"current\"; tolerance_cm1: the zero tolerance for this re-analysis only.",
   "inputSchema": {
    "properties": {
     "correction": {
@@ -300,6 +300,9 @@
     },
     "study": {
      "type": "string"
+    },
+    "tolerance_cm1": {
+     "type": "number"
     }
    },
    "required": [

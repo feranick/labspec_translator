@@ -417,14 +417,16 @@ def get_file(path: str, max_mb: float = 20) -> dict:
 
 
 @server.tool()
-def reanalyse(request: str, study: str | None = None, correction: str = "as used") -> dict:
+def reanalyse(request: str, study: str | None = None, correction: str = "as used",
+              tolerance_cm1: float | None = None) -> dict:
     """A finished request's saved spectra analysed again with this version's code (nothing on the instrument; what
     ls6t has learned is not changed). Writes the new result next to the original (<study>/reanalysis/...) and
     returns, per study, the original's and the new main outcomes side by side (reliable, positions, bad fits,
     jumps, plateaus, uncertainty) and which changed. correction: "as used" (the run's own zero correction, the
     default: only the code differs) or "current" (the one stored now). Kinds: spectrum, series, calibration (nothing
-    stored), ls6t's own maps."""
-    return api.reanalyse(request, study, correction)
+    stored), ls6t's own maps. tolerance_cm1: the zero tolerance for this re-analysis only (default the profile's
+    checks.si_tol_cm1; the stored profile is not changed)."""
+    return api.reanalyse(request, study, correction, tolerance_cm1)
 
 
 @server.tool()

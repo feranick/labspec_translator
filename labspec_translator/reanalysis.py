@@ -70,6 +70,10 @@ def _correction_as_used(used: dict | None, zero: dict | None = None):
         return
     corr = {k: v for k, v in used.items() if k not in DERIVED}
     corr.setdefault("reference", (zero or {}).get("reference") or "si")
+    if not corr.get("lines"):
+        # a result from before 2026.12.03.2 keeps no lines: the reference's own (the Raman peaks' move is measured
+        # against where they would read)
+        corr["lines"] = [{"reference_cm1": v} for v in xcal.REFERENCES.get(str(corr["reference"]).lower(), [])]
     orig = xcal.get
 
     def _get(*_a, **_k):
@@ -81,7 +85,8 @@ def _correction_as_used(used: dict | None, zero: dict | None = None):
         xcal.get = orig
 
 
-def reanalyse(folder: Path, study: str | None = None, correction: str = "as used") -> dict:
+def reanalyse(folder: Path, study: str | None = None, correction: str = "as used",
+              tolerance_cm1: float | None = None) -> dict:
     from . import profile as P
     from . import runner
     from .analysis import _f
@@ -96,8 +101,23 @@ def reanalyse(folder: Path, study: str | None = None, correction: str = "as used
     if study and study not in studies:
         return {"ok": False, "error": f"no study {study!r} in this request (it has: {', '.join(studies)})"}
     prof = P.load()
+    if tolerance_cm1 is not None:
+        # this re-analysis only: the stored profile is not changed (Nicola, 2026-12-03: case (b) at 0.5)
+        try:
+            tv_ = float(tolerance_cm1)
+            if tv_ <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "tolerance_cm1: a positive number of cm-1"}
+        import copy
+        prof = copy.deepcopy(prof)
+        orig_ = prof["checks"].get("si_tol_cm1")
+        prof["checks"]["si_tol_cm1"] = tv_
+        prof["checks"]["si_tol_from"] = f"this re-analysis's tolerance_cm1 (the profile's checks.si_tol_cm1 is {orig_:g})"
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    out: dict = {"ok": True, "request": str(folder), "version": __version__, "correction": correction, "studies": {}}
+    out: dict = {"ok": True, "request": str(folder), "version": __version__, "correction": correction,
+                 "tolerance_cm1": float(prof["checks"]["si_tol_cm1"]),
+                 "tolerance_from": prof["checks"].get("si_tol_from") or "profile checks.si_tol_cm1", "studies": {}}
     for name in names:
         res = read_json(folder / name / f"{name}.json", None)
         sdef = studies.get(name) or {}
@@ -198,7 +218,10 @@ def _summary_of(r: dict) -> dict:
                          for p in ((ck.get("zero_correction") or {}).get("plateaus") or [])],
             "laser_line_warnings": [w for w in (r.get("warnings") or []) if "laser line" in w or "laser-line" in w],
             "expected_uncertainty_cm1": (((ck.get("zero") or {}).get("correction_used") or {})
-                                         .get("expected_uncertainty_cm1"))}
+                                         .get("expected_uncertainty_cm1")),
+            "tolerance_cm1": (ck.get("zero") or {}).get("tolerance_cm1"),
+            "zero_uncertain": {str(x.get("point")): x.get("zero_uncertain") for x in (r.get("spectra") or [])
+                               if x.get("zero_uncertain")}}
 
 
 def _compare(old: dict, new: dict) -> dict:

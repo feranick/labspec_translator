@@ -16,7 +16,7 @@ Windows login on the PC can still use LabSpec directly.
 
 ## 1. One-time set-up (on the Raman PC)
 
-You need: ls6t installed on the PC (the installer from the releases page), LabSpec working, and a Windows account
+You need: ls6t installed on the PC (the installer from <https://github.com/feranick/labspec_translator/releases>), LabSpec working, and a Windows account
 that is an Administrator.
 
 1. **Make the facility folder.** Open PowerShell **as Administrator** and run:
@@ -64,6 +64,56 @@ that is an Administrator.
 
 6. **Check it.** `ls6t status` should show the facility folder in use, and `ls6t admin` (as Administrator) should
    open the admin page.
+
+---
+
+## 1b. Chat apps: on the PC, from your own computer, and for users
+
+ls6t works with the Claude desktop app, the ChatGPT desktop app (and Codex CLI / IDE, which share its settings),
+Gemini CLI, LM Studio and LM Studio Bionic. Each app runs ls6t as an MCP server under the name you give it.
+
+**On the Raman PC.** The installer's *Connect ls6t to the LLM apps found* option adds `ls6t` to each app it finds.
+For an app installed later, in PowerShell: `ls6t connect` (which apps are there and which run ls6t),
+`ls6t connect auto` (add it to all of them), `ls6t connect check` (start each entry as the app would). Restart the app
+afterwards. These run with your account's rights (an admin's).
+
+**From your own computer, over SSH** (an admin's rights; SSH logs in with a key, no password prompt): the entry runs
+ls6t on the PC through `ssh`. Use the PC's Python path from the installer (`C:/Users/<you>/AppData/Local/Programs/
+ls6t/python/python.exe`).
+
+- Claude desktop app (`claude_desktop_config.json`, in `"mcpServers"`) and Gemini CLI (`~/.gemini/settings.json`,
+  in `"mcpServers"`):
+
+  ```json
+  "ls6t": {
+    "command": "ssh",
+    "args": ["-T", "you@raman-pc.example.edu",
+             "C:/Users/you/AppData/Local/Programs/ls6t/python/python.exe -m labspec_translator.mcp_server"]
+  }
+  ```
+
+- ChatGPT desktop app / Codex (`~/.codex/config.toml`):
+
+  ```toml
+  [mcp_servers.ls6t]
+  command = "ssh"
+  args = ["-T", "you@raman-pc.example.edu",
+          "C:/Users/you/AppData/Local/Programs/ls6t/python/python.exe -m labspec_translator.mcp_server"]
+  tool_timeout_sec = 3600
+  ```
+
+- LM Studio Bionic (`~/.lmstudio/apps/bionic/.internal/ng-mcp.json`, quit Bionic first): a `"servers"` entry with
+  `"connection": {"type": "stdio", "command": "ssh", "args": [...the same...]}`, a unique `"id"` (a new UUID),
+  `"name": "ls6t"`, `"enabled": true`.
+
+To try what a user sees, add a second entry (e.g. `ls6t-user`) whose remote command ends in
+`-m labspec_translator.mcp_server --access user`: it runs with the policy applied, whatever your rights.
+
+**For users.** They connect to a **session** they start at the PC, not over SSH, with the ls6t client on their own
+computer. Send them [USER_GUIDE.md](USER_GUIDE.md); it has the download link,
+<https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip>, and the entries for each app. The zip
+unzips to a folder named `labspec_translator-main`: their `PYTHONPATH` is that folder, which the guide says. A
+client update is a new download unzipped over it, then a restart of their chat app.
 
 ---
 
@@ -148,7 +198,8 @@ The raw files are in `C:\ProgramData\ls6t\usage\` (one `<account>.jsonl` per acc
 ### For users
 
 What to tell users so they can connect: the PC's address, the port (8643), whether the panel runs, and the
-certificate's fingerprint (users can check it against the line in their session window).
+certificate's fingerprint (users can check it against the line in their session window). Their client comes from
+<https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip> (section 1b).
 
 ### Changes
 

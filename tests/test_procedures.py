@@ -1057,10 +1057,13 @@ def test_laser_line_and_stored_correction_do_not_count_the_zero_twice():
     assert "relative to the laser line" in zc["method"] and zc["stored"]["laser_line_cm1"] == stored["laser_line_cm1"]
     assert s["peaks_by_name"]["Si"]["position_cm1"] == pytest.approx(520.7, abs=0.6)
     # a hop over 3 cm-1 was followed, but the zero there is flagged uncertain (2026-11-24: about 1 cm-1 left)
-    assert zc["uncertain_points"] == [0] and "a hop" in s["spectra"][0]["zero_uncertain"]
-    assert any("zero uncertain" in w for w in s["warnings"])
-    # the only spectrum uncertain: not reliable (T9.46, 2 Dec: one Si spectrum reported reliable at +-1.03)
-    assert not s["reliable"] and any("zero uncertain at 1 of 1" in u for u in s["unreliable_because"]), \
+    # the hop was followed and Si measured what is left (about nothing): its leftover is in the expected uncertainty
+    # and the tolerance decides, no blanket "a hop" flag (Nicola, 2026-12-03: one rule)
+    pl_ = [p_ for p_ in zc["plateaus"] if p_.get("applied")]
+    assert pl_ and pl_[0]["residual_cm1"] is not None and abs(pl_[0]["residual_cm1"]) < 0.5, zc["plateaus"]
+    assert not zc.get("uncertain_points") and not s["spectra"][0].get("zero_uncertain")
+    assert any("another mode" in w and "expected uncertainty" in w for w in s["warnings"]), s["warnings"]
+    assert s["reliable"] == ((s["checks"]["zero"]["correction_used"].get("expected_uncertainty_cm1") or 0) <= 1.0), \
         s["unreliable_because"]
     # report mode (asked: with a laser line in the correction the default is 'anchor', 2026.11.25.13): the stored
     # correction only
@@ -1729,7 +1732,10 @@ def test_expected_uncertainty_warned_above_the_tolerance():
     sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": SETUP, "acquire": {"center_cm1": 520.7, "exposure_s": 1}}
     s = run_inline({"s": sp})["studies"]["s"]
     assert s["checks"]["zero"]["correction_used"]["expected_uncertainty_cm1"] == 1.1
-    assert any("good to about +-1.10" in w for w in s["warnings"]), s["warnings"]
+    # over the tolerance whatever the cause: not reliable, the reason giving the value and the tolerance's source
+    # (it was a warning until 2026.12.03.2)
+    assert not s["reliable"] and any("good to about +-1.10" in u and "profile checks.si_tol_cm1" in u
+                                     for u in s["unreliable_because"]), s["unreliable_because"]
     # measured with another approach than the profile's now: not used; the profile's own value wins
     store.write("spectro_repeatability.json", {"532@1800": {"moved_sd_cm1": 1.1, "approach_nm": 0.0}})
     assert "moved_sd_cm1" not in runner.spectro_repeatability(P.load(), 532, 1800)
@@ -2049,10 +2055,17 @@ def test_laser_line_far_from_the_calibrations_makes_the_result_unreliable():
     s = run_inline({"s": sp})["studies"]["s"]
     assert s["reliable"], s.get("unreliable_because")
     (bdir / "sim_xshift").write_text("-8.5,1.0")          # the laser hopped: line and Raman lines 8.5 cm-1 lower
+    # not followed (as the 2026-11-25 native map): another mode, not reliable
+    s = run_inline({"s": dict(sp, acquire=dict(sp["acquire"], laser_reference="report"))})["studies"]["s"]
+    assert not s["reliable"] and any("another mode" in u for u in s["unreliable_because"]), s["unreliable_because"]
+    # followed, and Si measured what is left: a note, and the tolerance decides (2026.12.03.2: one rule)
     s = run_inline({"s": sp})["studies"]["s"]
     (bdir / "sim_xshift").unlink()
     (bdir / "sim_laser_line").unlink()
-    assert not s["reliable"] and any("another mode" in u for u in s["unreliable_because"]), s["unreliable_because"]
+    assert any("another mode" in w and "expected uncertainty" in w for w in s["warnings"]), s["warnings"]
+    eu = s["checks"]["zero"]["correction_used"].get("expected_uncertainty_cm1") or 0
+    assert s["reliable"] == (eu <= 1.0 and not any("LabSpec was recalibrated" in u for u in s["unreliable_because"])), \
+        (eu, s["unreliable_because"])
 
 
 def test_unreliable_calibration_stores_nothing_and_fixed_profile_problems_clear(monkeypatch, tmp_path):
@@ -4443,10 +4456,9 @@ def test_reanalyse_with_the_correction_the_run_used():
     assert all("points" in p_ for p_ in c["now"]["plateaus"])
 
 
-def test_a_followed_hop_with_much_left_is_not_reliable():
-    """T9.55, 2 Dec: a hop followed with 2.2 cm-1 left (line -5.5, Si -7.7) was reported reliable, only a warning
-    saying +-2.24. A followed step that leaves more than RESIDUAL_MAX_CM1 at spectra that count makes the result not
-    reliable, naming the points and how much may remain."""
+def _zero_case(knobs: dict, profile_edit=None):
+    """A calibration, then a 3-spectrum anchored series with these simulator knobs (the laser's hop or landing and
+    the line alone off); the series' request and result."""
     bdir = config.active_bridge_dir()
     sim = S.ensure(bdir)
     (bdir / "sim_laser_line").write_text("1")
@@ -4455,20 +4467,77 @@ def test_a_followed_hop_with_much_left_is_not_reliable():
     try:
         run_inline({"c": {"kind": "calibration", "sample": {"name": "Si"}, "setup": setup, "acquire": acq,
                           "calibration": {"adjust": "ls6t", "store": "per_centre"}}})
-        # then the laser hops by -8.7 after the first spectrum (line and Raman), and the line alone reads 1.5 high
-        (bdir / "sim_shift_after_first").write_text("1")
+        if profile_edit:
+            prof = P.load()
+            profile_edit(prof)
+            P.save(prof)
+        for k_, v_ in knobs.items():
+            (bdir / k_).write_text(v_)
         sim._shift_armed = False
-        (bdir / "sim_laser_line_drift").write_text("1.5")
-        sim._ll_drift_n_fixed = True
+        sim._ll_drift_n_fixed = "sim_laser_line_drift" in knobs
         st = run_inline({"s": {"kind": "series", "sample": {"name": "Si"}, "setup": setup,
                                "acquire": dict(acq, laser_reference="anchor"), "series": {"count": 3, "interval_s": 0},
                                "process": {"peaks": [{"name": "Si", "near_cm1": 520.7, "window_cm1": 30}]}}})
     finally:
-        for f_ in ("sim_laser_line", "sim_shift_after_first", "sim_laser_line_drift"):
+        for f_ in ["sim_laser_line"] + list(knobs):
             (bdir / f_).unlink(missing_ok=True)
         sim._ll_drift_n_fixed = False
-    s = st["studies"]["s"]
-    plats = s["checks"]["zero_correction"]["plateaus"]
-    followed = [p_ for p_ in plats if p_.get("applied") and abs(p_.get("residual_cm1") or 0) > 0.5]
-    assert followed, plats
-    assert not s["reliable"] and any("may remain there" in u for u in s["unreliable_because"]), s["unreliable_because"]
+    return st["request"], st["studies"]["s"]
+
+
+def _followed(s):
+    return [p_ for p_ in s["checks"]["zero_correction"]["plateaus"] if p_.get("applied")
+            and abs(p_.get("step_cm1") or 0) > 1e-9]
+
+
+def test_one_tolerance_for_a_points_zero_and_the_result():
+    """Nicola, 2026-12-03: one number decides, the profile's checks.si_tol_cm1, which the result states: a point is
+    zero_uncertain for a followed step's leftover exactly when its own expected uncertainty exceeds it, and the
+    result is not reliable when its expected uncertainty does, whatever the cause. A hop leaving 0.7: reliable at
+    1, not at 0.5 (re-analysed with tolerance_cm1, the stored profile unchanged), zero_uncertain matching."""
+    req, s = _zero_case({"sim_shift_after_first": "1", "sim_laser_line_drift": "0.7"})
+    f = _followed(s)
+    assert f and abs(abs(f[0]["residual_cm1"]) - 0.7) < 0.2, s["checks"]["zero_correction"]["plateaus"]
+    assert s["reliable"], s["unreliable_because"]
+    assert not any(x.get("zero_uncertain") for x in s["spectra"])
+    assert s["checks"]["zero"]["tolerance_cm1"] == 1.0 and "si_tol_cm1" in s["checks"]["zero"]["tolerance_from"]
+    r = api.reanalyse(req, tolerance_cm1=0.5)
+    now = r["studies"]["s"]["compare"]["now"]
+    assert r["tolerance_cm1"] == 0.5 and "this re-analysis" in r["tolerance_from"] and P.load()["checks"]["si_tol_cm1"] == 1.0
+    assert now["reliable"] is False and now["tolerance_cm1"] == 0.5, now
+    assert any("more than the tolerance (0.5 cm-1, this re-analysis" in u for u in now["unreliable_because"]), now
+    assert set(now["zero_uncertain"]) == set(str(q) for q in f[0]["points"]), now["zero_uncertain"]
+
+
+def test_a_followed_hop_with_much_left_is_not_reliable():
+    """T9.55, 2 Dec: case (b), a hop followed with ~1.8-2.2 cm-1 left, came out reliable. Over the tolerance: not
+    reliable, the points flagged, the reason giving the value, its parts and the tolerance's source."""
+    req, s = _zero_case({"sim_shift_after_first": "1", "sim_laser_line_drift": "1.8"})
+    f = _followed(s)
+    assert f and abs(f[0]["residual_cm1"]) > 1.5, s["checks"]["zero_correction"]["plateaus"]
+    assert not s["reliable"] and any("followed residual" in u and "tolerance (1 cm-1, profile checks.si_tol_cm1)" in u
+                                     for u in s["unreliable_because"]), s["unreliable_because"]
+    assert all(s["spectra"][q].get("zero_uncertain") for q in f[0]["points"])
+
+
+def test_a_followed_landing_with_a_small_leftover_is_reliable():
+    """A landing (the whole axis +1.5) followed with the line alone 0.38 high: the leftover is in the uncertainty,
+    under the tolerance: reliable, nothing flagged."""
+    # (the whole axis +1.5 moves Si by about 1.32 at 600 gr/mm: the line alone +0.18 leaves about 0.38)
+    req, s = _zero_case({"sim_xshift": "1.5,1.0", "sim_laser_line_drift": "0.18"})
+    f = _followed(s)
+    assert f and f[0].get("landing") and abs(abs(f[0]["residual_cm1"]) - 0.38) < 0.2, \
+        s["checks"]["zero_correction"]["plateaus"]
+    assert s["reliable"], s["unreliable_because"]
+    assert not any(x.get("zero_uncertain") for x in s["spectra"])
+
+
+def test_an_old_or_wide_zero_over_the_tolerance_is_not_reliable():
+    """No step at all, but the zero itself good only to about +-1.1 (the spectrometer's repositioning, set by a
+    person): over the tolerance, whatever the cause: not reliable (it was a warning)."""
+    def wide(prof):
+        prof.setdefault("spectrometer", {}).setdefault("repeatability", {})[f"{532:g}@600"] = {"moved_sd_cm1": 1.1}
+    req, s = _zero_case({}, profile_edit=wide)
+    eu = s["checks"]["zero"]["correction_used"]["expected_uncertainty_cm1"]
+    assert eu > 1.0, s["checks"]["zero"]["correction_used"]
+    assert not s["reliable"] and any("more than the tolerance (1 cm-1" in u for u in s["unreliable_because"])

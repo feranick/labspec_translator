@@ -12,29 +12,90 @@ from the admin; ls6t refuses anything beyond them and says why.
 
 ## 1. One-time set-up on your own computer
 
-You need the Claude desktop app and the ls6t client. Until the one-click Claude Desktop extension is ready, the
-client is a small Python program that needs no extra packages (Python 3.8 or newer; macOS already has
-`/usr/bin/python3`).
+You need a chat app that runs MCP tools (Claude desktop, ChatGPT desktop / Codex, Gemini CLI or LM Studio Bionic) and
+the ls6t client. Until the one-click extension is ready, the client is a small Python program that needs no extra
+packages: Python 3.8 or newer (macOS already has `/usr/bin/python3`; on Windows, install Python 3 from python.org).
 
-1. **Get the client:** your admin gives you a copy of the `labspec_translator` folder (or the repository). Put it
-   somewhere permanent, e.g. `~/Software/labspec_translator` (the folder that contains `labspec_translator/`).
-2. **Add it to the Claude app.** Open the app's config file:
-   - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
-   - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+### 1a. Download the client
 
-   Inside `"mcpServers": { ... }` add (change the path to yours; on Windows use your Python's full path for
-   `command`, e.g. `C:\\Python312\\python.exe`):
+1. Download ls6t: **<https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip>**
+2. Unzip it. It makes a folder named **`labspec_translator-main`** (note the `-main`), with a `labspec_translator`
+   folder inside.
+3. Move `labspec_translator-main` somewhere permanent, e.g. `~/Software/labspec_translator-main` on a Mac or
+   `C:\Users\you\Software\labspec_translator-main` on Windows.
 
-   ```json
-   "ls6t-raman": {
-     "command": "/usr/bin/python3",
-     "args": ["-m", "labspec_translator.client"],
-     "env": {"PYTHONPATH": "/Users/you/Software/labspec_translator"}
-   }
-   ```
+In every entry below, **`PYTHONPATH` is that outer folder, `…/labspec_translator-main`**, not the inner
+`labspec_translator` folder. The command runs the module `labspec_translator.client` inside it. To update later,
+download and unzip again over the same folder, then restart your chat app.
 
-   Mind the commas between entries, and none after the last one.
-3. **Quit the Claude app completely** (Cmd-Q on a Mac) and open it again. A new chat now has the `ls6t-raman` tools.
+Your Python's full path: on a Mac `/usr/bin/python3` (or `which python3`); on Windows, in PowerShell,
+`py -3 -c "import sys; print(sys.executable)"` (e.g. `C:\Users\you\AppData\Local\Programs\Python\Python312\python.exe`).
+
+### 1b. Add it to your chat app
+
+Use the name `ls6t-raman` and your own paths. Quit the app before editing its file, and start it again after.
+
+**Claude desktop app**: `~/Library/Application Support/Claude/claude_desktop_config.json` (Mac) or
+`%APPDATA%\Claude\claude_desktop_config.json` (Windows), inside `"mcpServers": { ... }`:
+
+```json
+"ls6t-raman": {
+  "command": "/usr/bin/python3",
+  "args": ["-m", "labspec_translator.client"],
+  "env": {"PYTHONPATH": "/Users/you/Software/labspec_translator-main"}
+}
+```
+
+On Windows, double the backslashes in JSON: `"command": "C:\\Users\\you\\AppData\\Local\\Programs\\Python\\Python312\\python.exe"`,
+`"PYTHONPATH": "C:\\Users\\you\\Software\\labspec_translator-main"`. Mind the commas between entries, and none
+after the last one.
+
+**ChatGPT desktop app (and Codex CLI / IDE)**: they share `~/.codex/config.toml` (Windows:
+`%USERPROFILE%\.codex\config.toml`). Add:
+
+```toml
+[mcp_servers.ls6t-raman]
+command = "/usr/bin/python3"
+args = ["-m", "labspec_translator.client"]
+tool_timeout_sec = 120
+
+[mcp_servers.ls6t-raman.env]
+PYTHONPATH = "/Users/you/Software/labspec_translator-main"
+```
+
+On Windows use single quotes for paths, which keep backslashes as they are:
+`command = 'C:\Users\you\AppData\Local\Programs\Python\Python312\python.exe'`,
+`PYTHONPATH = 'C:\Users\you\Software\labspec_translator-main'`.
+
+**Gemini CLI**: `~/.gemini/settings.json` (Windows: `%USERPROFILE%\.gemini\settings.json`), inside
+`"mcpServers": { ... }`, the same entry as for Claude above.
+
+**LM Studio Bionic** (LM Studio's agent app; its own list, not LM Studio's `mcp.json`): quit Bionic, then edit
+`~/.lmstudio/apps/bionic/.internal/ng-mcp.json` (Windows: `%USERPROFILE%\.lmstudio\apps\bionic\.internal\ng-mcp.json`),
+adding to its `"servers": [ ... ]` list:
+
+```json
+{
+  "id": "3f2b8c1e-7a4d-4e9b-9c55-2d6f1a0b7e42",
+  "name": "ls6t-raman",
+  "enabled": true,
+  "connection": {
+    "type": "stdio",
+    "command": "/usr/bin/python3",
+    "args": ["-m", "labspec_translator.client"],
+    "env": {"PYTHONPATH": "/Users/you/Software/labspec_translator-main"}
+  }
+}
+```
+
+The `id` must be unique in that list: any new UUID will do (`uuidgen` on a Mac, `[guid]::NewGuid()` in PowerShell).
+If the file does not exist yet, start Bionic once, quit it, and look again. Check that `ls6t-raman` is switched on in
+Bionic's Settings > MCP.
+
+### 1c. Check
+
+Start the app, open a new chat: the `ls6t-raman` tools (pair, check_connection and the Raman's tools) are listed. If
+they are not, the path is the usual cause: `PYTHONPATH` must be the `labspec_translator-main` folder itself.
 
 ---
 
@@ -104,8 +165,8 @@ client is a small Python program that needs no extra packages (Python 3.8 or new
 | "this session token is not valid any more ... pair again" | Another chat paired with your session (only one at a time). Connect again with a new code. |
 | "no ls6t session runs on this PC" | The network panel is running instead of a session: tell the admin. |
 | "... not allowed ... ask the instrument's admin" | That's beyond your limits (power, kind of measurement, time). Ask for less, or ask the admin. |
-| The tools don't appear in the chat | Quit the Claude app completely and reopen it; check the config file's path and commas. |
-| After updating the client (its folder), nothing changed | Quit the Claude app completely and reopen it: the client loads its code when the app starts. |
+| The tools don't appear in the chat | Quit the chat app completely and reopen it; check the config file's path (`PYTHONPATH` is the `labspec_translator-main` folder) and commas. |
+| After updating the client (unzipping a new download), nothing changed | Quit the chat app completely and reopen it: the client loads its code when the app starts. |
 | "not reliable" results | Read the reason. Most often: calibrate the zero on Si again, refocus, or use a lower filter if saturated. |
 
 To check the connection without using a code: ask the chat to *"check the connection to raman-pc.example.edu:8643"*.
