@@ -4263,7 +4263,7 @@ def test_a_broader_laser_line_with_si_agreeing_keeps_a_series_reliable():
         (bdir / "sim_laser_line_width").unlink()
         (bdir / "sim_laser_line").unlink()
     broad = [r_ for r_ in s["spectra"] if r_.get("laser_line_broad")]
-    assert broad and all("not counted" in r_["laser_line_broad"] for r_ in broad), \
+    assert broad and all("agrees with the others" in r_["laser_line_broad"] for r_ in broad), \
         [r_.get("laser_line_broad") or r_.get("zero_uncertain") for r_ in s["spectra"]]
     assert not any(r_.get("zero_uncertain") for r_ in s["spectra"]) and s["reliable"], s["unreliable_because"]
     assert s["checks"]["laser_line_bad_fits"] == {}
@@ -4528,6 +4528,8 @@ def test_a_followed_landing_with_a_small_leftover_is_reliable():
     f = _followed(s)
     assert f and f[0].get("landing") and abs(abs(f[0]["residual_cm1"]) - 0.38) < 0.2, \
         s["checks"]["zero_correction"]["plateaus"]
+    # the tolerance it was judged by, on a followed landing too (T9.56, 3 Dec: only refusals said it)
+    assert f[0]["tolerance_cm1"] >= abs(f[0]["residual_cm1"]), f[0]
     assert s["reliable"], s["unreliable_because"]
     assert not any(x.get("zero_uncertain") for x in s["spectra"])
 
@@ -4541,3 +4543,50 @@ def test_an_old_or_wide_zero_over_the_tolerance_is_not_reliable():
     eu = s["checks"]["zero"]["correction_used"]["expected_uncertainty_cm1"]
     assert eu > 1.0, s["checks"]["zero"]["correction_used"]
     assert not s["reliable"] and any("more than the tolerance (1 cm-1" in u for u in s["unreliable_because"])
+
+
+
+def test_a_zero_over_the_tolerance_for_other_reasons_is_said_once():
+    """T9.56, 3 Dec: with the zero over the tolerance from age and a LabSpec restart, a 0.4 leftover was named for the
+    whole +-1.81 at points 1-4, and 'zero uncertain at 5 of 5' repeated the tolerance's reason. A point is flagged only
+    when its own leftover takes it over; the result's one reason names the parts, largest first."""
+    def wide(prof):
+        prof.setdefault("spectrometer", {}).setdefault("repeatability", {})[f"{532:g}@600"] = {"moved_sd_cm1": 1.1}
+    req, s = _zero_case({"sim_xshift": "1.5,1.0", "sim_laser_line_drift": "0.18"}, profile_edit=wide)
+    assert not any(x.get("zero_uncertain") for x in s["spectra"]), [x.get("zero_uncertain") for x in s["spectra"]]
+    tol_r = [u for u in s["unreliable_because"] if "more than the tolerance" in u]
+    assert len(tol_r) == 1 and "(repositioning 1.10" in tol_r[0], s["unreliable_because"]
+    assert not any(u.startswith("zero uncertain at") for u in s["unreliable_because"]), s["unreliable_because"]
+
+
+def test_the_drift_reason_says_when_the_tolerance_was_crossed():
+    """Nicola, 2026-12-03: an untouched zero passes the tolerance after some hours: the reason gives its age, the
+    learned drift and when it crossed, and that calibrating again resets it."""
+    from labspec_translator import analysis as A
+    cu = {"age_min": 23.4 * 60, "time": "2026-12-02T10:07:00"}
+    t = A._drift_crossing(cu, {"repositioning": 0.25, "correction_sem": 0.02, "drift": 1.43}, 1.0)
+    assert "23.4 h old" in t and "0.061 cm-1/h" in t and "passed the tolerance about 15.8 h" in t, t
+    assert "new calibration resets it" in t
+    assert A._drift_crossing(cu, {"labspec_restart": 1.0, "repositioning": 0.25, "drift": 0.3}, 1.0) == ""
+    assert A._drift_crossing({"age_min": 60}, {"repositioning": 0.25}, 1.0) == ""
+
+
+def test_reanalyse_counts_age_and_restart_as_at_the_run_and_keeps_every_result():
+    """T9.56, 3 Dec: re-analysed the next morning, the correction's age (and with it the drift term) was counted to
+    now; two re-analyses in the same second shared a folder; an "as used" correction from 2 Dec was called "stored
+    before 2026.11.25.13"."""
+    import time as _t
+    from labspec_translator import reanalysis as R, runner_core as RC, xcal
+    run_t = _t.time() - 10 * 3600
+    rec = {"time": _t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(run_t - 3600))}
+    with R._as_of_run(run_t, {"before_labspec_restart": False}):
+        assert abs(xcal.age_min(rec) - 60) < 1 and RC.labspec_started_time() == (None, None)
+    assert xcal.age_min(rec) > 10 * 60                                   # restored afterwards
+    req, s = _zero_case({})
+    r2 = api.reanalyse(req, tolerance_cm1=2)
+    r3 = api.reanalyse(req, tolerance_cm1=3)
+    p2, p3 = r2["studies"]["s"]["result"], r3["studies"]["s"]["result"]
+    assert p2 != p3 and Path(p2).exists() and Path(p3).exists() and "_tol2" in p2 and "_tol3" in p3
+    new = json.loads(Path(p2).read_text())
+    assert not any("2026.11.25.13" in w for w in new["warnings"]), new["warnings"]
+    assert any("as at the run" in n for n in new["reanalysis"]["notes"])

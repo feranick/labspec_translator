@@ -61,6 +61,57 @@ def _sandboxed_home():
 
 
 @contextlib.contextmanager
+def _as_of_run(run_t: float | None, used: dict | None):
+    """The correction's age and the LabSpec restart as they were when the request ran (T9.56, 3 Dec: counted to now,
+    a re-analysis the next morning added 1.4 cm-1 of drift and turned a reliable run unreliable)."""
+    from . import runner_core, xcal
+    if not run_t:
+        yield
+        return
+    o_min, o_h, o_ls = xcal.age_min, xcal.age_h, runner_core.labspec_started_time
+
+    def _t(rec):
+        try:
+            return time.mktime(time.strptime(rec["time"], "%Y-%m-%dT%H:%M:%S"))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def age_min(rec):
+        t = _t(rec)
+        return None if t is None else (run_t - t) / 60.0
+
+    def age_h(rec):
+        t = _t(rec)
+        return None if t is None else round((run_t - t) / 3600.0, 1)
+
+    def ls_started():
+        u = used or {}
+        if u.get("before_labspec_restart") and u.get("labspec_started"):
+            try:
+                return u["labspec_started"], time.mktime(time.strptime(str(u["labspec_started"])[:19],
+                                                                       "%Y-%m-%d %H:%M:%S"))
+            except ValueError:
+                return u["labspec_started"], None
+        return None, None                   # no restart between the correction and the run
+    xcal.age_min, xcal.age_h, runner_core.labspec_started_time = age_min, age_h, ls_started
+    try:
+        yield
+    finally:
+        xcal.age_min, xcal.age_h, runner_core.labspec_started_time = o_min, o_h, o_ls
+
+
+def _run_time(folder: Path, st: dict) -> float | None:
+    rq = read_json(folder / "request.json", {}) or {}
+    for v in (st.get("started"), rq.get("created")):
+        try:
+            if v:
+                return float(v)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+@contextlib.contextmanager
 def _correction_as_used(used: dict | None, zero: dict | None = None):
     """xcal.get returns the correction the run used (its own fields, not the derived ones), with what the result
     keeps beside it (its reference line: T9.55, 2 Dec: KeyError 'reference' on every "as used" re-analysis)."""
@@ -70,6 +121,10 @@ def _correction_as_used(used: dict | None, zero: dict | None = None):
         return
     corr = {k: v for k, v in used.items() if k not in DERIVED}
     corr.setdefault("reference", (zero or {}).get("reference") or "si")
+    if not corr.get("zero_mode"):
+        # results before 2026.12.03.3 did not keep it: the run's own result said whether it was missing (T9.56, 3 Dec:
+        # "stored before 2026.11.25.13" on a correction from 2 Dec)
+        corr["zero_mode"] = ("anchored" if ((corr.get("repeats") or {}).get("anchored_to_laser_line")) else "absolute")
     if not corr.get("lines"):
         # a result from before 2026.12.03.2 keeps no lines: the reference's own (the Raman peaks' move is measured
         # against where they would read)
@@ -144,16 +199,26 @@ def reanalyse(folder: Path, study: str | None = None, correction: str = "as used
         laser = _f(inst.get("laser_nm")) or _f(after.get("laser_nm"))
         grating = _f(inst.get("grating")) or _f(after.get("grating"))
         rng = res.get("range") or {}
-        sd = folder / name / "reanalysis" / f"{__version__}_{stamp}"
-        sd.mkdir(parents=True, exist_ok=True)
+        # a folder of its own, also for re-analyses in the same second (T9.56, 3 Dec: tolerance 3 overwrote 2)
+        tag_ = f"{__version__}_{stamp}" + (f"_tol{float(prof['checks']['si_tol_cm1']):g}" if tolerance_cm1 is not None
+                                           else "") + ("_current" if correction == "current" else "")
+        sd = folder / name / "reanalysis" / tag_
+        k_ = 2
+        while sd.exists():
+            sd = folder / name / "reanalysis" / f"{tag_}_{k_}"
+            k_ += 1
+        sd.mkdir(parents=True)
         warnings: list = []
         unreliable: list = []
         checks: dict = {}
         if (res.get("checks") or {}).get("grating_changed"):
             checks["grating_changed"] = True
         used = ((res.get("checks") or {}).get("zero") or {}).get("correction_used")
+        run_t = _run_time(folder, st) if correction == "as used" else None
         notes = ["what ls6t has learned was not changed (the analysis ran against a temporary copy)",
-                 "ages and LabSpec-restart notes are as of now, not as of the run"]
+                 (f"the correction's age and the LabSpec restart as at the run "
+                  f"({time.strftime('%Y-%m-%d %H:%M', time.localtime(run_t))}); drift and creep rates as learned now"
+                  if run_t else "ages and LabSpec-restart notes as of now (the correction stored now)")]
         if correction == "as used":
             notes.append("the zero correction the run used" if used else
                          "the run used no stored correction: none here either")
@@ -165,7 +230,7 @@ def reanalyse(folder: Path, study: str | None = None, correction: str = "as used
         try:
             zero_ = (res.get("checks") or {}).get("zero") or {}
             with _sandboxed_home(), (_correction_as_used(used, zero_) if correction == "as used"
-                                     else contextlib.nullcontext()):
+                                     else contextlib.nullcontext()), _as_of_run(run_t, used):
                 if correction == "as used" and not used:
                     from . import xcal
                     with _no_correction(xcal):
