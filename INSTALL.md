@@ -585,11 +585,14 @@ Until the per-machine installer (step 4) sets the folder's permissions, other ac
 learned data in `C:\ProgramData\ls6t`: try user mode with a second account only after step 4. The limits are
 guardrails on what an LLM does through ls6t, not a security boundary: anyone with a Windows login can use LabSpec.
 
-## A facility session: user mode, step 2 (`ls6t session`, `ls6t client`)
+## A facility session: user mode, steps 2-3 (`ls6t session`, the ls6t client)
 
 A person at the Raman starts a session for their Windows account; their chat then drives the Raman through it, with
-the policy's limits, from their own computer. The client for users' computers (a Claude Desktop extension, step 3)
-is not built yet: until then `ls6t client` (Python) does its job, on any computer with ls6t installed.
+the policy's limits, from their own computer. The client on users' computers (step 3) comes with each release:
+`ls6t-client.mcpb`, a one-click Claude desktop extension; `ls6t-client.js`, the same client as one Node script for
+ChatGPT / Codex, Gemini CLI and LM Studio Bionic (`node ls6t-client.js`); and `ls6t client` (Python) for computers
+without Node. USER_GUIDE.md, section 1, has the entries; `python installer/build_mcpb.py` builds the first two in
+`dist/`.
 
 **At the Raman PC**
 1. Close the network panel if it runs (`ls6t panel --web --network`; a *network panel* shortcut in the Startup folder,
@@ -604,9 +607,10 @@ is not built yet: until then `ls6t client` (Python) does its job, on any compute
    Keep the window open (minimized is fine) while the session lasts. Leaving the Raman: lock the screen, do not log
    off (that ends the session and stops the measurements).
 
-**On your computer (for now: `ls6t client`)**, add an entry to the Claude app's config
-(`~/Library/Application Support/Claude/claude_desktop_config.json` on a Mac). The client needs only Python 3.8+
-and no packages (macOS's own `/usr/bin/python3` is fine), with the ls6t folder on `PYTHONPATH`:
+**On your computer**: the Claude desktop extension (open `ls6t-client.mcpb`, *Install*), or `node ls6t-client.js`
+in another app's MCP settings, or the Python client: an entry in the Claude app's config
+(`~/Library/Application Support/Claude/claude_desktop_config.json` on a Mac); it needs only Python 3.8+ and no
+packages (macOS's own `/usr/bin/python3` is fine), with the ls6t folder on `PYTHONPATH`:
 
 ```
 "ls6t-raman": {"command": "/usr/bin/python3", "args": ["-m", "labspec_translator.client"],
@@ -619,6 +623,7 @@ the start (they answer "pair first" until the chat is paired), so no restart is 
 session's token, the certificate (to refuse a different one later) and the PC's tool list in `~/.ls6t-client`.
 
 **When pairing fails**: ask the chat to *check the connection to brkrspc-rama.mit.edu:8643*, or in a terminal:
+`node ls6t-client.js check brkrspc-rama.mit.edu:8643` or
 `PYTHONPATH=~/Software/labspec_translator python3 -m labspec_translator.client check brkrspc-rama.mit.edu:8643`.
 No code is used. It says whether the PC answers, shows its fingerprint (the same 16 digits as the third part of the
 line in the session window) and shows that a wrong fingerprint is refused before anything is sent. "No ls6t session
@@ -626,6 +631,8 @@ runs there (its network panel answered)": the network panel holds port 8643; clo
 "The session has probably ended … pair again": the PC no longer answers (an ended session closes its port); start a
 new session and pair with its line.
 Each client keeps one pairing: two chats in the same app share it (a second client needs its own `LS6T_CLIENT_DIR`).
+The three forms of the client share `~/.ls6t-client`. Ending the session does not stop a running measurement
+(decided 2026-12-03).
 
 **What the session allows**: the user-mode tools (study_format, validate_studies, run_studies, the flat measure,
 calibrate and laser-check tools, study_status, confirm, cancel, jobs, instrument status, references, get_file and

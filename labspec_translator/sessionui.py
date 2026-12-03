@@ -13,6 +13,10 @@ import time
 
 from . import __version__
 from . import sessions as SS
+from .client import RELEASE
+
+CLIENT_HINT = (f"First time? Your chat needs the ls6t client: {RELEASE} (Claude desktop: ls6t-client.mcpb; "
+               "ChatGPT, Gemini, Bionic: ls6t-client.js). The user's guide, section 1, says how.")
 
 LEAVE = ("Leaving the Raman: lock the screen (Windows + L), do not log off or switch user: that ends this "
          "session and stops your measurements.")
@@ -60,6 +64,8 @@ class SessionWindow:
         self.qr_label.pack(pady=4)
         self.paired = ttk.Label(box, text="")
         self.paired.pack(anchor="w", padx=8, pady=(0, 6))
+        ttk.Label(box, text=CLIENT_HINT, foreground="#667", wraplength=600, justify="left").pack(anchor="w", padx=8,
+                                                                                                pady=(0, 6))
         pan = ttk.LabelFrame(self.root, text="The Raman now")
         pan.pack(fill="both", expand=True, **pad)
         self.inst = ttk.Label(pan, text="", justify="left")

@@ -110,10 +110,20 @@ To try what a user sees, add a second entry (e.g. `ls6t-user`) whose remote comm
 `-m labspec_translator.mcp_server --access user`: it runs with the policy applied, whatever your rights.
 
 **For users.** They connect to a **session** they start at the PC, not over SSH, with the ls6t client on their own
-computer. Send them [USER_GUIDE.md](USER_GUIDE.md); it has the download link,
-<https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip>, and the entries for each app. The zip
-unzips to a folder named `labspec_translator-main`: their `PYTHONPATH` is that folder, which the guide says. A
-client update is a new download unzipped over it, then a restart of their chat app.
+computer. Send them [USER_GUIDE.md](USER_GUIDE.md) (section 1); the client comes from each release
+(<https://github.com/feranick/labspec_translator/releases/latest>) in three forms, all the same client:
+
+- **Claude desktop app:** `ls6t-client.mcpb`, a one-click extension
+  (<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client.mcpb>). Claude runs it with
+  its own Node.js; it asks nothing at install, and the same file serves every PC and every user.
+- **ChatGPT / Codex, Gemini CLI, LM Studio Bionic:** these apps don't install `.mcpb` files; they run
+  `ls6t-client.js` (<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client.js>) with
+  Node.js (`node ls6t-client.js` in their MCP settings).
+- **Without Node.js:** the Python client from <https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip>
+  (it unzips to `labspec_translator-main`, which is their `PYTHONPATH`).
+
+The session window and the admin page (*For users*) show the links too. The CI workflow builds the `.mcpb` and the
+`.js` for each version tag and attaches them to the release.
 
 ---
 
@@ -185,7 +195,8 @@ The session running now, if any: whose, since and until when, whether a chat is 
 many requests, whether unsupervised runs are allowed.
 
 **End this session** ends it at once: the user's chat must pair again with a new session. A measurement that is
-already running is not stopped (tick *Also stop the request that is running* to stop it too). The end is recorded
+already running is not stopped, whichever way the session ends (decided 2026-12-03); tick *Also stop the request
+that is running* to stop it too. The end is recorded
 in the usage log.
 
 ### Usage
@@ -197,9 +208,9 @@ The raw files are in `C:\ProgramData\ls6t\usage\` (one `<account>.jsonl` per acc
 
 ### For users
 
-What to tell users so they can connect: the PC's address, the port (8643), whether the panel runs, and the
-certificate's fingerprint (users can check it against the line in their session window). Their client comes from
-<https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip> (section 1b).
+What to tell users so they can connect: the PC's address, the port (8643), whether the panel runs, the
+certificate's fingerprint (users can check it against the line in their session window), and the client's links:
+the Claude desktop extension, the script for the other chat apps and the Python client (section 1b).
 
 ### Changes
 

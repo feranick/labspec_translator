@@ -1,8 +1,10 @@
 """client.py — `ls6t client`: the facility session's client for the chat app, in Python (user-mode brief).
 
-The brief's client for facility users is a Node Claude Desktop extension (.mcpb, step 3), so users need no Python.
-This is the same client in Python, for testing a session before the extension exists and for an admin's own
-computer: a stdio MCP server for the chat app on one side, the session's /mcp over HTTPS on the other.
+The brief's client for facility users is a Node Claude Desktop extension (.mcpb, step 3: mcpb/server/index.js,
+also built as one script, ls6t-client.js, for ChatGPT / Gemini / Bionic), so users need no Python. This is the same
+client in Python, for computers without Node and for an admin's own computer: a stdio MCP server for the chat app on
+one side, the session's /mcp over HTTPS on the other. Change both together (tests/test_mcpb.py runs the Node one
+through the same cases).
 
   * Before pairing it offers only `pair(address, code, fingerprint)`: the line the person types from the session
     window ("raman-pc.mit.edu:8643 K7QM-3XRA 3AF9-C046-B2BF-E618"). It connects to the address, checks the PC's
@@ -33,6 +35,12 @@ import threading
 from pathlib import Path
 
 from . import __version__
+
+REPO = "https://github.com/feranick/labspec_translator"
+RELEASE = f"{REPO}/releases/latest"                          # the page with both files below
+MCPB_LINK = f"{RELEASE}/download/ls6t-client.mcpb"         # Claude desktop: the extension (step 3)
+SCRIPT_LINK = f"{RELEASE}/download/ls6t-client.js"         # the other chat apps: `node ls6t-client.js`
+ZIP_LINK = f"{REPO}/archive/refs/heads/main.zip"           # this Python client (unzips to labspec_translator-main)
 
 PROTOCOL = "2025-06-18"
 TIMEOUT_S = 70.0            # a call, once connected (the PC's tools wait up to 40 s)

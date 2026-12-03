@@ -50,7 +50,9 @@ def _policy_raw() -> dict:
 
 
 def _for_users() -> dict:
-    out = {"client_link": None, "client_note": "the client for users' computers comes with step 3 of the brief"}
+    from . import client as CL
+    out = {"client_link": CL.MCPB_LINK, "client_script": CL.SCRIPT_LINK, "client_python": CL.ZIP_LINK,
+           "client_note": "USER_GUIDE.md, section 1"}
     try:
         from . import netpanel as NP
         nm = NP.names()
@@ -408,7 +410,8 @@ function show(d){
   $("forusers").innerHTML = [["Address", f.address], ["Names", [f.hostname, f.fqdn].filter(Boolean).join(", ")],
     ["Network panel port", f.port], ["Panel running", f.panel_running ? "yes" : "no"],
     ["Certificate SHA-256", f.fingerprint || "none yet (made when the network panel first starts)"],
-    ["Client for users", f.client_link || f.client_note]].map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+    ["Client: Claude desktop (extension)", f.client_link], ["Client: ChatGPT / Gemini / Bionic (node)", f.client_script],
+    ["Client: without Node (Python)", f.client_python], ["Setting up a user's computer", f.client_note]].map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
   $("log").innerHTML = "<tr><th>When</th><th>Who</th><th>Change</th></tr>" + (d.log || []).map(r =>
     `<tr><td>${esc(r.time)}</td><td>${esc(r.by)}</td><td><code>${esc(r.change)}</code></td></tr>`).join("");
   if (editing) edit(editing);

@@ -12,6 +12,46 @@ permissions:
   contents: write
 
 jobs:
+  # the users' client (user-mode brief, step 3): the Claude Desktop extension and the same client as one Node script
+  # for the other chat apps, tested against the simulator's session server, attached to the release
+  client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+
+      - name: Test the client
+        run: |
+          pip install -e ".[test]"
+          python -m pytest -q tests/test_mcpb.py tests/test_session.py
+
+      - name: Build ls6t-client.mcpb and ls6t-client.js
+        run: python installer/build_mcpb.py
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ls6t-client
+          path: |
+            dist/ls6t-client.mcpb
+            dist/ls6t-client.js
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Users' client: ls6t-client.mcpb for the Claude desktop app, ls6t-client.js for the other chat apps (USER_GUIDE.md)." || true
+          gh release upload "$tag" dist/ls6t-client.mcpb dist/ls6t-client.js --clobber
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 40
@@ -181,6 +221,6 @@ jobs:
           $tag = "${{ github.ref_name }}"
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title $tag --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md, 'The installer')."
+            gh release create $tag --title $tag --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Users' client: ls6t-client.mcpb for the Claude desktop app, ls6t-client.js for the other chat apps (USER_GUIDE.md)."
           }
           gh release upload $tag (Get-ChildItem dist\ls6t-setup-*).FullName --clobber
