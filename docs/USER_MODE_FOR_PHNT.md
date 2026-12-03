@@ -95,8 +95,28 @@ Each step was tested on the simulator, then at the instrument (TESTING rows T9.4
 | 2026.12.03.6 | **Step 3: the client without Python**: the Claude desktop extension `ls6t-client.mcpb` (Node), and the same file as `ls6t-client.js` for ChatGPT / Codex, Gemini CLI and LM Studio Bionic. CI builds both and attaches them to the release. |
 | 2026.12.03.9 | Policy re-protected after each save; the ACL plan and `winsetup --machine` (Python half of step 4). |
 | 2026.12.03.10–12 | **Step 4: the per-machine installer**, with its CI test (install, session, pair, a spectrum, update over a running session, a second account, uninstall). .11 and .12 only fixed the CI test. |
+| 2026.12.03.13 | **An external audit's fixes**: one bridge folder for every account on a facility PC; `reanalyse` in a child process; `session_end.json`; `/mcp` params checked; negative Content-Length refused; the CSV file name sanitized; the pairing pause outside the lock; client parity (bad address, pins by host:port, safe writes); the SSH panel's stderr drained. |
+| 2026.12.03.14 | **The audit's follow-up**: `http_util.py`, one base for the three web servers (headers with CSP, a bounded JSON body reader, the local checks); the status loads the profile once; narrower catches. |
 
 Step 5, the U0–U7 acceptance tests with a second account and a second computer, is still to come.
+
+**At the instrument so far** (TESTING rows T9.45–T9.65, 1–3 Dec 2026), on the facility PC with the admin's own account:
+
+- **T9.63, the per-machine install over the old per-user one:**
+  - the per-user install was removed and its data kept;
+  - the facility folder was already there and its policy kept;
+  - both admins were listed;
+  - every `icacls` step returned 0, and `policy.json` reads `BUILTIN\Users:(R)`;
+  - the Start menu was right, with *ls6t admin* asking only a Yes/No consent;
+  - the Claude, Codex, Claude Code, LM Studio and Bionic entries were re-pointed;
+  - a Si spectrum from the Mac over SSH with `ls6t-mcp` as the remote command worked, with no OpenSSH restart needed.
+- **T9.64:**
+  - the bridge reports "the facility folder (every account)";
+  - `reanalyse` worked in its child process, over SSH and through a session;
+  - the session window's *End session* recorded "ended at the Raman";
+  - the admin page's *End this session* recorded "ended by the admin WIN\ferralis", and no `session_end.json` was left;
+  - while the window showed its "session ended" message the server still answered, so the client got a definite 401 with that reason rather than the "probably ended" guess. That is worth keeping: answer with the reason for a few seconds before closing the port.
+- **T9.65:** the browser panel and the admin page work under the new Content-Security-Policy, with no console errors; the usage CSV downloads; a session answers through the shared base.
 
 ---
 
@@ -1263,8 +1283,10 @@ panel alone with "no session runs".
 - **Usage CSV laser-on time** (U6): `laser_on_s` is in each result, not yet in the usage line.
 - **The big-function split** (the audit's last item; `analysis.py`, `api.py`), after the U tests.
 - **A definite "session ended" for the client**: an ended session closes its port, so the client infers it from a
-  timeout. A definite answer would need something still listening after the end (which would block the next session's
-  port) or a record the client can check.
+  timeout. T9.64 showed the better way by accident: while the window showed its "session ended" message the server
+  still answered, and the client got a 401 with the reason. Keeping the port open for a short while after the end,
+  answering every call with that reason, would make it definite; a next session started meanwhile would have to take
+  over the port. phnt can design this in from the start.
 - **The second-account CI step** runs with `continue-on-error`: check its output after each release.
 - **Append-only usage files** (the brief) would need opening with `FILE_APPEND_DATA` only; ls6t uses CREATOR OWNER
   modify instead.
