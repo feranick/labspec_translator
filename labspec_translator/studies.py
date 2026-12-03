@@ -133,7 +133,7 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
     pending_views: list = []
     for k, p in enumerate(pts if not native_map else []):
         if ctx.cancelled():
-            stop_exc = Stop("cancelled", "cancel")
+            stop_exc = ctx.cancel_stop()
             break
         try:
             if kind == "series" and k > 0:
@@ -142,7 +142,7 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                 wait_until = t_last_start + float(study["series"].get("interval_s", 0))
                 while time.time() < wait_until:
                     if ctx.cancelled():
-                        raise Stop("cancelled", "cancel")
+                        raise ctx.cancel_stop()
                     ctx.beat()
                     time.sleep(min(0.5, max(0.0, wait_until - time.time())))
             ax, ay = cur_xy

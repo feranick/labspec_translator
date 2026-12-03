@@ -111,11 +111,11 @@ class SessionWindow:
         self.msg.configure(text=f"answered {a}" if r.get("ok") else (r.get("error") or "not sent"))
 
     def do_stop(self):
-        from tkinter import messagebox
-        if messagebox.askyesno("ls6t", "Stop the request? (as ls6t cancel: the runner ends the current command "
-                                       "and closes the shutter)", parent=self.root):
-            r = self.s.source.act({"op": "stop"})
-            self.msg.configure(text="STOP sent" if r.get("ok") else (r.get("error") or "not sent"))
+        # at once, no question first (T9.53, 2 Dec: a STOP pressed during the settling wait acted 15-25 s later,
+        # after a confirmation dialog): as LabSpec's own stop
+        r = self.s.source.act({"op": "stop", "by": "session"})
+        self.msg.configure(text="STOP sent: the current command stops and the shutter closes" if r.get("ok")
+                           else (r.get("error") or "not sent"))
 
     def on_close(self):
         from tkinter import messagebox
@@ -152,7 +152,8 @@ class SessionWindow:
         b = st.get("bridge") or {}
         self.inst.configure(text=(f"Laser {ins.get('laser_nm') or '?'} nm · shutter {ins.get('laser_shutter_label') or '?'}"
                                   f" · grating {ins.get('grating') or '?'} · filter {ins.get('filter') or '?'} · "
-                                  f"objective {ins.get('objective') or '?'}\nBridge "
+                                  f"objective {ins.get('objective') or '?'}"
+                                  + (" (as the running request set it)" if ins.get("from") else "") + "\nBridge "
                                   + ("running" if b.get("running") else "NOT running: start ls6t_bridge.vbs in LabSpec")))
         r = st.get("request") or {}
         self.req.configure(text=(f"Request {r.get('request')}: {r.get('state')} · {r.get('study') or ''} "

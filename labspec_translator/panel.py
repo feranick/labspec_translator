@@ -86,6 +86,24 @@ def state(read_status: bool = True, last_status: dict | None = None) -> dict:
     inst = {k: st.get(k) for k in ("laser_nm", "grating", "filter", "objective", "hole_um", "slit_um", "x_um", "y_um",
                                    "z_um", "x_abs_um", "y_abs_um", "xy_coordinates", "laser_shutter_label",
                                    "detector_temp_c", "live_video", "illumination") if st.get(k) not in (None, "")}
+    # LabSpec busy (a request holds the bridge): its set-up from the running request, the shutter from the bridge's
+    # heartbeat (T9.53, 2 Dec: "Laser ? nm · shutter ? ..." while the shutter was held open)
+    b_ = c.get("bridge") or {}
+    if req is not None and not inst.get("laser_nm"):
+        try:
+            sts_ = runner.read_json(Path(req) / "studies.json", {}) or {}
+            cur_ = str((c.get("request") or {}).get("study") or "")
+            st_ = sts_.get(cur_) or next(iter(sts_.values()), {}) if isinstance(sts_, dict) else {}
+            su_ = (st_ or {}).get("setup") or {}
+            for k_ in ("laser_nm", "grating", "filter", "objective", "hole_um"):
+                if su_.get(k_) not in (None, ""):
+                    inst[k_] = su_[k_]
+            if su_:
+                inst["from"] = "the running request's set-up (LabSpec is busy with it)"
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+    if str(b_.get("shutter_held")) == "1":
+        inst["laser_shutter_label"] = f"held open by {Path(req).name if req is not None else 'ls6t'}"
     r = c.get("request") or {}
     request = None
     if r:
@@ -126,7 +144,9 @@ def act(cmd: dict) -> dict:
         if req is None:
             return {"ok": False, "error": "no request is running"}
         from . import api
-        r = api.cancel(str(req))
+        src_ = {"session": "STOP in the ls6t session window", "chat": "the chat"}.get(
+            str((cmd or {}).get("by") or ""), "STOP in the ls6t panel")
+        r = api.cancel(str(req), by=src_)
         return {"ok": True, "stopped": req.name, **{k: r.get(k) for k in ("state", "note", "lock_released")
                                                        if r.get(k) is not None}}
     if op == "answer":

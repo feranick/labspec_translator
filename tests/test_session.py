@@ -420,3 +420,27 @@ def test_a_session_refuses_a_port_in_use(fac, monkeypatch):
     finally:
         s.close()
     assert "is in use by another program" in str(ei.value) and "close it first" in str(ei.value)
+
+
+def test_a_request_that_outlived_its_session_says_so(sess):
+    """T9.53, 2 Dec: a series ran on after its session ended and nothing in the result said so. The runner keeps the
+    session it started in; at its end, when that session is gone, the request's state and each study's result say
+    when it ended and how (from the usage log)."""
+    from labspec_translator import runner_core as RC
+    se0 = RC._session_now()
+    assert se0 and se0["pid"] == os.getpid() and se0["started_at"], se0
+    assert RC._session_outlived(se0) is None                     # still open
+    sess.end("ended at the Raman")
+    o = RC._session_outlived(se0)
+    assert o and o["how"] == "ended at the Raman" and o["ended"], o
+    assert o["note"].startswith("the session this request started in ended at ") and "ran on to its end" in o["note"]
+
+
+def test_a_name_that_does_not_resolve_is_the_network(tmp_path, monkeypatch):
+    """T9.53, 2 Dec: [Errno 8] (the PC's name not resolved) led with "the session has probably ended"."""
+    from labspec_translator import client as CL
+    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
+    cl = CL.Client()
+    cl.state = {"address": "no-such-raman.invalid:8643", "token": "t"}
+    r = json.loads(cl.call("jobs", {})["content"][0]["text"])
+    assert r["error"].startswith("cannot find the Raman PC's name") and "probably ended" not in r["error"], r

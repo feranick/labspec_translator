@@ -4327,4 +4327,40 @@ def test_a_stop_during_the_settling_wait_is_recorded(tmp_path):
     assert 0.2 < se["settle_waited_s"] < 2.0 and "stopped after" in se["cut_short"], se
     sh = s["shutter_hold"]
     assert sh["released"] is True and "the shutter closed during the settling wait" in sh["released_by"], sh
+    assert "stopped after" in se["cut_short"]
     assert 0.2 < s["laser_on_s"] < 2.0, s.get("laser_on_s")
+
+
+
+def test_a_cancel_mid_series_says_where_it_came_from_and_who_closed_the_shutter(tmp_path):
+    """T9.53, 2 Dec: a cancelled held series said released_by "calib_params" and stopped_by "cancel" whatever sent the
+    stop. The release now says it came after the stop and which one; the request's state names where it came from."""
+    import threading
+    _profile_with_shutter(tmp_path)
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    sp = {"kind": "series", "sample": {"name": "Si"}, "setup": SETUP,
+          "acquire": {"center_cm1": 520, "exposure_s": 0.2, "shutter": "hold"}, "series": {"count": 30, "interval_s": 1}}
+
+    def cancel_after_two():
+        t0 = time.time()
+        while time.time() - t0 < 60:
+            for f_ in config.out_dir().glob("run_*/runner.log"):
+                if f_.read_text(errors="ignore").count("-> acquire") >= 2:
+                    api.cancel(str(f_.parent), by="the chat (cancel)")
+                    return
+            time.sleep(0.05)
+    th = threading.Thread(target=cancel_after_two, daemon=True)
+    th.start()
+    st = run_inline({"s": sp})
+    th.join(5)
+    s = st["studies"]["s"]
+    assert 2 <= len(s["spectra"]) < 30, len(s["spectra"])
+    sh = s["shutter_hold"]
+    assert sh["released"] is True and "after the stop (the chat (cancel))" in (sh["released_by"] or ""), sh
+    assert s["laser_on_s"] > 0
+    state = json.loads((Path(st["request"]) / "state.json").read_text())
+    assert state["stopped_from"] == "the chat (cancel)" and "cancelled (the chat (cancel))" in state["why"], state
+    # when the stop was asked for and when ls6t acted on it, so a late STOP shows (T9.53, 2 Dec)
+    so = s["stop"]
+    assert so["from"] == "the chat (cancel)" and so["asked_at"] and so["acted_at"] and 0 <= so["acted_after_s"] < 5, so

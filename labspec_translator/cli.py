@@ -229,7 +229,7 @@ def main(argv=None) -> int:
     elif a.cmd == "inputs":
         _print(api.inputs(_studies(a.studies)[a.name], a.name))
     elif a.cmd == "cancel":
-        _print(api.cancel(a.request))
+        _print(api.cancel(a.request, by="ls6t cancel (a console)"))
     elif a.cmd == "jobs":
         _print(api.jobs(a.limit, a.active))
     elif a.cmd == "bench":

@@ -26,6 +26,7 @@ import hashlib
 import http.client
 import json
 import os
+import socket
 import ssl
 import sys
 import threading
@@ -304,6 +305,12 @@ class Client:
             st, body = self._rpc(self.state["address"], "tools/call", {"name": name, "arguments": args},
                                  self.state["token"])
         except Unreachable as exc:
+            if isinstance(exc.__cause__, socket.gaierror):
+                # the PC's name does not resolve: the network, not the session (T9.53, 2 Dec: [Errno 8] led with
+                # "the session has probably ended")
+                return _text({"ok": False, "error": (
+                    f"cannot find the Raman PC's name ({self.state['address']}): this computer is not on the "
+                    f"campus network or VPN, or its DNS fails; the session may still be running ({exc})")}, True)
             # paired, and the PC is silent: most often the session ended, which closes its port (T9.46, 2 Dec:
             # "on campus or VPN?" after the admin ended it, and only after a full timeout)
             return _text({"ok": False, "error": (

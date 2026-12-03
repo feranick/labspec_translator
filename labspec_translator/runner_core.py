@@ -185,6 +185,50 @@ def settle_reason(prof: dict, laser, kind, changed_now: bool) -> tuple:
                  "no laser change in this request, and no selection by ls6t on record (selected by hand in LabSpec?)")
 
 
+def _session_now() -> dict | None:
+    """The facility session open now for this account (session.json, its process alive), or None."""
+    try:
+        from . import facility as _FA
+        se = _FA.session() or {}
+        if se and not se.get("ended") and pid_alive(se.get("pid")) is not False and \
+                _FA.norm(se.get("user")) == _FA.norm(_FA.current_user()):
+            return {k: se.get(k) for k in ("pid", "user", "started", "started_at")}
+    except Exception:  # noqa: BLE001 - a note only
+        pass
+    return None
+
+
+def _session_outlived(se0: dict | None) -> dict | None:
+    """The session the request started in has ended while it ran: when and how (the usage log's session line)."""
+    if not se0:
+        return None
+    try:
+        from . import facility as _FA
+        now_ = _FA.session() or {}
+        if now_ and now_.get("pid") == se0.get("pid") and not now_.get("ended") and \
+                pid_alive(now_.get("pid")) is not False:
+            return None                         # still the same session
+        row = next((r_ for r_ in _FA.read_usage(user=se0.get("user")) if r_.get("type") == "session"
+                    and str(r_.get("start")) == str(se0.get("started_at"))), None)
+        end_ = (row or {}).get("end")
+        how_ = (row or {}).get("outcome") or "ended"
+        note = ("the session this request started in ended" + (f" at {str(end_)[11:16]}" if end_ else "")
+                + f" ({how_}); the request ran on to its end")
+        return {"session_started": se0.get("started_at"), "ended": end_, "how": how_, "note": note}
+    except Exception:  # noqa: BLE001 - a note only
+        return None
+
+
+def _session_running() -> bool:
+    """A facility session is open (its window answers questions too)."""
+    try:
+        from . import facility as _FA
+        se = _FA.session() or {}
+        return bool(se) and not se.get("ended") and pid_alive(se.get("pid")) is not False
+    except Exception:  # noqa: BLE001 - only the wording of a question
+        return False
+
+
 def hold_open_reason(prof: dict, laser, kind, seconds: float) -> str:
     """Why the shutter, opened afresh, was held this long before the first spectrum (plan.hold_open_s)."""
     lk = plan.laser_key(prof, laser) if laser is not None else None
@@ -301,6 +345,43 @@ class Ctx:
     def cancelled(self) -> bool:
         return (self.folder / "cancel").exists()
 
+    def cancelled_by(self) -> str:
+        """Where the stop came from (the cancel file's 'by'), or a plain word."""
+        try:
+            d = json.loads((self.folder / "cancel").read_text(encoding="utf-8"))
+            return str(d.get("by") or "a cancel") if isinstance(d, dict) else "a cancel"
+        except (OSError, ValueError):
+            return "a cancel"
+
+    def _stop_now(self) -> bool:
+        """The stop seen during a bridge command: the moment ls6t asks the bridge to stop is when it acted."""
+        if self.cancelled():
+            if getattr(self, "_stop_acted_t", None) is None:
+                self._stop_acted_t = time.time()
+            return True
+        return False
+
+    def cancel_info(self) -> dict:
+        """When the stop was asked for (the cancel file's time), from where, and when ls6t acted on it: in the result,
+        so a late STOP shows (T9.53, 2 Dec: two STOPs acted 15-25 s after they were pressed, behind a dialog)."""
+        try:
+            d = json.loads((self.folder / "cancel").read_text(encoding="utf-8"))
+            t_ = float(d.get("time")) if isinstance(d, dict) and d.get("time") is not None else None
+        except (OSError, ValueError, TypeError):
+            t_ = None
+        acted = getattr(self, "_stop_acted_t", None) or time.time()
+        out = {"from": self.cancelled_by(),
+               "acted_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(acted))}
+        if t_:
+            out["asked_at"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t_))
+            out["acted_after_s"] = round(max(0.0, acted - t_), 1)
+        return out
+
+    def cancel_stop(self) -> "Stop":
+        if getattr(self, "_stop_acted_t", None) is None:
+            self._stop_acted_t = time.time()
+        return Stop(f"cancelled ({self.cancelled_by()})", "cancel")
+
     def start_heartbeat(self, every_s: float = 10.0) -> None:
         """A heartbeat of its own (runner.json, and the lock while held), whatever the runner is doing: 2026-11-25,
         study_status called a live runner 'interrupted' (no beat for 120 s during its analysis), and the operator
@@ -398,20 +479,25 @@ class Ctx:
             # question in a non-blocking window and the bridge waits for either (Nicola, 2026-12-01)
             op_ = self.prof.get("operator") or {}
             panel_, chat_ = bool(op_.get("panel_answers")), bool(op_.get("chat_answers"))
-            where_ = " or ".join(w_ for w_, on_ in (("the ls6t panel", panel_), ("the chat", chat_)) if on_)
+            sess_on_ = _session_running()
+            where_ = " or ".join(w_ for w_, on_ in (("the ls6t panel", panel_), ("the chat", chat_),
+                                                    ("the ls6t session window", sess_on_)) if on_)
             if where_:
                 params["remote"] = 1
                 params["answer_where"] = where_
             # the request waits for a person at LabSpec: study_status and the flat tools say so (2026-11-25: an
             # unattended small-model client saw a silent 'setup' while the go-ahead dialog waited)
             try:
+                # LabSpec's window then has a No button only (T9.53, 2 Dec: "the chat or LabSpec" read as if
+                # LabSpec could say Yes)
                 write_json(wf, {"for": "operator", "verb": verb, "text": str(params.get("text", ""))[:1200],
-                                "since": time.time(), "answer_in": f"{where_} or LabSpec" if where_ else "LabSpec",
+                                "since": time.time(),
+                                "answer_in": (f"{where_} (Yes or No), or No in LabSpec" if where_ else "LabSpec"),
                                 "choices": ["yes", "no"] if verb == "confirm" else ["ok", "cancel"]})
             except OSError:
                 pass
         try:
-            r = self.bridge.call(verb, timeout_s=timeout_s, should_stop=self.cancelled, on_wait=self.beat, **params)
+            r = self.bridge.call(verb, timeout_s=timeout_s, should_stop=self._stop_now, on_wait=self.beat, **params)
             rec = {"verb": verb, "s": round(time.monotonic() - t0, 3)}
             rec.update({k: _f(v) for k, v in r.items() if k.startswith("t_") and k.endswith("_s") and _f(v) is not None})
             if verb in ("acquire", "map_native"):
@@ -474,7 +560,10 @@ class Ctx:
                     pass
         if self.holding and (verb not in HOLD_VERBS or laser_off or (verb == "shutter_hold" and params.get("state") == "off")):
             self.holding = False                 # the bridge let it go (bridge_main.vbs, LaserGuard)
-            self.hold_log.append({"released": True, "by": verb})
+            # said in words, and after a stop which one (T9.53, 2 Dec: released_by "calib_params" after a cancel)
+            self.hold_log.append({"released": True, "verb": verb, "by": (
+                f"the bridge, at '{verb}' (a command that ends the hold)"
+                + (f", after the stop ({self.cancelled_by()})" if self.cancelled() else ""))})
         if verb == "acquire" and r["ok"] and not self.holding and not laser_off:
             # LabSpec opens and closes the shutter around the exposures
             try:
@@ -489,7 +578,7 @@ class Ctx:
             if r.get("stopped_by") == "operator" or r.get("halted") == "1":
                 raise Stop("stopped by the operator in LabSpec", "operator")
             if r.get("stopped_by") == "request" or self.cancelled():
-                raise Stop("cancelled", "cancel")
+                raise self.cancel_stop()
         return r
 
     def _log(self, line: str) -> None:
@@ -576,8 +665,9 @@ class Ctx:
                 self._stopped_in_wait(w)
             self._hold_open_t = None
             if r.get("stopped_by"):
-                raise Stop("stopped by the operator in LabSpec" if r.get("stopped_by") == "operator" else "cancelled",
-                           "operator" if r.get("stopped_by") == "operator" else "cancel")
+                if r.get("stopped_by") != "operator":
+                    raise self.cancel_stop()
+                raise Stop("stopped by the operator in LabSpec", "operator")
             raise Stop(f"acquire.shutter 'hold': {r.get('error')}", "study")
         self.holding = True
         self.hold_log.append({"held": True, "shutter_before": r.get("old_index"), "mode_before": r.get("old_mode"),
@@ -592,11 +682,16 @@ class Ctx:
         if self._hold_open_t is None:
             return
         ran = max(0.0, time.time() - self._hold_open_t)
+        if self.cancelled() and getattr(self, "_stop_acted_t", None) is None:
+            self._stop_acted_t = time.time()
         self.laser_on_s += ran
         info = getattr(self, "settle_info", None)
         if isinstance(info, dict):
             info.update(settle_waited_s=round(ran, 1), cut_short=f"stopped after {ran:.1f} of {w:g} s")
-        self.hold_log.append({"held": True, "open_wait_s": round(ran, 1), "cut_short": True})
+        self.hold_log.append({"held": True, "open_wait_s": round(ran, 1), "cut_short": True,
+                              "shutter_before": "not read: stopped during the settling wait (the bridge restored it)",
+                              "mode_before": "not read: stopped during the settling wait (the bridge restored it)",
+                              "label_while_held": "not read: stopped during the settling wait"})
         self.hold_log.append({"released": True, "by": "the bridge at the stop: the shutter closed during the "
                                                       "settling wait"})
 
@@ -974,6 +1069,7 @@ def run_request(folder: Path | str) -> dict:
                 raise Stop(f"session.restore_config: LabSpec could not save its configuration ({r.get('error')})",
                            "bridge")
         ctx.call("message", text=f"ls6t: request {folder.name} started ({len(studies)} studies)")
+        ctx.session0 = _session_now()
         stopped = None
         names = list(studies)
         for si_, (name, study) in enumerate(studies.items()):
@@ -998,7 +1094,20 @@ def run_request(folder: Path | str) -> dict:
                 if exc.by != "study":      # a study's own problem does not stop the next studies
                     stopped = exc
         state.update(state="cancelled" if stopped else "done", finished=time.time(),
-                     why=stopped.why if stopped else None, stopped_by=stopped.by if stopped else None)
+                     why=stopped.why if stopped else None, stopped_by=stopped.by if stopped else None,
+                     **({"stopped_from": ctx.cancelled_by(), "stop": ctx.cancel_info()}
+                        if stopped and stopped.by == "cancel" else {}))
+        outlived = _session_outlived(getattr(ctx, "session0", None))
+        if outlived:
+            # the request ran on after its session ended (T9.53, 2 Dec: nothing in the result said so)
+            state["session_ended_during_run"] = outlived
+            for name_ in studies:
+                f_ = folder / name_ / f"{name_}.json"
+                rj_ = read_json(f_) if f_.exists() else None
+                if isinstance(rj_, dict):
+                    rj_["session_ended_during_run"] = outlived
+                    rj_.setdefault("warnings", []).append(outlived["note"])
+                    write_json(f_, rj_)
         if stopped:
             # a halt or a cancel leaves the stage where it is: said, with where that is (2026-11-22)
             state["stage_at_end"] = _stage_now(ctx)
@@ -1250,6 +1359,13 @@ def _setup(name: str, study: dict, ctx: Ctx, warnings: list, unreliable: list, c
                 f"point(s)) with laser {laser:g} nm, filter {after.get('filter')}.{obj_q} Continue?")
         t_q = time.time()
         r = ctx.call("confirm", timeout_s=3600, text=what)
+        if r.get("answer") != "yes" and (r.get("stopped_by") == "request" or ctx.cancelled()):
+            # cancelled while the question waited (T9.53, 2 Dec: recorded as "the operator declined in LabSpec")
+            raise Stop(f"cancelled while the go-ahead was waiting ({ctx.cancelled_by()}): nothing was exposed",
+                       "cancel")
+        if r.get("answer") != "yes" and r.get("stopped_by") == "operator":
+            raise Stop("stopped by the operator in LabSpec while the go-ahead was waiting: nothing was exposed",
+                       "operator")
         if r.get("answer") != "yes":
             raise Stop("the operator declined" + (f" (answered in {r['answered_in']})" if r.get("answered_in")
                                                   else " in LabSpec"), "operator")
@@ -1367,7 +1483,8 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
             ctx.holding = False
             try:
                 r = ctx.call("shutter_hold", timeout_s=30, state="off")
-                ctx.hold_log.append({"released": bool(r.get("ok"))})
+                ctx.hold_log.append({"released": bool(r.get("ok")), "by": "ls6t, at the end of the study" + (
+                    f", after the stop ({ctx.cancelled_by()})" if ctx.cancelled() else "")})
             except Stop as exc:
                 ctx.hold_log.append({"released": False, "why": exc.why})
     if isinstance(res, dict) and kind not in NO_HOLD_KINDS:
@@ -1430,9 +1547,11 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
         if f.exists():
             write_json(f, clean(res))
     if stop_ is not None:
-        if isinstance(res, dict) and kind not in NO_HOLD_KINDS:
-            f = ctx.folder / name / f"{name}.json"       # the laser-on time and shutter record written above
-            if f.exists() and not ctx.hold_log:
+        if isinstance(res, dict):
+            if stop_.by == "cancel" and ctx.cancelled():
+                res["stop"] = ctx.cancel_info()
+            f = ctx.folder / name / f"{name}.json"       # the laser-on time, shutter and stop records
+            if f.exists():
                 write_json(f, clean(res))
         raise stop_
     return res

@@ -94,7 +94,7 @@ def test_a_run_goes_ahead_with_the_chats_yes():
         time.sleep(0.1)
     assert req and st.get("awaiting_confirmation"), st
     w = json.loads((Path(req) / "waiting.json").read_text())
-    assert w["answer_in"] == "the chat or LabSpec"
+    assert w["answer_in"] == "the chat (Yes or No), or No in LabSpec"
     r = api.confirm(req, "yes", st["awaiting_confirmation"]["question_id"])
     assert r["ok"], r
     th.join(90)
@@ -131,3 +131,21 @@ def test_the_flat_tool_returns_the_question_at_once():
     done = api.status(r["request"], wait_s=90)
     assert done["state"] == "done", done.get("why")
     assert api._summary(done)["studies"]["spectrum"]["go_ahead_answered_in"] == "the chat"
+
+
+def test_a_cancel_while_the_go_ahead_waits_is_a_cancel():
+    """T9.53, 2 Dec: a cancel from the chat while the go-ahead waited was recorded as "the operator declined in
+    LabSpec" (stopped_by operator). It is a cancel, from where it came, with nothing exposed; the question says
+    LabSpec can answer No only."""
+    S.ensure(config.active_bridge_dir())
+    (config.active_bridge_dir() / "sim_remote_wait").write_text("1")
+    r = api.measure_spectrum(532, 520.7, exposure_s=0.2, accumulations=1, grating=1800, filter="10%",
+                             objective="x100", peak_cm1=520.7, wait_total_s=60, inline=True)
+    assert r["awaiting_confirmation"]["also_answerable_in"] == "the chat (Yes or No), or No in LabSpec", r
+    api.cancel(r["request"], by="STOP in the ls6t session window")
+    done = api.status(r["request"], wait_s=60)
+    assert done["state"] == "cancelled", done.get("why")
+    assert "cancelled while the go-ahead was waiting (STOP in the ls6t session window): nothing was exposed" in \
+        done["why"] and "declined" not in done["why"], done.get("why")
+    st = json.loads((Path(r["request"]) / "state.json").read_text())
+    assert st["stopped_by"] == "cancel" and st["stopped_from"] == "STOP in the ls6t session window", st

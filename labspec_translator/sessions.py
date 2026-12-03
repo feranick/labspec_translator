@@ -454,7 +454,7 @@ class Session:
             r = own_running()
             if r is not None:
                 try:
-                    api.cancel(str(r))
+                    api.cancel(str(r), by="the admin page (End this session, with its request)")
                 except Exception:  # noqa: BLE001
                     pass
         FA.record_usage({"type": "session", "user": self.user, "start": _iso(self.started), "end": _iso(time.time()),

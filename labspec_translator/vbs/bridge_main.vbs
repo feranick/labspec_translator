@@ -3140,7 +3140,7 @@ Sub VAskRemote(cmd, res, yesWord, noWord)
     If gPopupOpen Then LabSpec.Message "#", LS_MB_NON_BLOCKING
     gPopupOpen = False
     Err.Clear
-    LabSpec.Message txt & vbCrLf & vbCrLf & "Answer in " & where & " (Yes / No). Closing this window answers No." & _
+    LabSpec.Message txt & vbCrLf & vbCrLf & "Answer Yes or No in " & where & ". Here: No (or closing this window) answers No." & _
                     "#ls6t: a question#No", LS_MB_NON_BLOCKING
     If Err.Number <> 0 Then
         Err.Clear
@@ -3166,7 +3166,7 @@ Sub VAskRemote(cmd, res, yesWord, noWord)
         r = LabSpec.Message("", LS_MB_NON_BLOCKING)
         If Err.Number = 0 And r = 0 Then
             res("answer") = noWord
-            res("answered_in") = "LabSpec (the window closed)"
+            res("answered_in") = "LabSpec (No, or the window closed)"
             Exit Do
         End If
         Err.Clear

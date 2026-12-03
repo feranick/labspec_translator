@@ -194,3 +194,21 @@ def test_feed_through_a_local_process():
         assert src.get()["connection"]["ok"]                              # reconnected
     finally:
         src.close()
+
+
+def test_the_panel_shows_the_held_shutter_while_labspec_is_busy(tmp_path, monkeypatch):
+    """T9.53, 2 Dec: during a held series the session window read "Laser ? nm · shutter ? · grating ? ...": LabSpec
+    could not be queried while the request held the bridge. The running request's set-up and the bridge's
+    shutter_held fill it in."""
+    from labspec_translator import panel as PN, status_ui as SU
+    req = tmp_path / "run_29991231_235959_held"
+    req.mkdir()
+    (req / "studies.json").write_text(json.dumps({"s": {"kind": "series", "setup": {
+        "laser_nm": 637.75, "grating": 1200, "filter": "1%", "objective": "x100_VIS"}}}))
+    monkeypatch.setattr(SU, "collect", lambda **k: {"status": {}, "bridge": {"running": True, "shutter_held": "1"},
+                                                     "request": {"request": req.name, "state": "running",
+                                                                 "study": "s"}})
+    monkeypatch.setattr(PN, "_active_request", lambda lock: req)
+    ins = PN.state()["instrument"]
+    assert ins["laser_nm"] == 637.75 and ins["grating"] == 1200 and ins["filter"] == "1%", ins
+    assert ins["laser_shutter_label"] == f"held open by {req.name}" and "running request" in ins["from"], ins

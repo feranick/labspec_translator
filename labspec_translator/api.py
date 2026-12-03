@@ -848,9 +848,11 @@ def run(studies: dict, wait_s: float = 45, inline: bool = False, order: list | N
     return status(s["request"], wait_s)
 
 
-def cancel(request: str) -> dict:
+def cancel(request: str, by: str = "the chat (cancel)") -> dict:
+    """Stops a request; `by` says where the stop came from, recorded in its result (T9.53, 2 Dec: STOP in the
+    session window and the cancel tool both read stopped_by 'cancel')."""
     folder = _resolve(request)
-    (folder / "cancel").write_text(str(time.time()), encoding="utf-8")
+    (folder / "cancel").write_text(json.dumps({"time": time.time(), "by": by}), encoding="utf-8")
     st = _state(folder)
     freed = runner.free_lock_of(folder) if (st.get("state") in runner.FINAL
                                              or not runner.holder_alive(str(folder))) else False
