@@ -105,6 +105,7 @@ client is a small Python program that needs no extra packages (Python 3.8 or new
 | "no ls6t session runs on this PC" | The network panel is running instead of a session: tell the admin. |
 | "... not allowed ... ask the instrument's admin" | That's beyond your limits (power, kind of measurement, time). Ask for less, or ask the admin. |
 | The tools don't appear in the chat | Quit the Claude app completely and reopen it; check the config file's path and commas. |
+| After updating the client (its folder), nothing changed | Quit the Claude app completely and reopen it: the client loads its code when the app starts. |
 | "not reliable" results | Read the reason. Most often: calibrate the zero on Si again, refocus, or use a lower filter if saturated. |
 
 To check the connection without using a code: ask the chat to *"check the connection to raman-pc.example.edu:8643"*.

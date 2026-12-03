@@ -1195,6 +1195,9 @@ def test_hold_open_wait_native_map_hold_read_back_and_reopened_hold(tmp_path):
     st = run_inline({"a": one, "b": one})
     a, b = st["studies"]["a"]["shutter_hold"], st["studies"]["b"]["shutter_hold"]
     assert a["open_wait_s"] == 3.5 and b["continued_from_previous_study"] and sim.hold_open_waits == 1
+    # a normal end says so in words (T9.54, 2 Dec: "the bridge, at 'calib_params' ...")
+    rb_ = st["studies"]["b"]["shutter_hold"]["released_by"] or ""
+    assert "after the stop" not in rb_ and ("end of the spectra" in rb_ or "end of the study" in rb_), rb_
     # the laser-on time in each study's result (T9.49, 2 Dec: a held series kept the beam on 165 s, nothing said)
     for n_ in ("a", "b"):
         r_ = st["studies"][n_]
@@ -4361,6 +4364,8 @@ def test_a_cancel_mid_series_says_where_it_came_from_and_who_closed_the_shutter(
     assert s["laser_on_s"] > 0
     state = json.loads((Path(st["request"]) / "state.json").read_text())
     assert state["stopped_from"] == "the chat (cancel)" and "cancelled (the chat (cancel))" in state["why"], state
+    top = api.status(st["request"], wait_s=0)                    # the request level of study_status (T9.54)
+    assert top["stopped_from"] == "the chat (cancel)" and top["stop"]["from"] == "the chat (cancel)", top.keys()
     # when the stop was asked for and when ls6t acted on it, so a late STOP shows (T9.53, 2 Dec)
     so = s["stop"]
     assert so["from"] == "the chat (cancel)" and so["asked_at"] and so["acted_at"] and 0 <= so["acted_after_s"] < 5, so

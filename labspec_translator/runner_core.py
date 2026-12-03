@@ -562,7 +562,9 @@ class Ctx:
             self.holding = False                 # the bridge let it go (bridge_main.vbs, LaserGuard)
             # said in words, and after a stop which one (T9.53, 2 Dec: released_by "calib_params" after a cancel)
             self.hold_log.append({"released": True, "verb": verb, "by": (
-                f"the bridge, at '{verb}' (a command that ends the hold)"
+                ("the bridge, at the end of the spectra ('calib_params', read after them, ends the hold)"
+                 if verb == "calib_params" and not self.cancelled() else
+                 f"the bridge, at '{verb}' (a command that ends the hold)")
                 + (f", after the stop ({self.cancelled_by()})" if self.cancelled() else ""))})
         if verb == "acquire" and r["ok"] and not self.holding and not laser_off:
             # LabSpec opens and closes the shutter around the exposures

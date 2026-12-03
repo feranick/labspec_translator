@@ -89,7 +89,10 @@ def state(read_status: bool = True, last_status: dict | None = None) -> dict:
     # LabSpec busy (a request holds the bridge): its set-up from the running request, the shutter from the bridge's
     # heartbeat (T9.53, 2 Dec: "Laser ? nm · shutter ? ..." while the shutter was held open)
     b_ = c.get("bridge") or {}
-    if req is not None and not inst.get("laser_nm"):
+    live_ = str(c.get("status_from") or "").startswith("read at")
+    if req is not None and (not inst.get("laser_nm") or not live_):
+        # not read now (LabSpec busy with the request): the request's own set-up, not an older read (T9.54: the
+        # values showed without saying where they came from)
         try:
             sts_ = runner.read_json(Path(req) / "studies.json", {}) or {}
             cur_ = str((c.get("request") or {}).get("study") or "")

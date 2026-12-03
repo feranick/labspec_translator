@@ -205,7 +205,9 @@ def test_the_panel_shows_the_held_shutter_while_labspec_is_busy(tmp_path, monkey
     req.mkdir()
     (req / "studies.json").write_text(json.dumps({"s": {"kind": "series", "setup": {
         "laser_nm": 637.75, "grating": 1200, "filter": "1%", "objective": "x100_VIS"}}}))
-    monkeypatch.setattr(SU, "collect", lambda **k: {"status": {}, "bridge": {"running": True, "shutter_held": "1"},
+    monkeypatch.setattr(SU, "collect", lambda **k: {"status": {"laser_nm": 532, "grating": 600},
+                                                     "status_from": "the last read (the bridge is busy: acquire)",
+                                                     "bridge": {"running": True, "shutter_held": "1"},
                                                      "request": {"request": req.name, "state": "running",
                                                                  "study": "s"}})
     monkeypatch.setattr(PN, "_active_request", lambda lock: req)

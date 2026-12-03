@@ -9,6 +9,8 @@ fine) while the session lasts. Lock the screen when leaving; logging off ends th
 """
 from __future__ import annotations
 
+import time
+
 from . import __version__
 from . import sessions as SS
 
@@ -69,10 +71,12 @@ class SessionWindow:
         self.qtext.pack(anchor="w", pady=4)
         qb = ttk.Frame(self.qbox)
         qb.pack(fill="x")
+        # both side by side on the left, Yes first (T9.54, 2 Dec: the Yes button, packed at the right edge, was not
+        # seen)
+        self.yes = ttk.Button(qb, text="Yes, go ahead", command=lambda: self.answer("yes"))
+        self.yes.pack(side="left", padx=(0, 12))
         self.no = ttk.Button(qb, text="No, do not run", command=lambda: self.answer("no"))
         self.no.pack(side="left")
-        self.yes = ttk.Button(qb, text="Yes, go ahead", command=lambda: self.answer("yes"))
-        self.yes.pack(side="right")
         self.msg = ttk.Label(pan, text="")
         self.msg.pack(anchor="w", padx=8)
         bottom = ttk.Frame(self.root)
@@ -109,6 +113,7 @@ class SessionWindow:
         from . import panel as PN
         r = PN.act({"op": "answer", "answer": a, "seq": q.get("seq"), "by": "session"})
         self.msg.configure(text=f"answered {a}" if r.get("ok") else (r.get("error") or "not sent"))
+        self._msg_t = time.time()
 
     def do_stop(self):
         # at once, no question first (T9.53, 2 Dec: a STOP pressed during the settling wait acted 15-25 s later,
@@ -116,6 +121,7 @@ class SessionWindow:
         r = self.s.source.act({"op": "stop", "by": "session"})
         self.msg.configure(text="STOP sent: the current command stops and the shutter closes" if r.get("ok")
                            else (r.get("error") or "not sent"))
+        self._msg_t = time.time()
 
     def on_close(self):
         from tkinter import messagebox
@@ -159,6 +165,9 @@ class SessionWindow:
         self.req.configure(text=(f"Request {r.get('request')}: {r.get('state')} · {r.get('study') or ''} "
                                  f"{r.get('stage') or ''}" if r else "No request running"))
         self.stop.configure(state="normal" if r.get("active") else "disabled")
+        if getattr(self, "_msg_t", None) and time.time() - self._msg_t > 15:
+            self.msg.configure(text="")          # a STOP or an answer said for a while, then cleared (T9.54)
+            self._msg_t = None
         q = st.get("question")
         if q:
             self.qtext.configure(text=q.get("text") or "")

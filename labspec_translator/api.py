@@ -809,8 +809,8 @@ def status(request: str, wait_s: float = 0) -> dict:
     wt = waiting_for(folder) if not out["done"] else None
     if wt:
         out["waiting_for"] = wt
-    for k in ("why", "stopped_by", "reason", "config_restored", "config_restore_error", "returned", "stage_at_end",
-              "shutter_hold_released", "trace", "profile_problems"):
+    for k in ("why", "stopped_by", "stopped_from", "stop", "session_ended_during_run", "reason", "config_restored",
+              "config_restore_error", "returned", "stage_at_end", "shutter_hold_released", "trace", "profile_problems"):
         if st.get(k) is not None:
             out[k] = st[k]
     if not out["done"] and not pending and names and st.get("state") == "running":
