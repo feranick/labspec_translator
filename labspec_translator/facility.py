@@ -365,7 +365,10 @@ def _icacls(cmds: list, run=None) -> list:
     run = run or (lambda c: subprocess.run(c, capture_output=True, text=True, timeout=120))
     out = []
     for c in cmds:
-        if any(ch in c[1] for ch in "*?") or Path(c[1]).exists():
+        wild = any(ch in c[1] for ch in "*?")
+        if wild and not any(Path(c[1]).parent.glob(Path(c[1]).name)):
+            continue                        # nothing there yet (icacls would fail on an empty folder)
+        if wild or Path(c[1]).exists():
             try:
                 p = run(c)
                 out.append({"cmd": " ".join(c), "rc": p.returncode,

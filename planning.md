@@ -75,6 +75,11 @@ the touched paths at the instrument.
    series (ManageTemperature has rates only: set points need RS232 through Send); a translators.json entry
    (llmt's bin/ scripts are bash: decide how a Windows install fits llm-translators).
 
+## User mode (the brief of 2026-12-01)
+
+Steps 1-4 done: policy and admin page (.12.02), sessions (.12.02), the client (.mcpb and ls6t-client.js, .12.03.6), the
+per-machine installer (.12.03.10). Step 5: TESTING's U0-U7 at the Raman with a second account and a second computer.
+
 ## Open questions (Nicola to decide)
 
 - **Ending a session while its measurement runs**: decided 2026-12-03 (Nicola): the measurement is not stopped when

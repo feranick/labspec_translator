@@ -548,6 +548,8 @@ Function .onInit
   ${If} $R1 == "1"
     Return
   ${EndIf}
+  ; the apps of the installing account: $APPDATA and $LOCALAPPDATA are its own here (every account's after)
+  SetShellVarContext current
   ; Claude desktop app
   StrCpy $R9 "0"
   ${If} ${FileExists} "$APPDATA\Claude\*.*"
@@ -626,6 +628,7 @@ Function .onInit
     StrCpy $R9 "1"
   ${EndIf}
   !insertmacro TickIf ${SecBionic}
+  SetShellVarContext all
 FunctionEnd
 
 ; ------------------------------------------------------------------------------------------------ uninstall

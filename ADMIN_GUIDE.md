@@ -16,54 +16,34 @@ Windows login on the PC can still use LabSpec directly.
 
 ## 1. One-time set-up (on the Raman PC)
 
-You need: ls6t installed on the PC (the installer from <https://github.com/feranick/labspec_translator/releases>), LabSpec working, and a Windows account
-that is an Administrator.
+You need: the installer from <https://github.com/feranick/labspec_translator/releases> (2026.12.03.10 or later: per
+machine), LabSpec working, and a Windows account that is an Administrator (the one that runs LabSpec and maintains
+the instrument).
 
-1. **Make the facility folder.** Open PowerShell **as Administrator** and run:
+1. **Run the installer** (Windows asks for an administrator's approval). It does, for every account on the PC:
+   - the program in `C:\Program Files\ls6t`, on every account's PATH;
+   - the **facility folder** `C:\ProgramData\ls6t` (as `ls6t admin init`: your profile, learned corrections,
+     references and logs are copied there, nothing overwritten; a policy where nobody but the admins is allowed yet)
+     and its **permissions**: every account may change the instrument's data, users may only read the policy, and
+     each account adds its own usage file, which only Administrators read in full;
+   - the **Start menu** for every account (*ls6t session*, *ls6t panel*, ...), with *ls6t admin* and *Uninstall* for
+     Administrators only;
+   - the **firewall rule** *ls6t session* (TCP 8643, domain and private networks), for users' chats.
 
-   ```powershell
-   ls6t admin init
-   ```
-
-   It makes `C:\ProgramData\ls6t` with `facility.json` and `policy.json`, and copies your profile, learned
-   corrections, references and logs there (nothing is overwritten). In the new policy nobody is allowed yet and your
-   account is an admin.
-
-   If you had renamed or moved your own `C:\Users\<you>\ls6t` folder, put it back first: `init` copies from it.
-
-2. **Let the shared folder be written.** Each account that will use ls6t needs to write the shared folder (the
-   instrument lock, learned data). Until the per-machine installer does this for you, grant it in PowerShell
-   (as Administrator):
-
-   ```powershell
-   icacls C:\ProgramData\ls6t /grant "${env:USERDOMAIN}\${env:USERNAME}:(OI)(CI)M"
-   icacls C:\ProgramData\ls6t /grant "BUILTIN\Users:(OI)(CI)M"
-   ```
-
-   The first line is your own account; the second, every local user account. Use PowerShell's `${env:...}`
-   form, not `%USERDOMAIN%`.
-
-3. **Point LabSpec's script at the shared folder.** In PowerShell (not elevated needed):
-
-   ```powershell
-   ls6t bridge install
-   ```
-
-   Then in LabSpec start `ls6t_bridge.vbs` from the scripts menu as usual.
-
-4. **Open the firewall port for sessions** (once, as Administrator). Users' chats reach the PC on port 8643:
-
-   ```powershell
-   netsh advfirewall firewall add rule name="ls6t panel (network)" dir=in action=allow protocol=TCP localport=8643 profile=domain,private
-   ```
-
-5. **Don't run the network panel at login.** A session serves the panel itself on the same port, so the two can't
-   run together. If you ticked the *network panel* option in the installer, delete its shortcut: press Win+R, type
-   `shell:startup`, and remove the *ls6t network panel* shortcut. (ls6t refuses to start a session while the panel
+   On its **Admins** page, add the accounts (besides yours) that should have every tool, e.g. over SSH from their own
+   computers. A per-user ls6t from an older version is removed first (its data are kept and copied in).
+2. **Start the bridge in LabSpec:** *Processing > Scripts*, `ls6t_bridge.vbs` from `C:\ProgramData\ls6t\vbs` (every
+   account uses this one).
+3. **Open the admin page** (*Start > ls6t > ls6t admin*) and allow the accounts that will use the Raman (section 3).
+4. **Don't run the network panel at login.** A session serves the panel itself on port 8643, so the two can't run
+   together; the per-machine installer no longer offers it at login. (ls6t refuses to start a session while the panel
    holds the port and names its process.)
+5. **Check it.** `ls6t status` shows the facility folder in use; `icacls C:\ProgramData\ls6t\policy.json` shows
+   `BUILTIN\Users:(R)`.
 
-6. **Check it.** `ls6t status` should show the facility folder in use, and `ls6t admin` (as Administrator) should
-   open the admin page.
+A PC set up by hand before 2026.12.03.10 (`ls6t admin init`, `icacls ... /grant`, `netsh ... "ls6t panel
+(network)"`): the installer sets the permissions afresh and adds its own firewall rule; the old rule can go:
+`netsh advfirewall firewall delete rule name="ls6t panel (network)"`.
 
 ---
 
@@ -78,8 +58,9 @@ For an app installed later, in PowerShell: `ls6t connect` (which apps are there 
 afterwards. These run with your account's rights (an admin's).
 
 **From your own computer, over SSH** (an admin's rights; SSH logs in with a key, no password prompt): the entry runs
-ls6t on the PC through `ssh`. Use the PC's Python path from the installer (`C:/Users/<you>/AppData/Local/Programs/
-ls6t/python/python.exe`).
+ls6t on the PC through `ssh`. The installer puts `ls6t-mcp` on every account's PATH, so the remote command is just
+`ls6t-mcp` (if an SSH login does not find it, restart the PC's *OpenSSH SSH Server* service once, so it reads the new
+PATH; or give the full path, quoted: `"C:\Program Files\ls6t\bin\ls6t-mcp.cmd"`).
 
 - Claude desktop app (`claude_desktop_config.json`, in `"mcpServers"`) and Gemini CLI (`~/.gemini/settings.json`,
   in `"mcpServers"`):
@@ -87,8 +68,7 @@ ls6t/python/python.exe`).
   ```json
   "ls6t": {
     "command": "ssh",
-    "args": ["-T", "you@raman-pc.example.edu",
-             "C:/Users/you/AppData/Local/Programs/ls6t/python/python.exe -m labspec_translator.mcp_server"]
+    "args": ["-T", "you@raman-pc.example.edu", "ls6t-mcp"]
   }
   ```
 
@@ -97,8 +77,7 @@ ls6t/python/python.exe`).
   ```toml
   [mcp_servers.ls6t]
   command = "ssh"
-  args = ["-T", "you@raman-pc.example.edu",
-          "C:/Users/you/AppData/Local/Programs/ls6t/python/python.exe -m labspec_translator.mcp_server"]
+  args = ["-T", "you@raman-pc.example.edu", "ls6t-mcp"]
   tool_timeout_sec = 3600
   ```
 
@@ -106,8 +85,11 @@ ls6t/python/python.exe`).
   `"connection": {"type": "stdio", "command": "ssh", "args": [...the same...]}`, a unique `"id"` (a new UUID),
   `"name": "ls6t"`, `"enabled": true`.
 
-To try what a user sees, add a second entry (e.g. `ls6t-user`) whose remote command ends in
-`-m labspec_translator.mcp_server --access user`: it runs with the policy applied, whatever your rights.
+An entry from before the per-machine installer runs `C:/Users/<you>/AppData/Local/Programs/ls6t/python/python.exe`,
+which the installer removed: change it to `ls6t-mcp`.
+
+To try what a user sees, add a second entry (e.g. `ls6t-user`) whose remote command is `ls6t-mcp --access user`: it
+runs with the policy applied, whatever your rights.
 
 **For users.** They connect to a **session** they start at the PC, not over SSH, with the ls6t client on their own
 computer. Send them [USER_GUIDE.md](USER_GUIDE.md) (section 1); the client comes from each release
@@ -240,8 +222,9 @@ Policy changes apply immediately: nothing needs restarting.
 | `ls6t admin`: "this PC has no facility folder yet" | Run `ls6t admin init` as Administrator (section 1). |
 | `ls6t admin`: "ask the instrument's admin" | Your account is not an admin, or the console is not run as Administrator. |
 | `admin init` copied nothing | Your own `C:\Users\<you>\ls6t` folder was missing or renamed: put it back and run `init` again. |
-| `icacls`: "No mapping between account names and security IDs" | You used `%USERDOMAIN%` in PowerShell; use `${env:USERDOMAIN}\${env:USERNAME}`. |
-| `icacls`: "The system cannot find the file specified" | The facility folder doesn't exist yet: run `ls6t admin init` first. |
+| A user's request fails writing the lock or learned data ("Access is denied") | The facility folder's permissions: run the installer again (it sets them), or see `install.log`'s *permissions* lines. |
+| A user changed the policy | They cannot through ls6t; check `icacls C:\ProgramData\ls6t\policy.json` (`BUILTIN\Users:(R)`): run the installer again to set it. |
+| An SSH entry: "'ls6t-mcp' is not recognized" | Restart the PC's *OpenSSH SSH Server* service once (it reads the new PATH), or use the full path (section 1b). |
 | A user's session won't start: "port 8643 is in use by the ls6t network panel" | Close the network panel and remove its Startup shortcut (section 1, step 5). |
 | A user's chat: "no ls6t session runs on this PC" | The network panel is running instead of a session: as above. |
 | A user's chat: "cannot reach the Raman PC ... on campus or VPN?" | The firewall rule (section 1, step 4), or the user is off the campus network. |

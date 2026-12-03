@@ -340,6 +340,32 @@ def test_the_facility_folders_permissions_plan(tmp_path):
             self.returncode, self.stdout, self.stderr = rc, "", "Access is denied." if rc else ""
 
     r = FA.apply_acls(root, run=lambda c: calls.append(c) or R(5 if c[1].endswith("policy.json") else 0))
-    assert not r["ok"] and r["failed"][0]["said"] == "Access is denied." and len(calls) >= 5, r
-    # files not there are skipped (policy_log.jsonl, facility.json)
+    assert not r["ok"] and r["failed"][0]["said"] == "Access is denied." and len(calls) == 4, r
+    # files not there are skipped (policy_log.jsonl, facility.json), and so is an empty usage folder's reset
     assert not any(c[1].endswith("facility.json") for c in calls)
+    assert not any(c[1] == str(root / "usage" / "*") for c in calls) and any(c[1] == str(root / "*") for c in calls)
+
+
+def test_the_per_machine_installers_facility_step(tmp_path, monkeypatch):
+    """Step 4: `winsetup install --machine --admins ...` (elevated) makes the facility folder from this account's data
+    (as `ls6t admin init`) and adds the admins: this account and the ones named, once; admins already there kept."""
+    from labspec_translator import winsetup as W
+    home = Path(os.environ["LS6T_HOME"])
+    home.mkdir(parents=True, exist_ok=True)
+    P.save(P.load())
+    monkeypatch.setenv("LS6T_FACILITY", str(tmp_path / "facility"))
+    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    log = W.Log(None)
+    assert W.facility_setup(["LAB\\second", " "], log) and not log.warnings, log.warnings
+    pol, _ = FA.load_policy()
+    assert pol["admins"] == [ME, "LAB\\second"], pol["admins"]
+    pol["admins"].append("LAB\\kept")
+    assert FA.save_policy(pol, "test")["ok"]
+    log = W.Log(None)
+    assert W.facility_setup(["lab\\SECOND"], log) and not log.warnings
+    assert FA.load_policy()[0]["admins"] == [ME, "LAB\\second", "LAB\\kept"]
+    # no Administrator: refused, said, nothing made
+    monkeypatch.setenv("LS6T_FACILITY", str(tmp_path / "other"))
+    monkeypatch.setattr(FA, "is_windows_admin", lambda: False)
+    log = W.Log(None)
+    assert not W.facility_setup([], log) and "needs a Windows Administrator" in log.warnings[0]

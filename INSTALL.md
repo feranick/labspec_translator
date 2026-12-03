@@ -13,64 +13,67 @@ write the bridge folder. Administrator rights are needed only for installing Pyt
 
 ## The installer (recommended)
 
-`ls6t-setup-<version>.exe` installs everything for your Windows account. It needs no administrator rights and no
-network: it carries its own Python with every package. Use it unless you develop ls6t itself.
+`ls6t-setup-<version>.exe` installs ls6t **for every Windows account on the PC** (from 2026.12.03.10; the user-mode
+brief, step 4): an administrator runs it once. It needs no network: it carries its own Python with every package.
+Use it unless you develop ls6t itself. Each person then starts a *session* at the PC and pairs their own chat with it
+([USER_GUIDE.md](USER_GUIDE.md)); the admin page says who may do what ([ADMIN_GUIDE.md](ADMIN_GUIDE.md)).
 
 1. **Get it**: from the repository's *Releases* page (it is built for every version, see
    [Building the installer](#building-the-installer)), or build it yourself. Copy it to the instrument PC.
-2. **Log in with the Windows account that runs LabSpec.** The setup ends ls6t's own processes itself (from 2026.12.01.5):
-   a measurement in progress is stopped first, the way `ls6t cancel` does, then every process of the installation's
-   Python (the ls6t servers the LLM apps started, here or over SSH, `ls6t ui`, leftovers). Nothing else is touched.
-   When the setup connects the Claude app for the first time, quit Claude first (right-click its icon in the taskbar's
-   notification area, *Quit*): it rewrites its configuration when it quits. LabSpec can stay open.
-3. **Run it.** The installer is not code-signed, so Windows SmartScreen may say *"Windows protected your PC"*: *More
-   info > Run anyway*. Choose the components:
+2. **Run it as an administrator** (Windows asks for an administrator's approval). Use the account that runs LabSpec
+   and maintains the instrument: its own ls6t data (`%USERPROFILE%\ls6t`) are copied into the shared folder, and its
+   LLM apps are connected. The setup ends ls6t's processes itself, every account's: a session is asked to end (as
+   the admin page ends it, recorded in the usage log), a measurement in progress is stopped (as `ls6t cancel` does),
+   then every process of the installation's Python. Nothing else is touched. A **per-user ls6t from an older version**
+   (`%LOCALAPPDATA%\Programs\ls6t`) is removed first with its own uninstaller; its data are kept. When the setup
+   connects the Claude app for the first time, quit Claude first (right-click its icon in the taskbar's notification
+   area, *Quit*). LabSpec can stay open.
+3. **Choose the components.** The installer is not code-signed, so Windows SmartScreen may say *"Windows protected
+   your PC"*: *More info > Run anyway*.
 
    | Component | Default | What it does |
    |---|---|---|
-   | ls6t | always | The commands, the MCP server, a private Python, the guides; writes the LabSpec scripts to `%USERPROFILE%\ls6t\vbs` |
-   | Connect ls6t to the LLM apps found | the apps found are ticked | Adds the `ls6t` MCP server to the Claude desktop app, Claude Code, the ChatGPT desktop app / Codex, Gemini CLI, Cursor, GitHub Copilot, Windsurf, LM Studio and LM Studio Bionic: each one ticked (see [step 8](#8-connect-an-llm-app); files backed up first) |
-   | Add ls6t to PATH | on | `ls6t`, `ls6t-mcp`, `ls6t-typelib` in any new PowerShell window |
-   | Start menu shortcuts | on | *ls6t PowerShell*, *ls6t status panel* (`ls6t ui`, read only; not started at login), *LabSpec scripts (ls6t)*, *ls6t guides*, *Prompts to try*, *Uninstall ls6t* |
+   | ls6t | always | The commands, the session server, the MCP server, a private Python, the guides in `C:\Program Files\ls6t`; the facility folder `C:\ProgramData\ls6t` (`ls6t admin init`: the profile, learned data, the LabSpec scripts, the policy, the usage log) with its permissions |
+   | Connect ls6t to the LLM apps found | the apps found are ticked | For **your** account: adds the `ls6t` MCP server to the Claude desktop app, Claude Code, the ChatGPT desktop app / Codex, Gemini CLI, Cursor, GitHub Copilot, Windsurf, LM Studio and LM Studio Bionic (see [step 8](#8-connect-an-llm-app); files backed up first). Users connect from their own computers instead |
+   | Add ls6t to PATH | on | For every account (and SSH logins): `ls6t`, `ls6t-mcp`, `ls6t-typelib` in any new PowerShell window |
+   | Start menu for every account | on | *ls6t session*, *ls6t panel*, *ls6t status panel*, *ls6t PowerShell*, *LabSpec scripts (ls6t)*, *ls6t guides*, *Prompts to try*; for Administrators only: *ls6t admin* (opens elevated), *Uninstall ls6t* |
+   | Allow sessions through the Windows firewall | on | One inbound rule, *ls6t session*: TCP 8643 on domain and private networks |
    | Also the simulator | off | Also adds `ls6t-sim`, the same tools on the built-in simulator, to those apps |
 
-   It checks that everything loads and precompiles the packages (a minute or two). An app installed after ls6t:
-   `ls6t connect auto` ([step 8](#8-connect-an-llm-app)). Its last page offers to open the LabSpec scripts folder,
-   this guide, and **prompts to try** ([PROMPTS.md](PROMPTS.md): first steps without the laser, first measurements,
-   advanced requests; also *Start > ls6t > Prompts to try*).
-4. **Then** start `ls6t_bridge.vbs` in LabSpec (step [6](#6-install-the-labspec-scripts), from *"In LabSpec 6"*).
-   An update ends a running bridge cleanly first (its window closes; `deploy_log.jsonl` records it): start it again.
-   `install.log` says which: "the running ls6t bridge was ended (cleanly)" or "no running bridge found" (with why).
-   LabSpec need not be restarted for an update. The grating's first status after a start has sometimes taken
-   30–50 s (cause under observation, `warmup_log.jsonl`); the bridge's start-up warm-up waits for it. When
-   it starts, it reads the instrument's inventory and ls6t builds the machine profile from it by itself (cautious
-   until reviewed: step [7](#7-the-machine-profile)); running `ls6t_discover.vbs` separately is optional. Restart
-   the connected apps, and check with the instrument (step [9](#9-check-with-the-instrument)). Steps 1–5 and 8 are
-   done. Use *Start > ls6t PowerShell* (or any new PowerShell window) for the `ls6t` commands.
+   Then a page **Admins**: your account is one; add others (`DOMAIN\user`, `;`-separated) who should have every tool,
+   for example over SSH from their own computers. Everyone else is a user, allowed what the admin page says. Admins
+   already in the policy are kept.
 
-   The installer itself cannot discover the instrument: only a script running inside LabSpec can read it. On a
-   reinstall, an inventory already on the PC is used at once.
+   It checks that everything loads and precompiles the packages (a minute or two). Its last page offers to open the
+   LabSpec scripts folder, this guide, and **prompts to try** ([PROMPTS.md](PROMPTS.md)).
+4. **Then** start `ls6t_bridge.vbs` in LabSpec from `C:\ProgramData\ls6t\vbs` (every account uses the same one;
+   step [6](#6-install-the-labspec-scripts), from *"In LabSpec 6"*). An update ends a running bridge cleanly first
+   (`deploy_log.jsonl` records it): start it again. LabSpec need not be restarted for an update. When it starts, it
+   reads the instrument's inventory and ls6t builds the machine profile from it by itself (cautious until reviewed:
+   step [7](#7-the-machine-profile)). Open the admin page (*Start > ls6t > ls6t admin*) to allow accounts and set the
+   limits: until then only the admins can use the Raman.
 
-| Where | What |
-|---|---|
-| `%LOCALAPPDATA%\Programs\ls6t` | the program: `python\`, `bin\` (launchers), `docs\` (these guides, also as HTML), `examples\`, `install.log` |
-| `%USERPROFILE%\ls6t` | your data, kept by updates and by uninstalling: profile, bridge folder, LabSpec scripts, discovery dumps |
-| `%USERPROFILE%\ls6t_runs` | the results |
+| Where | What | Who can write |
+|---|---|---|
+| `C:\Program Files\ls6t` | the program: `python\`, `bin\` (launchers), `docs\` (these guides, also as HTML), `examples\`, `install.log` | Administrators |
+| `C:\ProgramData\ls6t` | the instrument's data, shared by every account: profile, bridge folder, LabSpec scripts (`vbs\`), learned corrections and references, the instrument lock, the session, the certificate (`panel\tls`) | every account (Users: modify) |
+| `C:\ProgramData\ls6t\policy.json`, `policy_log.jsonl`, `facility.json` | the policy (written only by the admin page) | Administrators; users read |
+| `C:\ProgramData\ls6t\usage\` | one `<account>.jsonl` per account | each account its own file; Administrators read all |
+| `%USERPROFILE%\ls6t_runs` | each account's results | that account |
 
-**Updating:** run the new setup over the old one. It stops a measurement in progress (as `ls6t cancel` does: the
-runner ends the current command, closes the shutter, releases the instrument; up to about 30 s), ends the ls6t
-processes of the installation's Python (MCP servers of the LLM apps, here or over SSH, `ls6t ui`, leftovers from a
-dropped connection), replaces the program and rewrites the LabSpec scripts; the profile and the results stay. Then,
-in LabSpec, start the new `ls6t_bridge.vbs`, and reopen the LLM apps (Claude: *Quit* from its tray icon, then start it)
-so they start the new version. Only a process the setup cannot end (another Windows user's) makes it ask you to end
-it and press Retry. The uninstaller does the same before it removes the program.
+**Updating:** run the new setup over the old one, as an administrator. It ends a running session (recorded), stops a
+measurement in progress (as `ls6t cancel` does: up to about 30 s), ends every ls6t process of the installation's
+Python (any account's), replaces the program and rewrites the LabSpec scripts; the facility folder and the results
+stay. Then start the new `ls6t_bridge.vbs` in LabSpec, and reopen the LLM apps so they start the new version.
 
 **Uninstalling:** *Settings > Apps > Installed apps > labspec-translator (ls6t) > Uninstall*, or *Start > ls6t >
-Uninstall ls6t*. It removes the program, the PATH entry and the `ls6t` entries it finds in the LLM apps; your data stays.
+Uninstall ls6t* (Administrators). It removes the program, the Start menu, the firewall rule, the PATH entries and your
+account's `ls6t` entries in the LLM apps; the facility folder and every account's results stay.
 
-**Silent install** (for IT): `ls6t-setup-<version>.exe /S` installs with the defaults (the apps found are connected);
-`/CLAUDE /CODEX /GEMINI /CURSOR /CLAUDECODE /COPILOT /WINDSURF /LMSTUDIO` choose the apps instead, `/NOAPPS` none, `/SIM` adds the simulator entries; `/D=C:\path\ls6t`
-(last on the line) changes the folder.
+**Silent install** (for IT): `ls6t-setup-<version>.exe /S` (from an elevated prompt) installs with the defaults (the
+apps found are connected for that account); `/CLAUDE /CODEX /GEMINI /CURSOR /CLAUDECODE /COPILOT /WINDSURF /LMSTUDIO`
+choose the apps instead, `/NOAPPS` none, `/SIM` adds the simulator entries, `/ADMINS=DOMAIN\a;DOMAIN\b` more admins;
+`/D=C:\path\ls6t` (last on the line) changes the folder.
 
 ### Building the installer
 
@@ -87,8 +90,11 @@ python3 installer/build_installer.py     # -> dist/ls6t-setup-<version>.exe and 
 `--sign "signtool sign /a /fd sha256 {file}"` signs the result if you have a code-signing certificate.
 
 On GitHub, `.github/workflows/installer.yml` does this for every version tag on a clean Windows machine. It also
-installs the result silently, runs three benchmarks on the simulator with the installed copy, uninstalls it, and
-attaches the setup to the tag's release. *Actions > installer > Run workflow* builds one by hand.
+installs the result silently (per machine) and checks the facility folder's permissions, the Start menu, the firewall
+rule and the PATH; starts a session on the simulator, pairs the client with its line over HTTPS and runs one spectrum
+through it (`tools/ci_session_check.py`); runs three benchmarks; installs again over running processes and a running
+session (each ended, the session's end in the usage log); checks the permissions as a second, plain account; then
+uninstalls it, and attaches the setup to the tag's release. *Actions > installer > Run workflow* builds one by hand.
 
 ## From source (developers)
 

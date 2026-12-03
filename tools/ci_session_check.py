@@ -53,6 +53,13 @@ def main() -> int:
         line = s.line()
         host, code, fp = line.split()
         step("session_started", True, line.replace(code, "<code>"))
+        try:
+            import socket
+            socket.getaddrinfo(host.rsplit(":", 1)[0], None)
+        except OSError:
+            # a CI machine whose own name does not resolve: the same server through the loopback
+            host = "127.0.0.1:" + host.rsplit(":", 1)[1]
+            out["paired_through"] = host
         cl = CL.Client()
         wrong = ("0" if fp[0] != "0" else "1") + fp[1:]
         r = cl.pair(host, code, wrong)
@@ -77,7 +84,8 @@ def main() -> int:
             state = json.loads(r_["content"][0]["text"])
         studies = state.get("studies") or {}
         st = next(iter(studies.values()), {}) if studies else {}
-        si = (st.get("peaks_by_name") or {}).get("Si") or (st.get("peaks") or [{}])[0]
+        pk = st.get("peaks_by_name") or st.get("peaks") or {}
+        si = (pk.get("Si") or next(iter(pk.values()), {})) if isinstance(pk, dict) else (pk[0] if pk else {})
         step("request_done", state.get("state") == "done" or state.get("done"), state.get("state"))
         step("si_found", bool(si.get("ok")) and abs(float(si.get("position_cm1") or 0) - 520.7) < 5,
              si.get("position_cm1"))

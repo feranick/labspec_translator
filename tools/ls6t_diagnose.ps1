@@ -107,10 +107,12 @@ if (-not $ls6tEntries) { Say ""; Say "PROBLEM: no 'ls6t' entry in any of these f
 
 # ---------------------------------------------------------------------------------------------------------- ls6t
 Section "ls6t installation"
-$py = "$env:LOCALAPPDATA\Programs\ls6t\python\python.exe"
+$py = "$env:ProgramFiles\ls6t\python\python.exe"          # per machine (2026.12.03.10 on)
+if (-not (Test-Path $py)) { $py = "$env:LOCALAPPDATA\Programs\ls6t\python\python.exe" }   # per user, before
 foreach ($pair in $ls6tEntries) { $c = [string]$pair[1].command; if ($c -and (Test-Path $c)) { $py = $c; break } }
 Say ("python: " + $py + "   exists: " + (Test-Path $py))
-$reg = Get-ItemProperty "HKCU:\Software\ls6t" -ErrorAction SilentlyContinue
+$reg = Get-ItemProperty "HKLM:\Software\ls6t" -ErrorAction SilentlyContinue
+if (-not $reg) { $reg = Get-ItemProperty "HKCU:\Software\ls6t" -ErrorAction SilentlyContinue }
 if ($reg) { Say ("installed: " + $reg.InstallDir + "   version " + $reg.Version) }
 $log = Join-Path (Split-Path (Split-Path $py)) "install.log"
 if (Test-Path $log) { Say "---- install.log (last 40 lines) ----"; Get-Content $log -Tail 40 | ForEach-Object { Say ("| " + $_) } }

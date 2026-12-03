@@ -169,7 +169,7 @@ def test_installer_files(tmp_path):
     assert B.version() == __import__("labspec_translator").__version__
     nsi = (ROOT / "installer" / "ls6t.nsi").read_text()
     for needle in ("labspec_translator.winsetup install", "labspec_translator.winsetup uninstall",
-                   "RequestExecutionLevel user", "ls6t-shell.ps1", "INSTALL.html", "PROMPTS.html",
+                   "RequestExecutionLevel admin", "ls6t-shell.ps1", "INSTALL.html", "PROMPTS.html",
                    "MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow", "Function FinishLeave", "Function .onGUIEnd",
                    'StrCpy $InstallDone "1"', "${NSD_OnClick} $PromptsBox PromptsClick",
                    "MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenGuide", '"$WINDIR\\explorer.exe"'):
@@ -210,3 +210,33 @@ def test_bridge_folders_follow_the_account_that_runs_it(tmp_path):
     assert [o["account"] for o in found] == ["jalavall"]
     msg = bridge.diagnose({"state": "stopped", "age_s": 600}, mine)
     assert "'jalavall'" in msg and "this account's own copy" in msg
+
+
+def test_the_installer_is_per_machine():
+    """Step 4 (the brief): Program Files, an administrator, HKLM, every account's Start menu with the admin page for
+    Administrators only, the firewall rule (removed by the uninstaller), the facility step (--machine --admins), a
+    per-user install removed first, the sessions of every account ended before an update. Static checks of the NSIS
+    script (CI builds and runs it)."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    nsi = (root / "installer" / "ls6t.nsi").read_text(encoding="utf-8")
+    assert 'InstallDir "$PROGRAMFILES64\\ls6t"' in nsi and "RequestExecutionLevel admin" in nsi
+    assert "HKCU \"${UNINSTKEY}\" \"" not in nsi and 'WriteRegStr HKLM "${UNINSTKEY}" "DisplayName"' in nsi
+    assert "SecWebPanel" not in nsi and "SecNetPanel" not in nsi and "$PROFILE\\ls6t\\vbs" not in nsi
+    assert nsi.count('netsh advfirewall firewall delete rule name="${FWRULE}"') == 2          # install and uninstall
+    assert 'localport=${SESSION_PORT} profile=domain,private' in nsi
+    assert "--machine --admins \"$AdminsList\"" in nsi and 'winsetup uninstall --machine' in nsi
+    assert '!insertmacro AdminsOnly "$SMPROGRAMS\\ls6t\\ls6t admin.lnk"' in nsi
+    assert "Call RemovePerUser" in nsi and 'ReadRegStr $R5 HKCU "Software\\ls6t" "InstallDir"' in nsi
+    assert re.search(r"Function un\.onInit\s+SetShellVarContext all", nsi)
+    # the apps are looked for in the installing account's folders, then every account's context again
+    on_init = nsi[nsi.index("Function .onInit"):nsi.index("FunctionEnd", nsi.index("Function .onInit"))]
+    assert on_init.index("SetShellVarContext current") < on_init.index("Claude desktop app") < \
+        on_init.rindex("SetShellVarContext all")
+    end = (root / "installer" / "ls6t-end.ps1").read_text(encoding="utf-8")
+    assert "[string]$FacilityDir" in end and "end_requested" in end and "UTF8Encoding $false" in end
+    assert "(Join-Path $FacilityDir 'instrument.lock')" in end
+    yml = (root / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
+    assert "tools\\ci_session_check.py" in yml and (root / "tools" / "ci_session_check.py").exists()
+    assert '$dir = "$env:ProgramFiles\\ls6t"' in yml and "LOCALAPPDATA\\Programs\\ls6t" not in yml

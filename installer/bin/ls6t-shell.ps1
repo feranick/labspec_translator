@@ -12,5 +12,6 @@ Write-Host "  ls6t profile import <dump>      after running ls6t_discover.vbs in
 Write-Host "  ls6t bench                      the benchmarks on the simulator (no instrument needed)"
 Write-Host "  ls6t --help                     every command"
 Write-Host ""
-Write-Host "LabSpec scripts: $HOME\ls6t\vbs   Guides: $bin\..\docs"
+$vbs = if (Test-Path "$env:ProgramData\ls6t\facility.json") { "$env:ProgramData\ls6t\vbs" } else { "$HOME\ls6t\vbs" }
+Write-Host "LabSpec scripts: $vbs   Guides: $bin\..\docs"
 Write-Host ""

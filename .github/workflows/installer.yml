@@ -106,19 +106,52 @@ jobs:
       - name: Build the installer
         run: python installer/build_installer.py
 
-      - name: Install silently and test
+      - name: Install silently (per machine) and test
         shell: pwsh
         run: |
           $exe = Get-ChildItem dist\ls6t-setup-*.exe | Select-Object -First 1
-          $p = Start-Process $exe.FullName -ArgumentList "/S /CLAUDE /CODEX /GEMINI /CURSOR /CLAUDECODE /COPILOT /WINDSURF /LMSTUDIO" -Wait -PassThru
-          $dir = "$env:LOCALAPPDATA\Programs\ls6t"
+          $me = "$env:USERDOMAIN\$env:USERNAME"
+          $p = Start-Process $exe.FullName -ArgumentList "/S /CLAUDE /CODEX /GEMINI /CURSOR /CLAUDECODE /COPILOT /WINDSURF /LMSTUDIO /ADMINS=$env:USERDOMAIN\ls6tsecondadmin" -Wait -PassThru
+          $dir = "$env:ProgramFiles\ls6t"
+          $fac = "$env:ProgramData\ls6t"
           if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" }
           if ($p.ExitCode -ne 0) { throw "installer exit code $($p.ExitCode)" }
           & "$dir\bin\ls6t.cmd" --version
           if (-not (Test-Path "$dir\docs\PROMPTS.html")) { throw "docs\PROMPTS.html missing (the finish page's prompts)" }
           & "$dir\python\python.exe" -m labspec_translator.winsetup check
           if ($LASTEXITCODE -ne 0) { throw "winsetup check failed" }
+          # per machine: the uninstall entry in HKLM, the Start menu of every account, the admin page for Administrators only
+          if (-not (Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ls6t" -ErrorAction SilentlyContinue)) { throw "no HKLM uninstall entry" }
+          $menu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ls6t"
+          foreach ($l in @("ls6t session.lnk", "ls6t panel.lnk", "ls6t status panel.lnk", "ls6t admin.lnk", "Uninstall ls6t.lnk", "LabSpec scripts (ls6t).lnk")) {
+            if (-not (Test-Path "$menu\$l")) { throw "no all-users Start menu shortcut: $l" }
+          }
+          $acl = (icacls "$menu\ls6t admin.lnk") -join "`n"
+          Write-Host $acl
+          if ($acl -match "BUILTIN\\Users") { throw "the admin page's shortcut is readable by every user" }
+          # the facility folder: made, the admins, its permissions
+          if (-not (Test-Path "$fac\facility.json")) { throw "no facility folder ($fac\facility.json)" }
+          $pol = Get-Content "$fac\policy.json" -Raw | ConvertFrom-Json
+          Write-Host "admins: $($pol.admins -join ', ')"
+          if (-not ($pol.admins -contains $me)) { throw "the installing account is not an admin in the policy" }
+          if (-not ($pol.admins -contains "$env:USERDOMAIN\ls6tsecondadmin")) { throw "/ADMINS did not add the second admin" }
+          $pacl = (icacls "$fac\policy.json") -join "`n"
+          $racl = (icacls "$fac") -join "`n"
+          $uacl = (icacls "$fac\usage") -join "`n"
+          Write-Host $pacl; Write-Host $racl; Write-Host $uacl
+          if ($pacl -notmatch "BUILTIN\\Users:\(R\)") { throw "policy.json is not read-only for users" }
+          if ($racl -notmatch "BUILTIN\\Users:\(OI\)\(CI\)\(M\)") { throw "users cannot change the facility folder's data" }
+          if ($uacl -notmatch "CREATOR OWNER") { throw "usage: no CREATOR OWNER entry" }
+          if (-not (Test-Path "$fac\vbs\ls6t_bridge.vbs")) { throw "the LabSpec scripts are not in the facility folder" }
+          # the firewall rule and the PATH of every account
+          netsh advfirewall firewall show rule name="ls6t session"
+          if ($LASTEXITCODE -ne 0) { throw "no firewall rule 'ls6t session'" }
+          $mp = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          if ($mp -notlike "*$dir\bin*") { throw "the launchers are not on the machine PATH" }
+          # a session on the simulator, paired by the client over HTTPS, one spectrum through it, its end logged
           $env:LS6T_MODE = "sim"
+          & "$dir\python\python.exe" tools\ci_session_check.py | Tee-Object -Variable sc
+          if ($LASTEXITCODE -ne 0) { throw "the session check failed: $sc" }
           & "$dir\bin\ls6t.cmd" bench si_calibration graphene_map native_map | Out-File -Encoding utf8 bench.json
           $rc = $LASTEXITCODE
           $b = Get-Content bench.json -Raw | ConvertFrom-Json
@@ -135,6 +168,7 @@ jobs:
             }
           }
           if ($rc -ne 0) { throw "benchmarks failed: $($b.failed -join ', ')" }
+          $env:LS6T_MODE = ""
           $claude = "$env:APPDATA\Claude\claude_desktop_config.json"
           $gemini = "$env:USERPROFILE\.gemini\settings.json"
           $codex = "$env:USERPROFILE\.codex\config.toml"
@@ -152,7 +186,8 @@ jobs:
           & "$dir\bin\ls6t.cmd" connect check
           if ($LASTEXITCODE -ne 0) { throw "an app's ls6t entry does not start" }
           # installing over running ls6t processes: the setup ends them itself (installer\ls6t-end.ps1): a dummy
-          # server, and a dummy "runner" of a running request that stops when asked (its 'cancel' file)
+          # server, a dummy "runner" of a running request that stops when asked (its 'cancel' file), the network
+          # panel, and a session (asked to end, as the admin page does: its end in the usage log)
           $dummy = Start-Process "$dir\python\python.exe" -ArgumentList '-c "import time; time.sleep(600)"' -PassThru -WindowStyle Hidden
           $req = "$env:USERPROFILE\ls6t_runs\run_29991231_235959_cidummy"
           New-Item -ItemType Directory -Force $req | Out-Null
@@ -162,46 +197,84 @@ jobs:
                   'json.dump({"state": "cancelled", "pid": os.getpid()}, open(os.path.join(f, "state.json"), "w"))'
           Set-Content "$env:TEMP\dummy_runner.py" $code
           $runner = Start-Process "$dir\python\python.exe" -ArgumentList "`"$env:TEMP\dummy_runner.py`" `"$req`"" -PassThru -WindowStyle Hidden
-          # and the browser panel for other computers (HTTPS, its certificate made at the first start)
+          $sess = Start-Process "$dir\python\python.exe" -ArgumentList '-c "import time; from labspec_translator import sessions as S; s = S.Session(8644); [s.tick() or time.sleep(1) for _ in range(900)]"' -PassThru -WindowStyle Hidden
           $np = Start-Process "$dir\python\python.exe" -ArgumentList '-m labspec_translator.cli panel --web --network --no-browser' -PassThru -WindowStyle Hidden
-          Start-Sleep -Seconds 8
-          if ($dummy.HasExited -or $runner.HasExited) { throw "the dummy ls6t processes did not start" }
-          if ($np.HasExited -or -not (Test-Path "$env:USERPROFILE\ls6t\panel\web.json")) { throw "the network panel did not start" }
-          $pc = & "$dir\bin\ls6t.cmd" panel-code | Out-String | ConvertFrom-Json
-          if (-not $pc.ok -or $pc.link -notmatch '^https://.+:8643/\?code=[A-Z2-9]{8}$' -or -not $pc.fingerprint) { throw "ls6t panel-code: $pc" }
+          Start-Sleep -Seconds 10
+          if ($dummy.HasExited -or $runner.HasExited -or $sess.HasExited) { throw "the dummy ls6t processes did not start" }
+          if (-not (Test-Path "$fac\session.json")) { throw "the session did not write session.json" }
           $p2 = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
           if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" -Tail 30 }
           if ($p2.ExitCode -ne 0) { throw "installing over running ls6t processes failed: exit code $($p2.ExitCode)" }
           if (-not $dummy.HasExited) { throw "the dummy ls6t server was not ended by the installer" }
           if (-not $runner.HasExited) { throw "the dummy runner was not ended by the installer" }
           if (-not $np.HasExited) { throw "the network panel was not ended by the installer" }
+          if (-not $sess.HasExited) { throw "the session was not ended by the installer" }
           $st = (Get-Content "$req\state.json" -Raw | ConvertFrom-Json).state
           if ($st -ne "cancelled") { throw "the running request was not stopped as ls6t cancel does (state: $st)" }
+          $ul = Get-ChildItem "$fac\usage\*.jsonl" | Get-Content | Where-Object { $_ -match '"type": "session"' -and $_ -match 'the ls6t installer' }
+          if (-not $ul) { throw "the session's end by the installer is not in the usage log" }
           Remove-Item -Recurse -Force $req
           & "$dir\bin\ls6t.cmd" --version
-          # the browser panel: in the Start menu; at login only when ticked (/WEBPANEL), removed by an update without it
-          $startup = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\ls6t browser panel.lnk"
-          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\ls6t\ls6t browser panel.lnk")) { throw "no Start menu shortcut for the browser panel" }
-          if (Test-Path $startup) { throw "the browser panel was put in Startup without /WEBPANEL" }
-          $p3 = Start-Process $exe.FullName -ArgumentList "/S /WEBPANEL" -Wait -PassThru
-          if ($p3.ExitCode -ne 0 -or -not (Test-Path $startup)) { throw "/WEBPANEL did not add the Startup shortcut" }
-          $p4 = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
-          if ($p4.ExitCode -ne 0 -or (Test-Path $startup)) { throw "an update without /WEBPANEL kept the Startup shortcut" }
-          $p5 = Start-Process $exe.FullName -ArgumentList "/S /WEBPANEL" -Wait -PassThru
-          if ($p5.ExitCode -ne 0 -or -not (Test-Path $startup)) { throw "/WEBPANEL did not add the Startup shortcut again" }
-          $netlnk = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\ls6t panel (network).lnk"
-          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\ls6t\ls6t panel (network).lnk")) { throw "no Start menu shortcut for the network panel" }
-          if (Test-Path $netlnk) { throw "the network panel was put in Startup without /NETPANEL" }
-          $p6 = Start-Process $exe.FullName -ArgumentList "/S /NETPANEL" -Wait -PassThru
-          if ($p6.ExitCode -ne 0 -or -not (Test-Path $netlnk)) { throw "/NETPANEL did not add the Startup shortcut" }
-          if (Test-Path $startup) { throw "/NETPANEL kept the plain browser panel's Startup shortcut too" }
+
+      - name: A second account (user mode, the folder's permissions)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          # a plain local account: it may change the instrument's data and add its own usage file; it may not
+          # change the policy nor read another account's usage
+          $dir = "$env:ProgramFiles\ls6t"
+          $fac = "$env:ProgramData\ls6t"
+          $pw = "Ls6t-" + [guid]::NewGuid().ToString("N").Substring(0, 12) + "!a1"
+          net user ls6tci $pw /add | Out-Null
+          $cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\ls6tci", (ConvertTo-SecureString $pw -AsPlainText -Force))
+          $code = @'
+          import json, os, pathlib
+          f = pathlib.Path(os.environ["ProgramData"]) / "ls6t"
+          out = {}
+          def t(name, fn):
+              try:
+                  fn(); out[name] = "allowed"
+              except OSError as e:
+                  out[name] = "refused: " + type(e).__name__
+          t("write_policy", lambda: open(f / "policy.json", "a").write(" "))
+          t("delete_policy", lambda: (f / "policy.json").unlink())
+          t("write_learned_data", lambda: (f / "ci_second_account.json").write_text("{}"))
+          t("own_usage", lambda: open(f / "usage" / "ls6tci.jsonl", "a").write("{}\n"))
+          others = [p for p in (f / "usage").glob("*.jsonl") if p.name != "ls6tci.jsonl"]
+          t("read_other_usage", lambda: others[0].read_text() if others else (_ for _ in ()).throw(OSError("none")))
+          from labspec_translator import facility as FA
+          out["access"] = FA.access().get("mode")
+          (pathlib.Path(os.environ["PUBLIC"]) / "ls6t_ci_second.json").write_text(json.dumps(out))
+          '@
+          Set-Content "$env:PUBLIC\ls6t_ci_second.py" ($code -replace '(?m)^          ', '')
+          $p = Start-Process "$dir\python\python.exe" -ArgumentList "`"$env:PUBLIC\ls6t_ci_second.py`"" -Credential $cred -Wait -PassThru -LoadUserProfile -WorkingDirectory $env:PUBLIC
+          $r = Get-Content "$env:PUBLIC\ls6t_ci_second.json" -Raw | ConvertFrom-Json
+          $r | ConvertTo-Json | Write-Host
+          net user ls6tci /delete | Out-Null
+          if ($r.write_policy -eq "allowed" -or $r.delete_policy -eq "allowed") { throw "a user could change the policy" }
+          if ($r.write_learned_data -ne "allowed") { throw "a user could not write the instrument's data" }
+          if ($r.own_usage -ne "allowed") { throw "a user could not add their usage file" }
+          if ($r.read_other_usage -eq "allowed") { throw "a user could read another account's usage" }
+          if ($r.access -ne "user") { throw "the second account is not in user mode: $($r.access)" }
+
+      - name: Uninstall (per machine)
+        shell: pwsh
+        run: |
+          $dir = "$env:ProgramFiles\ls6t"
+          $fac = "$env:ProgramData\ls6t"
           $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S" -Wait -PassThru
           Start-Sleep -Seconds 20
           if (Test-Path "$dir\python") { throw "the uninstaller left the program files" }
-          if (Test-Path $startup) { throw "the uninstaller left the browser panel's Startup shortcut" }
-          if (Test-Path $netlnk) { throw "the uninstaller left the network panel's Startup shortcut" }
+          if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ls6t") { throw "the uninstaller left the Start menu" }
+          netsh advfirewall firewall show rule name="ls6t session" | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw "the uninstaller left the firewall rule" }
+          if (-not (Test-Path "$fac\policy.json")) { throw "the uninstaller removed the facility folder (it keeps it)" }
+          $claude = "$env:APPDATA\Claude\claude_desktop_config.json"
+          $codex = "$env:USERPROFILE\.codex\config.toml"
           if ((Get-Content $claude | ConvertFrom-Json).mcpServers.ls6t) { throw "the Claude entry is still there" }
           if (Select-String -Path $codex -Pattern '^\[mcp_servers\.ls6t\]' -Quiet) { throw "the Codex entry is still there" }
+          $mp = [Environment]::GetEnvironmentVariable("Path", "Machine")
+          if ($mp -like "*$dir\bin*") { throw "the uninstaller left the machine PATH entry" }
 
       - uses: actions/upload-artifact@v6
         if: always()

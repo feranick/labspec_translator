@@ -71,8 +71,10 @@ detectors. See `planning.md`.
 ## Installation
 
 On the instrument PC (Windows 11, next to LabSpec 6 and the Claude desktop app), run **`ls6t-setup-<version>.exe`**
-(from the repository's Releases, built for every version): per user, no administrator rights, no network; it brings its
-own Python, writes the LabSpec scripts, and connects the LLM apps it finds (Claude desktop app, Claude Code, ChatGPT desktop app /
+(from the repository's Releases, built for every version): per machine (an administrator runs it once; from
+2026.12.03.10), no network; it brings its own Python, sets up the shared facility folder (`C:\ProgramData\ls6t`) with
+its permissions, the Start menu for every account and the firewall rule for sessions, writes the LabSpec scripts, and
+connects the installing account's LLM apps (Claude desktop app, Claude Code, ChatGPT desktop app /
 Codex, Gemini CLI, Cursor, GitHub Copilot, Windsurf, LM Studio, LM Studio Bionic). Then add the scripts in LabSpec, run the
 discovery and set the machine profile. From source instead: Python 3.10+ and Git, a venv,
 `pip install -e ".[mcp,render,test,windows]"`, `ls6t bridge install`, and the MCP entry in the Claude app by hand.
@@ -573,8 +575,8 @@ Claude app ──MCP──> ls6t-mcp ──> request folder + runner process (ls
 | `api.py`, `cli.py`, `mcp_server.py` | The functions, the command line, the MCP server |
 | `testmode.py` | Test mode: TESTING.md read as a plan, single bridge commands with guards and the operator's Yes for the laser, the test log and report (`hardware_test`, `ls6t test`) |
 | `clients.py` | `ls6t connect`: finds the LLM apps (Claude desktop app, Claude Code, ChatGPT desktop app / Codex, Gemini CLI, Cursor, GitHub Copilot, Windsurf, LM Studio, LM Studio Bionic) and adds or removes the MCP server in their files (JSON or TOML), backed up, other settings kept |
-| `winsetup.py` | What the Windows installer does beyond copying files: checks, precompiling, the LabSpec scripts, PATH, the LLM apps (and undoing them) |
-| `installer/` | The Windows installer: `ls6t.nsi` (NSIS), `build_installer.py`, the launchers (`bin/`) |
+| `winsetup.py` | What the Windows installer does beyond copying files: checks, precompiling, the facility folder, its permissions and the admins (`--machine`), the LabSpec scripts, PATH, the LLM apps (and undoing them) |
+| `installer/` | The Windows installer: `ls6t.nsi` (NSIS, per machine), `build_installer.py`, `ls6t-end.ps1` (ends sessions, requests and ls6t's processes before an update), the launchers (`bin/`); `build_mcpb.py` (the users' client) |
 | `vbs/common.vbs`, `vbs/bridge_main.vbs`, `vbs/discover_main.vbs`, `vbs/script_motor_main.vbs` | The LabSpec scripts' parts; `ls6t bridge install` puts them together (the script-motor logger is optional: TESTING.md T1.4) |
 
 **The bridge protocol (1).** ls6t writes a command as `inbox\<seq>.cmd`: `key=value` lines, UTF-16, written to a
