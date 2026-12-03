@@ -278,7 +278,8 @@ def _summary_of(r: dict) -> dict:
             "laser_line_bad_fits": ck.get("laser_line_bad_fits") or {},
             "jumps": [j.get("point") for j in ((ck.get("laser_line") or {}).get("jumps") or [])],
             "plateaus": [{k_: p.get(k_) for k_ in ("points", "laser_line_cm1", "step_cm1", "raman_moved_cm1",
-                                                   "applied", "residual_cm1", "not_applied_because", "landing")
+                                                   "applied", "residual_cm1", "not_applied_because", "landing",
+                                                   "tolerance_cm1")
                           if p.get(k_) is not None}
                          for p in ((ck.get("zero_correction") or {}).get("plateaus") or [])],
             "laser_line_warnings": [w for w in (r.get("warnings") or []) if "laser line" in w or "laser-line" in w],

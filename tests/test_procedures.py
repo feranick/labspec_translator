@@ -2057,7 +2057,10 @@ def test_laser_line_far_from_the_calibrations_makes_the_result_unreliable():
     (bdir / "sim_xshift").write_text("-8.5,1.0")          # the laser hopped: line and Raman lines 8.5 cm-1 lower
     # not followed (as the 2026-11-25 native map): another mode, not reliable
     s = run_inline({"s": dict(sp, acquire=dict(sp["acquire"], laser_reference="report"))})["studies"]["s"]
-    assert not s["reliable"] and any("another mode" in u for u in s["unreliable_because"]), s["unreliable_because"]
+    # (2026-12-03: the move is its part of the uncertainty, unfollowed_move; over the tolerance: not reliable)
+    assert not s["reliable"] and any("more than the tolerance" in u and "unfollowed move" in u
+                                     for u in s["unreliable_because"]), s["unreliable_because"]
+    assert any("another mode" in w for w in s["warnings"]), s["warnings"]
     # followed, and Si measured what is left: a note, and the tolerance decides (2026.12.03.2: one rule)
     s = run_inline({"s": sp})["studies"]["s"]
     (bdir / "sim_xshift").unlink()
@@ -2682,7 +2685,8 @@ def test_broad_laser_line_followed_only_where_the_raman_peaks_moved_alike():
     # a large move alone, over 2 x the expected uncertainty, nothing followed: unreliable
     (bdir / "sim_laser_line_drift").write_text("9.0")
     s = run_inline({"s": sp})["studies"]["s"]
-    assert not s["reliable"] and any("more than twice the expected uncertainty" in u
+    # (2026-12-03: one rule: the move not followed is its part of the uncertainty, over the tolerance)
+    assert not s["reliable"] and any("unfollowed move" in u and "more than the tolerance" in u
                                      for u in s["unreliable_because"]), s["unreliable_because"]
     (bdir / "sim_laser_line_drift").unlink()
     sim._ll_drift_n_fixed = False
@@ -4614,6 +4618,11 @@ def test_a_calibration_pair_is_logged_as_a_drift_comparison():
     if zd.get("noise_floor_cm1") is not None:
         assert zd["net_cm1"] == max(0.0, round(zd["abs_cm1"] - zd["noise_floor_cm1"], 3)) or \
             abs(zd["net_cm1"] - max(0.0, zd["abs_cm1"] - zd["noise_floor_cm1"])) < 0.002
+        # the medians' standard errors (1.25 x SD / sqrt(n)), not the SDs (Nicola, 2026-12-03); which floor, said
+        assert zd["noise_floor_from"] == "SE" and zd["back_to_back"] is True
+        se1, se2 = zd["se_this_cm1"], zd["se_previous_cm1"]
+        assert abs(se1 - 1.25 * zd["sd_this_cm1"] / 3 ** 0.5) < 0.002
+        assert abs(zd["se_floor_cm1"] - 0.8 * (se1 ** 2 + se2 ** 2) ** 0.5) < 0.002
     from labspec_translator import store
     log_ = store.read("zero_drift_checks.json")
     assert any(e.get("check", "").startswith("back to back") for v in log_.values() for e in v), log_
@@ -4636,3 +4645,46 @@ def test_the_drift_part_says_its_model():
     assert cu["expected_uncertainty_parts"]["drift"] > 0.7, cu
     t = cu["expected_uncertainty_from"]
     assert "the learned rate 0.061 cm-1/h" in t and "linear in age" in t and "may overstate" in t, t
+
+
+def test_a_move_not_followed_is_its_part_of_the_uncertainty_only():
+    """T9.57, 3 Dec: case (a) at +-0.785, under the tolerance, stayed unreliable through "more than twice the
+    expected uncertainty without that move". The move not followed is its part (unfollowed_move); the tolerance
+    decides."""
+    req, s = _zero_case({"sim_xshift": "0.7,1.0", "sim_laser_line_drift": "0.6"})
+    pl = s["checks"]["zero_correction"]["plateaus"]
+    assert pl and not pl[0]["applied"], pl
+    cu = s["checks"]["zero"]["correction_used"]
+    assert cu["expected_uncertainty_parts"].get("unfollowed_move"), cu
+    assert not any("more than twice" in u for u in s["unreliable_because"]), s["unreliable_because"]
+    assert s["reliable"] == (cu["expected_uncertainty_cm1"] <= 1.0), (cu["expected_uncertainty_cm1"],
+                                                                      s["unreliable_because"])
+
+
+def test_the_worst_point_keeps_its_flag_when_the_rest_is_already_over():
+    """T9.57, 3 Dec: point 0 at +-2.10, mostly its own leftover, lost its flag because the restart had already put the
+    zero over the tolerance. Its leftover is its largest part: it stays flagged, with its own figure in the warning."""
+    def wide(prof):
+        prof.setdefault("spectrometer", {}).setdefault("repeatability", {})[f"{532:g}@600"] = {"moved_sd_cm1": 1.1}
+    req, s = _zero_case({"sim_shift_after_first": "1", "sim_laser_line_drift": "1.8"}, profile_edit=wide)
+    f = _followed(s)
+    flagged = {x["point"]: x["zero_uncertain"] for x in s["spectra"] if x.get("zero_uncertain")}
+    assert f and set(flagged) == set(f[0]["points"]), (flagged, s["checks"]["zero_correction"]["plateaus"])
+    assert all("largest part" in v for v in flagged.values()), flagged
+    w = next(w for w in s["warnings"] if w.startswith("zero uncertain at"))
+    assert "+-" in w and "about a cm-1" not in w, w
+
+
+
+def test_the_measured_floor_takes_over_from_three_back_to_back_pairs():
+    """Nicola, 2026-12-03: the standard-error floor is a lower bound; once 3 or more back-to-back pairs exist at a
+    laser and grating, their mean |change| is the floor when larger, and each entry says which floor was used."""
+    from labspec_translator import analysis as A, store
+    assert A._median_se({"sd_cm1": 0.037, "n": 5}) == pytest.approx(0.0207, abs=0.0005)
+    k = "532@600"
+    store.write("zero_drift_checks.json", {k: [{"back_to_back": True, "abs_cm1": 0.2}] * 2})
+    assert A._measured_floor(532, 600, "centred") is None                   # 2 pairs: not yet
+    store.write("zero_drift_checks.json", {k: [{"back_to_back": True, "abs_cm1": v} for v in (0.2, 0.3, 0.1)]
+                                           + [{"abs_cm1": 2.0}]})
+    m = A._measured_floor(532, 600, "centred")
+    assert m == (pytest.approx(0.2), 3), m

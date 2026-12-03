@@ -159,6 +159,28 @@ def _landing_tolerance(step: float, line_positions: list, sd_used: float) -> flo
     return max(0.3, 0.25 * abs(float(step)), 2.0 * sd / math.sqrt(n))
 
 
+def _median_se(rep: dict | None) -> float | None:
+    """A calibration's stored zero is the median of its repeats: its standard error, about 1.25 x SD / sqrt(n)."""
+    rep = rep or {}
+    sd, n = rep.get("sd_cm1"), rep.get("n")
+    try:
+        return 1.25 * float(sd) / math.sqrt(max(1, int(n))) if sd is not None and n else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _measured_floor(laser, grating, placement: str, at_least: int = 3) -> tuple[float, int] | None:
+    """The mean |change| of the last back-to-back calibration pairs here (at most 5), once at least `at_least` exist."""
+    try:
+        d = store.read("zero_drift_checks.json") or {}
+        kk = f"{float(laser):g}@{_f(grating) or 0:g}" + ("@labspec" if placement == "labspec" else "")
+        bb = [float(e["abs_cm1"]) for e in (d.get(kk) or []) if e.get("back_to_back") and e.get("abs_cm1") is not None]
+    except (OSError, TypeError, ValueError):
+        return None
+    bb = bb[-5:]
+    return (sum(bb) / len(bb), len(bb)) if len(bb) >= at_least else None
+
+
 def _log_drift_check(laser, grating, placement: str, zd: dict) -> None:
     """Every calibration pair's drift comparison, kept per laser@grating (the last 100) for when there is enough to
     tell a linear drift from a wander (Nicola, 2026-12-03)."""
@@ -1444,10 +1466,16 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
             # (age, a LabSpec restart) is the result's reason, said once there (T9.56, 3 Dec: a 0.4 leftover was
             # named for +-1.81, almost all drift and restart)
             pt_eu = math.sqrt(base_eu ** 2 + float(res_) ** 2)
-            if pt_eu > tol_pt >= base_eu:
-                why.append(f"followed, but the Raman peaks moved {float(res_):+.1f} cm-1 more than the laser line: that "
-                           f"takes its zero to about +-{pt_eu:.2f} cm-1 (+-{base_eu:.2f} without it), over the "
-                           f"tolerance ({tol_pt:g} cm-1, {tol_from})")
+            # also when the rest is already over, as long as its own leftover is its largest part: the worst point
+            # stands out (T9.57, 3 Dec: point 0 at +-2.10, mostly its leftover, lost its flag to the restart's 1.0)
+            largest_other = max([float(v_) for k_, v_ in (cu0_.get("expected_uncertainty_parts") or {}).items()
+                                 if k_ != "followed_residual" and v_] or [0.0])
+            if pt_eu > tol_pt and (tol_pt >= base_eu or abs(float(res_)) >= largest_other):
+                why.append(f"followed, but the Raman peaks moved {float(res_):+.1f} cm-1 more than the laser line: its "
+                           f"zero is about +-{pt_eu:.2f} cm-1 (+-{base_eu:.2f} without it), over the tolerance "
+                           f"({tol_pt:g} cm-1, {tol_from})"
+                           + ("; that leftover is its largest part" if tol_pt < base_eu else ""))
+                r["_pt_eu"] = round(pt_eu, 2)
         elif c_ is not None and abs(float(c_)) > ZERO_JUMP_CM1:
             why.append(f"the laser line moved {-float(c_):+.1f} cm-1 (a hop no Raman peak measured)")
             r["_hop_unmeasured"] = True
@@ -1493,10 +1521,11 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
     if uncertain:
         checks["zero_correction"]["uncertain_points"] = uncertain[:50]
         checks["zero_correction"]["method"] += "; zero uncertain at some points (see spectra[].zero_uncertain)"
-        warnings.append(f"zero uncertain at {len(uncertain)} spectra (points {', '.join(map(str, uncertain[:10]))}): "
-                        "the laser line jumped or broadened"
-                        + ("; positions there may be off by about a cm-1 even after following it" if followed else
-                           " (not followed): see checks.zero.correction_used.expected_uncertainty_cm1"))
+        own_ = {r["point"]: r.get("_pt_eu") for r in per_point if r["point"] in uncertain and r.get("_pt_eu")}
+        warnings.append(f"zero uncertain at {len(uncertain)} spectra (points "
+                        + ", ".join(f"{q}" + (f" +-{own_[q]:.2f} cm-1" if q in own_ else "") for q in uncertain[:10])
+                        + "): " + ("each point's own figure in spectra[].zero_uncertain" if own_ else
+                                   "a laser hop no Raman peak measured; positions there may be off by about a cm-1"))
         n_used = len([r for r in per_point if r["point"] not in excluded]) or len(per_point)
         # every spectrum uncertain counts too: a single spectrum could never pass "more than one and a tenth"
         # (T9.46, 2 Dec: one Si spectrum with zero_uncertain reported reliable at +-1.03)
@@ -1547,10 +1576,24 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
                 warnings.append(f"the laser line sits {dr:+.1f} cm-1 from where it was at the calibration (another "
                                 "mode: a hop or multimode); followed, and what the Raman peaks show is left is in the "
                                 "expected uncertainty (checks.zero_correction.plateaus)")
+            elif abs(dr) > ZERO_JUMP_CM1 and not corr_broad and isinstance(
+                    (checks.get("zero") or {}).get("correction_used"), dict):
+                # another mode, not followed (or not measured): the move is a part of the expected uncertainty and
+                # the tolerance decides (2026-12-03: one rule; 2026-11-25's native map in a hopped state, line -8.5,
+                # is over any tolerance that way)
+                dpks_m = [abs(float(p_["raman_moved_cm1"])) for p_ in plateau_report
+                          if not p_.get("applied") and p_.get("raman_moved_cm1") is not None]
+                _unfollowed_term((checks.get("zero") or {}).get("correction_used"), dr,
+                                 max(dpks_m) if dpks_m else None)
+                warnings.append(f"the laser line sits {dr:+.1f} cm-1 from where it was at the calibration: the laser "
+                                "is in another mode (a hop or multimode), not followed; the move is in the expected "
+                                "uncertainty (unfollowed_move); let the laser settle (or switch it off and on) and "
+                                "calibrate again in the mode it measures in")
             elif abs(dr) > ZERO_JUMP_CM1 and not corr_broad:
                 # (not with a broad line: at 600 it read +3.48 and +1.92 three seconds apart, no move: 2026-11-26)
                 # 2026-11-25: a native map ran with the 637.75 laser hopped (line -8.5 cm-1 from the calibration's,
-                # Si mean 512.69, 'zero uncertain' at 13 of 25) and said reliable: a different mode is not drift
+                # Si mean 512.69, 'zero uncertain' at 13 of 25) and said reliable: a different mode is not drift;
+                # here no stored correction carries an uncertainty to add it to
                 unreliable.append(f"the laser line sits {dr:+.1f} cm-1 from where it was at the calibration: the laser "
                                   "is in another mode (a hop or multimode), so the stored zero does not hold here and "
                                   "every Raman shift may be off by about that"
@@ -1566,9 +1609,6 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
             elif abs(dr) > STALE_DRIFT_CM1:
                 # (2026-11-24: a map used a 5.5 h old correction with the line +0.78 away, no warning; Si 521.30)
                 followed_ = ll_mode == "correct" and (follow_each or any(p_.get("applied") for p_ in plateau_report))
-                # the expected uncertainty before this move is counted in (the rule below compares with it)
-                eu_before = float(((checks.get("zero") or {}).get("correction_used") or {}).get(
-                    "expected_uncertainty_cm1") or 0.0)
                 if followed_:
                     # (2026-11-25: "the zero has likely moved too; calibrate again; followed" read as a contradiction)
                     landed_ = any(p_.get("landing") and p_.get("applied") for p_ in plateau_report)
@@ -1610,15 +1650,9 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
                                     + ("; not followed: under the laser_reference step threshold, or the Raman "
                                        "lines did not move with it (checks.zero_correction.plateaus)"
                                        if ll_mode == "correct" else ""))
-                eu_u = eu_before
-                if not followed_ and abs(dr) > 2.0 * max(eu_u, 0.1):
-                    # (T9.20, 600, shutter cycling: the laser hopped, line -5.1 / Si -6.4, reported reliable at +-2.58)
-                    eu_now = float(((checks.get("zero") or {}).get("correction_used") or {}).get(
-                        "expected_uncertainty_cm1") or eu_u)
-                    unreliable.append(f"the laser line moved {dr:+.1f} cm-1 since the calibration and nothing was "
-                                      f"followed: more than twice the expected uncertainty without that move "
-                                      f"(+-{eu_u:.2f}; +-{eu_now:.2f} with it): positions may be off by about that; "
-                                      "calibrate again")
+                # (the rule "more than twice the expected uncertainty" is gone, 2026-12-03: the move not followed is
+                # its own part of the expected uncertainty, unfollowed_move, and the tolerance decides; T9.20's hop,
+                # line -5.1 / Si -6.4 reported reliable at +-2.58, is over any tolerance that way)
             elif kind != "calibration":
                 # below STALE_DRIFT_CM1 (0.5 cm-1) the laser line alone is not warned as stale, but an unfollowed
                 # move whose estimated Raman shift reaches UNFOLLOWED_MIN_CM1 (0.3 cm-1) — e.g. laser line +0.45 /
@@ -1718,7 +1752,8 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
             # largest first: what to fix (T9.56, 3 Dec)
             parts_s = ", ".join(f"{k_.replace('_', ' ')} {v_:.2f}"
                                 for k_, v_ in sorted(parts_d.items(), key=lambda kv: -kv[1]))
-            msg_ = (f"the zero here is good to about +-{eu_:.2f} cm-1 ({parts_s or cu_f.get('expected_uncertainty_from')}"
+            eu_txt = f"{eu_:.3f}" if round(eu_, 2) <= tol_u else f"{eu_:.2f}"     # "+-1.00 ... more than 1" (T9.57)
+            msg_ = (f"the zero here is good to about +-{eu_txt} cm-1 ({parts_s or cu_f.get('expected_uncertainty_from')}"
                     f"), more than the tolerance ({tol_u:g} cm-1, {tol_src})" + _drift_crossing(cu_f, parts_d, tol_u)
                     + ": calibrate shortly before, and measure at the same centre without moving the spectrometer "
                       "in between")
@@ -2800,18 +2835,34 @@ def store_pending(res: dict, warnings: list, unreliable: list, prof: dict | None
             # every pair, a back-to-back one as the noise floor itself; far off only beyond 3 x or under 0.2 x
             sd_new = ((res.get("repeats") or {}).get("sd_cm1"))
             sd_old = ((prev.get("repeats") or {}).get("sd_cm1"))
-            floor_ = (0.8 * math.sqrt(float(sd_new) ** 2 + float(sd_old) ** 2)
-                      if sd_new is not None and sd_old is not None else None)
+            # each stored zero is the median of its repeats: its own uncertainty is about 1.25 x SD / sqrt(n), not
+            # the SD (Nicola, 2026-12-03: the SD took off too much and lowered the rate, the unsafe side). A lower
+            # bound: what changes between calibrations (refocusing, the spot) the repeats cannot see; once 3 or more
+            # back-to-back pairs exist here, their mean |change| is the floor when it is larger
+            se_new = _median_se(res.get("repeats"))
+            se_old = _median_se(prev.get("repeats"))
+            floor_se = (0.8 * math.sqrt(se_new ** 2 + se_old ** 2) if se_new is not None and se_old is not None
+                        else None)
+            meas_ = _measured_floor(laser, grating, kw_.get("placement") or "centred")
+            if meas_ and (floor_se is None or meas_[0] > floor_se):
+                floor_, floor_from = meas_[0], f"measured, {meas_[1]} back-to-back pairs"
+            else:
+                floor_, floor_from = floor_se, ("SE" if floor_se is not None else "none (the SDs unknown)")
             net_ = max(0.0, abs(ch) - (floor_ or 0.0))
             rate_before = (spectro_repeatability(prof, laser, grating, kw_.get("placement") or "centred")
                            .get("zero_drift_cm1_per_h") if prof else None)
             pred_ = float(rate_before) * age_p if rate_before else None
             zd.update(abs_cm1=round(abs(ch), 3), sd_this_cm1=sd_new, sd_previous_cm1=sd_old,
-                      noise_floor_cm1=None if floor_ is None else round(floor_, 3), net_cm1=round(net_, 3),
-                      model="linear in age")
+                      se_this_cm1=None if se_new is None else round(se_new, 4),
+                      se_previous_cm1=None if se_old is None else round(se_old, 4),
+                      se_floor_cm1=None if floor_se is None else round(floor_se, 3),
+                      noise_floor_cm1=None if floor_ is None else round(floor_, 3), noise_floor_from=floor_from,
+                      net_cm1=round(net_, 3), model="linear in age")
             if age_p < 0.5:
-                zd["check"] = (f"back to back: |change| {abs(ch):.2f} against the calibrations' own scatter "
-                               f"{floor_:.2f}" if floor_ is not None else "back to back: the calibrations' SDs unknown")
+                zd["back_to_back"] = True
+                zd["check"] = (f"back to back: |change| {abs(ch):.2f} against the medians' own uncertainty "
+                               f"{floor_se:.2f} (a lower bound)" if floor_se is not None else
+                               "back to back: the calibrations' SDs unknown")
             elif pred_:
                 ratio_ = net_ / pred_ if pred_ > 0 else None
                 zd.update(predicted_cm1=round(pred_, 3), ratio=None if ratio_ is None else round(ratio_, 2),
