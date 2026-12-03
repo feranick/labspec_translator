@@ -159,6 +159,19 @@ def _landing_tolerance(step: float, line_positions: list, sd_used: float) -> flo
     return max(0.3, 0.25 * abs(float(step)), 2.0 * sd / math.sqrt(n))
 
 
+def _log_drift_check(laser, grating, placement: str, zd: dict) -> None:
+    """Every calibration pair's drift comparison, kept per laser@grating (the last 100) for when there is enough to
+    tell a linear drift from a wander (Nicola, 2026-12-03)."""
+    try:
+        d = store.read("zero_drift_checks.json") or {}
+        kk = f"{float(laser):g}@{_f(grating) or 0:g}" + ("@labspec" if placement == "labspec" else "")
+        d[kk] = (list(d.get(kk) or []) + [dict({k: v for k, v in zd.items() if k != "learned_zero_drift_cm1_per_h"},
+                                               time=time.strftime("%Y-%m-%dT%H:%M:%S"))])[-100:]
+        store.write("zero_drift_checks.json", d)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
 def _drift_crossing(cu: dict, parts: dict, tol: float) -> str:
     """When the zero's drift with age is what takes it over the tolerance: its age, and when (after its calibration)
     it crossed (Nicola, 2026-12-03: an untouched zero goes past the tolerance after some hours; say when, and that
@@ -597,12 +610,15 @@ def _analyse_zero_and_bg(study, per_point, prof, laser, rng, warnings, unreliabl
                 if mv_ > 0 and rep_.get("source"):
                     eu_from_parts.append(f"{rep_.get('source')}, {rep_place} placement")
                 if creep_term and (creep_ or drh_):
+                    # which model made the call (Nicola, 2026-12-03: linear in age may overstate an overnight zero)
                     eu_from_parts.append(
-                        f"the zero's drift since the calibration ({float(age_m_):.0f} min: "
+                        f"the zero's drift since the calibration, {creep_term:.2f} cm-1 ({float(age_m_) / 60.0:.1f} h: "
                         + (f"creep {abs(float(creep_)):.2f} cm-1/min" if creep_ else "")
                         + (", " if creep_ and drh_ else "")
-                        + (f"{float(drh_):.2f} cm-1/h between calibrations" if drh_ else "")
-                        + f", learned; at most {CREEP_CAP_CM1:g} each)"
+                        + (f"the learned rate {float(drh_):.3f} cm-1/h between calibrations" if drh_ else "")
+                        + f"; linear in age, at most {CREEP_CAP_CM1:g}"
+                        + ("; may overstate a zero over about 12 h old (a wander can grow more slowly)"
+                           if float(age_m_) > 12 * 60 else "") + ")"
                     )
                 if first_term:
                     eu_from_parts.append(f"the first landing after a grating change ({first_term:.2f} cm-1 learned; no laser "
@@ -2754,7 +2770,8 @@ def store_pending(res: dict, warnings: list, unreliable: list, prof: dict | None
     if same_win and float(b) == 1.0:
         # the zero's drift over hours, from successive calibrations at this window (Nicola, 2026-11-25: 1.9 h after
         # the calibration Si read +0.93 / +0.45 off; a series right after calibrating does not see that)
-        age_p = xcal.age_h(prev) or 0.0
+        # unrounded: a back-to-back pair (minutes) is the noise floor's own measurement (2026-12-03)
+        age_p = ((xcal.age_min(prev) or 0.0) / 60.0)
         if age_p > 0 and not res.get("needs_confirmation"):
             ch = -(float(a) - float(prev["a"]))           # + = the reference line reads higher (as drift_at_centre)
             # this pair's rate, signed as cm1 (T9.23: 0.042 shown unsigned for a -0.452 drift, as if learned)
@@ -2778,13 +2795,37 @@ def store_pending(res: dict, warnings: list, unreliable: list, prof: dict | None
                                    f"(over {thr_ll:g}: a laser mode change, not the spectrometer's drift)")
             if not 0.5 <= age_p <= 24.0:
                 why_not.append(f"{age_p:.1f} h apart (pairs 0.5 to 24 h apart are used)")
+            # the comparison (Nicola, 2026-12-03): the pair's |change| less what the two calibrations' own scatter
+            # gives with no move (0.8 x sqrt(SD1^2 + SD2^2)), against what the learned rate predicted; logged for
+            # every pair, a back-to-back one as the noise floor itself; far off only beyond 3 x or under 0.2 x
+            sd_new = ((res.get("repeats") or {}).get("sd_cm1"))
+            sd_old = ((prev.get("repeats") or {}).get("sd_cm1"))
+            floor_ = (0.8 * math.sqrt(float(sd_new) ** 2 + float(sd_old) ** 2)
+                      if sd_new is not None and sd_old is not None else None)
+            net_ = max(0.0, abs(ch) - (floor_ or 0.0))
+            rate_before = (spectro_repeatability(prof, laser, grating, kw_.get("placement") or "centred")
+                           .get("zero_drift_cm1_per_h") if prof else None)
+            pred_ = float(rate_before) * age_p if rate_before else None
+            zd.update(abs_cm1=round(abs(ch), 3), sd_this_cm1=sd_new, sd_previous_cm1=sd_old,
+                      noise_floor_cm1=None if floor_ is None else round(floor_, 3), net_cm1=round(net_, 3),
+                      model="linear in age")
+            if age_p < 0.5:
+                zd["check"] = (f"back to back: |change| {abs(ch):.2f} against the calibrations' own scatter "
+                               f"{floor_:.2f}" if floor_ is not None else "back to back: the calibrations' SDs unknown")
+            elif pred_:
+                ratio_ = net_ / pred_ if pred_ > 0 else None
+                zd.update(predicted_cm1=round(pred_, 3), ratio=None if ratio_ is None else round(ratio_, 2),
+                          check=("far off the learned rate" if ratio_ is not None and (ratio_ > 3 or ratio_ < 0.2)
+                                 else "within what one pair spreads (0.2 to 3 x)"))
+            _log_drift_check(laser, grating, kw_.get("placement") or "centred", zd)
             if why_not:
                 zd["not_learned_because"] = why_not
                 zd["learned"] = False
             else:
                 zd["learned"] = True
                 zd["learned_zero_drift_cm1_per_h"] = learn_zero_drift(laser, grating, kw_.get("placement") or
-                                                                      "centred", ch, age_p)
+                                                                      "centred", net_, age_p, raw=abs(ch),
+                                                                      floor=floor_)
                 # applied once enough good pairs exist (DRIFT_MIN_PAIRS)
                 zd["applied"] = zd["learned_zero_drift_cm1_per_h"] is not None
             res["zero_drift_since_last"] = zd

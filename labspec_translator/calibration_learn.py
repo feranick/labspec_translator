@@ -345,15 +345,20 @@ DRIFT_VERSION = 2       # zero-drift rates learned from 2026.11.26.6 on (older o
 DRIFT_MIN_PAIRS = 2     # a rate counts once learned from this many good pairs
 
 
-def learn_zero_drift(laser, grating, placement: str, cm1: float, hours: float) -> float | None:
+def learn_zero_drift(laser, grating, placement: str, cm1: float, hours: float, raw: float | None = None,
+                     floor: float | None = None) -> float | None:
     """The zero's drift per hour between calibrations at one window, per laser@grating, from good pairs only (the
     caller's rules): the time-weighted rate over the last 5 pairs, sum |change| / sum hours (2026-11-26: the plain
-    mean of 0.04 over 13 h and 2.08 over 0.5 h gave 1.06), applied once DRIFT_MIN_PAIRS pairs exist."""
+    mean of 0.04 over 13 h and 2.08 over 0.5 h gave 1.06), applied once DRIFT_MIN_PAIRS pairs exist. cm1 is the
+    change less the two calibrations' own scatter (raw and floor kept beside it: 2026-12-03); magnitudes, not a
+    slope, so a zero that wanders down and up is not cancelled out; linear in age."""
     rec_r = store.read("spectro_repeatability.json") or {}
     kk = f"{float(laser):g}@{_f(grating) or 0:g}" + ("@labspec" if placement == "labspec" else "")
     e = rec_r.setdefault(kk, {})
     hist = list(e.get("zero_drift_history") or []) if e.get("zero_drift_v") == DRIFT_VERSION else []
     hist = (hist + [{"cm1": round(abs(float(cm1)), 4), "hours": round(float(hours), 3),
+                     **({"raw_cm1": round(float(raw), 4)} if raw is not None else {}),
+                     **({"noise_floor_cm1": round(float(floor), 4)} if floor is not None else {}),
                      "time": time.strftime("%Y-%m-%dT%H:%M:%S")}])[-5:]
     e.update(zero_drift_history=hist, zero_drift_v=DRIFT_VERSION, zero_drift_time=time.strftime("%Y-%m-%dT%H:%M:%S"))
     if len(hist) >= DRIFT_MIN_PAIRS:

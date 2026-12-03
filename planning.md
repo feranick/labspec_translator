@@ -88,6 +88,8 @@ the touched paths at the instrument.
   timeout ("probably ended … pair again", about 10 s). A definite answer would need something still listening on the
   PC after the end (which would block the next session's port), or a record the client can check.
 
+- **The zero's drift model** (2026-12-03): linear in age (sum |change| / sum hours, noise floor removed), capped at 2 cm-1. A wander would grow as sqrt(age); with a few T9.58 series (pairs at ~0, 1, 3, 16 h) compare the 1 h and 16 h nets (linear ~16 x, sqrt ~4 x) and the overnight pairs against the cap; switch only if the data says so.
+
 ## Open ideas
 
 - Per-objective laser offsets (if T5b.4 shows they differ): video.laser_offset_um as {objective: [dx, dy]}.

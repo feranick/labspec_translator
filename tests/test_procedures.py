@@ -4590,3 +4590,49 @@ def test_reanalyse_counts_age_and_restart_as_at_the_run_and_keeps_every_result()
     new = json.loads(Path(p2).read_text())
     assert not any("2026.11.25.13" in w for w in new["warnings"]), new["warnings"]
     assert any("as at the run" in n for n in new["reanalysis"]["notes"])
+
+
+def test_a_calibration_pair_is_logged_as_a_drift_comparison():
+    """Nicola, 2026-12-03: each calibration pair at one window is a data point, not a pass/fail: |change|, the two
+    calibrations' own scatter (0.8 x sqrt(SD1^2 + SD2^2)) taken off, the learned rate's prediction and the ratio; a
+    back-to-back pair measures the noise floor itself (not learned as drift)."""
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    (bdir / "sim_laser_line").write_text("1")
+    cal = {"kind": "calibration", "sample": {"name": "Si"}, "setup": dict(SETUP, grating=600),
+           "acquire": {"center_cm1": 250, "exposure_s": 1},
+           "calibration": {"adjust": "ls6t", "store": "per_centre", "repeats": 3}}
+    try:
+        run_inline({"c": cal})
+        c2 = run_inline({"c": cal})["studies"]["c"]
+    finally:
+        (bdir / "sim_laser_line").unlink()
+    zd = (c2.get("calibration") or {}).get("zero_drift_since_last") or {}
+    assert zd, c2.get("calibration", {}).keys()
+    assert zd["check"].startswith("back to back") and "abs_cm1" in zd and zd["model"] == "linear in age", zd
+    assert zd["learned"] is False and any("0.5 to 24 h" in w for w in zd["not_learned_because"])
+    if zd.get("noise_floor_cm1") is not None:
+        assert zd["net_cm1"] == max(0.0, round(zd["abs_cm1"] - zd["noise_floor_cm1"], 3)) or \
+            abs(zd["net_cm1"] - max(0.0, zd["abs_cm1"] - zd["noise_floor_cm1"])) < 0.002
+    from labspec_translator import store
+    log_ = store.read("zero_drift_checks.json")
+    assert any(e.get("check", "").startswith("back to back") for v in log_.values() for e in v), log_
+
+
+def test_the_drift_part_says_its_model():
+    """Nicola, 2026-12-03: the drift part names the learned rate and that it is linear in age, and over about 12 h
+    that it may overstate."""
+    from labspec_translator import xcal
+    def drift(prof):
+        prof.setdefault("spectrometer", {}).setdefault("repeatability", {})[f"{532:g}@600"] = {
+            "moved_sd_cm1": 0.25, "zero_drift_cm1_per_h": 0.061}
+    orig = xcal.age_min
+    try:
+        xcal.age_min = lambda rec: 13 * 60.0
+        req, s = _zero_case({}, profile_edit=drift)
+    finally:
+        xcal.age_min = orig
+    cu = s["checks"]["zero"]["correction_used"]
+    assert cu["expected_uncertainty_parts"]["drift"] > 0.7, cu
+    t = cu["expected_uncertainty_from"]
+    assert "the learned rate 0.061 cm-1/h" in t and "linear in age" in t and "may overstate" in t, t
