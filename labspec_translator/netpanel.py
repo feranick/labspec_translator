@@ -45,11 +45,12 @@ import threading
 import time
 from contextlib import contextmanager
 from http.cookies import SimpleCookie
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__, config
+from . import http_util as HU
 from .io_util import pid_alive, read_json, write_json
 
 DEFAULT_PORT = 8643
@@ -561,34 +562,15 @@ def _split_host(host: str) -> tuple[str, str]:
     return host, ""
 
 
-class _NetHandler(BaseHTTPRequestHandler):
+class _NetHandler(HU.Handler):
+    """The network panel's and the session's routes over HTTPS; the headers and the body are http_util's (shared
+    with the local panel and the admin page)."""
     server: NetPanelServer
     server_version = f"ls6t-panel/{__version__}"
     protocol_version = "HTTP/1.1"          # keep-alive: one TLS handshake, not one per second
     timeout = 60
-
-    def log_message(self, fmt, *args):
-        pass
-
-    def _send(self, code: int, body: bytes = b"", ctype: str = "application/json", extra: dict | None = None):
-        self.send_response(code)
-        if body or code != 303:
-            self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                         "style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-        for k, v in (extra or {}).items():
-            self.send_header(k, v)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        if body and self.command != "HEAD":
-            self.wfile.write(body)
-
-    def _json(self, code: int, obj):
-        self._send(code, json.dumps(obj, default=str).encode("utf-8"))
+    _send = HU.Handler.send_body
+    _json = HU.Handler.send_json
 
     def _host_ok(self) -> bool:
         name, port = _split_host(self.headers.get("Host") or "")
@@ -653,19 +635,9 @@ class _NetHandler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._refuse_host()
         p = urlsplit(self.path).path
-        limit = 4 * 1024 * 1024 if p == "/mcp" else 65536
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-            if n < 0:
-                # a negative length would read until the connection closes (audit, 3 Dec)
-                raise ValueError("negative Content-Length")
-            if n > limit:
-                self.close_connection = True
-                return self._json(413, {"ok": False, "error": "too large"})
-            raw = self.rfile.read(n) if n else b""
-        except (ValueError, OSError):
-            self.close_connection = True
-            return self._json(400, {"ok": False, "error": "a JSON body"})
+        raw = self.read_body(4 * 1024 * 1024 if p == "/mcp" else HU.JSON_LIMIT)
+        if raw is None:
+            return
         if p == "/mcp" and self.server.mcp is None:
             # the network panel alone: say so to a session client (2026-12-02: it got the panel's 401)
             return self._send(404, NO_SESSION_MCP, "application/json")
@@ -682,11 +654,9 @@ class _NetHandler(BaseHTTPRequestHandler):
         if origin is not None and origin.lower() != "https://" + (self.headers.get("Host") or "").strip().lower():
             return self._json(403, {"ok": False, "error": "forbidden"})
         try:
-            body = json.loads(raw or b"{}")
-            if not isinstance(body, dict):
-                raise ValueError
-        except ValueError:
-            return self._json(400, {"ok": False, "error": "a JSON body"})
+            body = HU.json_object(raw)
+        except HU.BodyError as exc:
+            return self._json(exc.status, {"ok": False, "error": str(exc)})
         if p == "/stop":
             return self._json(200, self.server.source.act({"op": "stop"}))
         if p == "/answer":

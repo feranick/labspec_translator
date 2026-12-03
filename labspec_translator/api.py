@@ -79,16 +79,17 @@ def tool_status() -> dict:
     except ValueError as exc:
         out["settings_error"] = str(exc)
         return out
+    prof = P.load()                         # once: the policy checks and the profile section below (audit, 3 Dec)
     try:
         acc = facility.access()
         if acc["facility"]:
             # a facility PC: who this is, and for a user its limits (the policy the admin set)
             if acc["mode"] == "user":
-                pol, probs = facility.load_policy()
+                pol, probs = facility.load_policy(prof)
                 if pol is None:
                     acc["policy_problems"] = probs[:5]
                 else:
-                    eff = facility.effective(pol, acc["user"])
+                    eff = facility.effective(pol, acc["user"], prof)
                     acc["allowed"], acc["kinds"] = eff.get("allowed"), eff.get("kinds")
                     acc["limits"], acc["unsupervised"] = eff.get("limits"), eff.get("unsupervised")
                     if not eff.get("allowed"):
@@ -136,7 +137,6 @@ def tool_status() -> dict:
             out["labspec_restarted"] = rs_
     except Exception:  # noqa: BLE001 - a note only
         pass
-    prof = P.load()
     out["profile"] = {"path": prof.get("path"), "measured": prof.get("measured"), "source": prof.get("source")}
     if prof.get("auto"):
         out["profile"]["automatic"] = {"note": "made from the bridge's inventory without a person: on the "

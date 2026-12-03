@@ -1,7 +1,7 @@
 # ls6t: from one user to admin + user mode. What was built, how, and what we learned
 
 For the developer of **phnt** (phenom-translator, the Thermo Phenom XL SEM), to build the same user mode the same
-way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.13, after
+way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.14, after
 the user-mode brief of 2026-12-01 (*ls6t user mode for a shared facility: design and implementation brief*, which
 follows phnt's own *Phase 2c: user mode for the facility* in phnt's `planning.md`).
 
@@ -1154,9 +1154,12 @@ In the order found. The ones marked ★ should be built into phnt from the start
     switch left from single-user days would make a second account's bridge invisible (section 4).
 22. ★ **Never let two processes read-modify-write one file**: the admin's end request moved to `session_end.json`
     (section 9).
-23. **The three HTTP servers had drifted**: a negative Content-Length was read without limit in all three; the admin
-    page put the CSV dates in a header unchecked (CR/LF); the local panel lacked the custom header and the body type
-    check. → Fixed in 2026.12.03.13. One shared helper for the three is the next step; phnt should start with one.
+23. ★ **The three HTTP servers had drifted**: a negative Content-Length was read without limit in all three; the
+    admin page put the CSV dates in a header unchecked (CR/LF); the local panel lacked the custom header, the body
+    type check and the CSP; two of them truncated an over-long body, leaving the rest to be read as the next request.
+    → Fixed in 2026.12.03.13, then one shared base, `http_util.py` (2026.12.03.14): the response headers, a bounded
+    JSON body reader (400 / 413, connection closed), and the local checks (Host, key, `X-Ls6t`, Origin). phnt should
+    start with one such base for all its servers.
 24. **"ls6t admin did not ask for a password"**: for an administrator, elevation is a Yes/No consent (none at all
     with UAC at *Never notify*). Expected; the guide says so.
 25. **Field habit**: users run several chat apps. `.mcpb` is Claude Desktop only, so ship the same client as one
@@ -1258,8 +1261,7 @@ panel alone with "no session runs".
 ## 19. Still open in ls6t
 
 - **Usage CSV laser-on time** (U6): `laser_on_s` is in each result, not yet in the usage line.
-- **One shared HTTP helper** for the three servers, fewer repeated reads, narrower `except` blocks (the audit's
-  remaining items).
+- **The big-function split** (the audit's last item; `analysis.py`, `api.py`), after the U tests.
 - **A definite "session ended" for the client**: an ended session closes its port, so the client infers it from a
   timeout. A definite answer would need something still listening after the end (which would block the next session's
   port) or a record the client can check.
@@ -1270,8 +1272,8 @@ panel alone with "no session runs".
   client has, in the Claude app on the Mac; the `.mcpb` passed its CI tests but not yet a real pairing).
 - **U0–U7** at the Raman.
 
-Source: the labspec-translator repository at 2026.12.03.13: `labspec_translator/facility.py`, `sessions.py`,
+Source: the labspec-translator repository at 2026.12.03.14: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
 `sessionui.py`, `adminpanel.py`, `netpanel.py`, `client.py`, `winsetup.py`, `api.py`, `runner_core.py`;
 `mcpb/server/index.js`; `installer/ls6t.nsi`, `ls6t-end.ps1`, `build_mcpb.py`; `tools/ci_session_check.py`;
-`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.13; planning_log.md; TESTING.md
+`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.14; planning_log.md; TESTING.md
 T9.45–T9.63 and U0–U7; ADMIN_GUIDE.md; USER_GUIDE.md.

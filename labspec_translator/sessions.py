@@ -119,7 +119,9 @@ def other_holder(me: str) -> dict | None:
         from .runner_core import lock_alive
         if not lock_alive(lock):
             return None
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError, TypeError):
+        # the holder could not be checked: taken as alive (a running request is never ignored); any other fault is
+        # a bug and shows (audit, 3 Dec: it was swallowed)
         pass
     u = lock.get("user")
     if u and FA.norm(u) != FA.norm(me):

@@ -15,20 +15,20 @@ admin").
 """
 from __future__ import annotations
 
-import hmac
 import json
 import re
 import secrets
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__, config, facility as FA
+from . import http_util as HU
 from .io_util import read_json
 
-LOCAL_HOSTS = ("127.0.0.1", "localhost")
+LOCAL_HOSTS = HU.LOCAL_HOSTS
 
 
 # ---------------------------------------------------------------- what the page asks for (here, or over SSH)
@@ -453,52 +453,23 @@ class AdminServer(ThreadingHTTPServer):
         return f"http://127.0.0.1:{self.port}/{self.key}/"
 
 
-class _Handler(BaseHTTPRequestHandler):
-    server: AdminServer
+class _Handler(HU.Handler):
+    """The admin page's routes; the headers, the body and the local checks are http_util's (shared with the local
+    panel and the network panel)."""
+    server: "AdminServer"
     server_version = f"ls6t-admin/{__version__}"
-
-    def log_message(self, fmt, *args):
-        pass
-
-    def _send(self, code: int, body: bytes, ctype: str = "application/json", extra: dict | None = None):
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
-        for k, v in (extra or {}).items():
-            self.send_header(k, v)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _json(self, code: int, obj):
-        self._send(code, json.dumps(obj, default=str).encode("utf-8"))
+    _send = HU.Handler.send_body
+    _json = HU.Handler.send_json
 
     def _route(self) -> tuple[str, dict] | None:
-        host = (self.headers.get("Host") or "").strip().lower()
-        hn, _, hp = host.partition(":") if host.count(":") == 1 else (host, "", "")
-        if hn not in LOCAL_HOSTS or (hp and hp != str(self.server.port)):
+        key, rest = HU.key_of(self.path)
+        if not HU.local_host_ok(self.headers.get("Host"), self.server.port) or not HU.key_ok(key, self.server.key):
             self._json(403, {"error": "forbidden"})
             return None
-        u = urlsplit(self.path)
-        parts = u.path.split("/", 2)
-        key = parts[1] if len(parts) > 1 else ""
-        if not hmac.compare_digest(key.encode("utf-8"), self.server.key.encode("utf-8")):
-            self._json(403, {"error": "forbidden"})
+        if self.command == "POST" and not self.local_post_ok(self.server.port):
             return None
-        if self.command == "POST":
-            if self.headers.get("X-Ls6t") != "1":
-                self._json(403, {"error": "forbidden"})
-                return None
-            origin = self.headers.get("Origin")
-            if origin is not None and origin.lower() not in (f"http://127.0.0.1:{self.server.port}",
-                                                             f"http://localhost:{self.server.port}"):
-                self._json(403, {"error": "forbidden"})
-                return None
-        q = {k: v[0] for k, v in parse_qs(u.query).items()}
-        return (parts[2] if len(parts) > 2 else ""), q
+        q = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+        return rest, q
 
     def do_GET(self):
         r = self._route()
@@ -527,16 +498,9 @@ class _Handler(BaseHTTPRequestHandler):
         if r is None:
             return
         path, _ = r
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-            if n < 0:
-                raise ValueError("negative Content-Length")           # it would read until the connection closes
-            n = min(n, 262144)
-            body = json.loads(self.rfile.read(n) or b"{}") if n else {}
-            if not isinstance(body, dict):
-                raise ValueError
-        except (ValueError, OSError):
-            return self._json(400, {"ok": False, "error": "a JSON body"})
+        body = self.read_json(262144)
+        if body is None:
+            return
         if path != "act" or body.get("op") in ("data", "csv"):
             return self._json(404, {"ok": False, "error": "not found"})
         self._json(200, self.server.source.act(body))

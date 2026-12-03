@@ -132,7 +132,7 @@ def session_context() -> dict:
             import ctypes
             ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_ulonglong
             out["windows_up_min"] = round(ctypes.windll.kernel32.GetTickCount64() / 60000, 1)
-        except Exception:  # noqa: BLE001
+        except (OSError, AttributeError, ValueError):       # only an extra in the status
             pass
     return out
 

@@ -49,10 +49,10 @@ def question(req: Path | None, hb: dict | None) -> dict | None:
     prof_ok = chat_ok = False
     try:
         from . import profile as P
-        op_ = P.load().get("operator") or {}
+        op_ = P.load().get("operator") or {}             # cached by the profile file's signature
         prof_ok, chat_ok = bool(op_.get("panel_answers")), bool(op_.get("chat_answers"))
-    except Exception:  # noqa: BLE001
-        pass
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass                                # a profile that cannot be read: the question shows, answered in LabSpec
     q = {"verb": w.get("verb"), "text": w.get("text"), "since": w.get("since"),
          "waiting_s": round(time.time() - float(w.get("since") or time.time()), 1),
          "choices": w.get("choices") or (["yes", "no"] if w.get("verb") == "confirm" else ["ok", "cancel"]),

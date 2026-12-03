@@ -17,16 +17,14 @@ running and prints the address.
 """
 from __future__ import annotations
 
-import hmac
-import json
 import secrets
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from http.server import ThreadingHTTPServer
 
 from . import __version__
+from . import http_util as HU
 
-LOCAL_HOSTS = ("127.0.0.1", "localhost")
+LOCAL_HOSTS = HU.LOCAL_HOSTS
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -152,47 +150,23 @@ class PanelServer(ThreadingHTTPServer):
         return f"http://127.0.0.1:{self.port}/{self.key}/"
 
 
-class _Handler(BaseHTTPRequestHandler):
+class _Handler(HU.Handler):
+    """The local panel's routes; the headers, the body and the local checks are http_util's (shared with the admin
+    page and the network panel)."""
     server: PanelServer
     server_version = f"ls6t-panel/{__version__}"
-
-    def log_message(self, fmt, *args):          # quiet console: the address and errors only
-        pass
-
-    def _send(self, code: int, body: bytes, ctype: str = "application/json"):
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _json(self, code: int, obj):
-        self._send(code, json.dumps(obj, default=str).encode("utf-8"))
+    _send = HU.Handler.send_body
+    _json = HU.Handler.send_json
 
     def _route(self) -> str | None:
-        """The path after the key, or None (403 sent) when the Host, the key or the Origin is wrong."""
-        host = (self.headers.get("Host") or "").strip().lower()
-        hn = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
-        hp = host.rsplit(":", 1)[1] if host.count(":") == 1 else ""
-        if hn not in LOCAL_HOSTS or (hp and hp != str(self.server.port)):
+        """The path after the key, or None (403 sent) when the Host, the key or (POST) the header or Origin is wrong."""
+        key, rest = HU.key_of(self.path)
+        if not HU.local_host_ok(self.headers.get("Host"), self.server.port) or not HU.key_ok(key, self.server.key):
             self._json(403, {"error": "forbidden"})
             return None
-        parts = urlsplit(self.path).path.split("/", 2)
-        key = parts[1] if len(parts) > 1 else ""
-        if not hmac.compare_digest(key.encode("utf-8"), self.server.key.encode("utf-8")):
-            self._json(403, {"error": "forbidden"})
+        if self.command == "POST" and not self.local_post_ok(self.server.port):
             return None
-        if self.command == "POST":
-            origin = self.headers.get("Origin")
-            if origin is not None and origin.lower() not in (f"http://127.0.0.1:{self.server.port}",
-                                                             f"http://localhost:{self.server.port}"):
-                self._json(403, {"error": "forbidden"})
-                return None
-        return parts[2] if len(parts) > 2 else ""
+        return rest
 
     def do_GET(self):
         r = self._route()
@@ -209,20 +183,8 @@ class _Handler(BaseHTTPRequestHandler):
         r = self._route()
         if r is None:
             return
-        if self.headers.get("X-Ls6t") != "1":
-            # the page sends it; a form on another site cannot (as the network panel and the admin page; audit, 3 Dec)
-            self._json(403, {"error": "forbidden"})
-            return
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-            if n < 0:
-                raise ValueError("negative Content-Length")
-            n = min(n, 65536)
-            body = json.loads(self.rfile.read(n) or b"{}") if n else {}
-            if not isinstance(body, dict):
-                raise ValueError("not an object")
-        except (ValueError, OSError):
-            self._json(400, {"ok": False, "error": "a JSON body"})
+        body = self.read_json()
+        if body is None:
             return
         if r == "stop":
             self._json(200, self.server.source.act({"op": "stop"}))
