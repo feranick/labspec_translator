@@ -1431,6 +1431,17 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
             unreliable.append(f"zero uncertain at {len(uncertain)} of {n_used} spectra (the laser line jumped "
                               "or broadened: checks.zero_correction.uncertain_points); positions may be off by about "
                               "a cm-1: calibrate again")
+    # a followed step whose Raman peaks moved otherwise by more than RESIDUAL_MAX_CM1 leaves that much in the
+    # positions it covers: not reliable while those spectra count (T9.55, 2 Dec: a hop at point 0 followed with
+    # 2.2 cm-1 left was reported reliable, only a warning saying +-2.24)
+    for p_ in plateau_report:
+        res_p = p_.get("residual_cm1")
+        pts_p = [q for q in (p_.get("points") or []) if q not in excluded]
+        if p_.get("applied") and res_p is not None and abs(float(res_p)) > RESIDUAL_MAX_CM1 and pts_p:
+            unreliable.append(f"the laser line was followed at point(s) {_pts(pts_p)}, but the Raman peaks moved "
+                              f"{float(p_.get('raman_moved_cm1') or 0):+.1f} cm-1 against its "
+                              f"{float(p_.get('step_cm1') or 0):+.1f}: about {abs(float(res_p)):.1f} cm-1 may remain "
+                              "there (checks.zero_correction.plateaus)")
     miss = [r["point"] for r in per_point if not (r.get("laser_line") or {}).get("ok") and r["point"] not in excluded]
     if ll_mode == "correct" and miss and not (anchor and not study.get("acquire", {}).get("laser_reference")):
         # (2026-11-24: 'no laser line was found in spectra :' with an empty list, when every spectrum after the

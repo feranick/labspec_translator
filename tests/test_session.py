@@ -444,3 +444,13 @@ def test_a_name_that_does_not_resolve_is_the_network(tmp_path, monkeypatch):
     cl.state = {"address": "no-such-raman.invalid:8643", "token": "t"}
     r = json.loads(cl.call("jobs", {})["content"][0]["text"])
     assert r["error"].startswith("cannot find the Raman PC's name") and "probably ended" not in r["error"], r
+
+
+def test_an_older_cached_tool_list_gains_the_new_tools(tmp_path, monkeypatch):
+    """T9.55, 2 Dec: the paired-before client listed its cached tools without reanalyse until it paired again."""
+    from labspec_translator import client as CL
+    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "tools.json").write_text(json.dumps([{"name": "study_format", "description": "old"}]))
+    names = [t["name"] for t in CL.known_tools()]
+    assert names[0] == "study_format" and "reanalyse" in names and names.count("study_format") == 1

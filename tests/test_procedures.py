@@ -4414,3 +4414,61 @@ def test_reanalyse_a_finished_request():
     assert "reliable" in c["original"] and isinstance(c["changed"], list)
     assert not api.reanalyse(str(req), study="nope")["ok"]
     assert "correction" in api.reanalyse(str(req), correction="x")["error"]
+
+
+
+def test_reanalyse_with_the_correction_the_run_used():
+    """T9.55, 2 Dec: every "as used" re-analysis failed (KeyError 'reference': the correction a result keeps has no
+    reference line). The comparison carries the reasons (bad fits, plateaus' why, laser-line warnings)."""
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    (bdir / "sim_laser_line").write_text("1")
+    setup = dict(SETUP, grating=600)
+    acq = {"center_cm1": 250, "exposure_s": 1}
+    try:
+        run_inline({"c": {"kind": "calibration", "sample": {"name": "Si"}, "setup": setup, "acquire": acq,
+                          "calibration": {"adjust": "ls6t", "store": "per_centre"}}})
+        st = run_inline({"s": {"kind": "series", "sample": {"name": "Si"}, "setup": setup,
+                               "acquire": dict(acq, laser_reference="anchor"), "series": {"count": 3, "interval_s": 0},
+                               "process": {"peaks": [{"name": "Si", "near_cm1": 520.7, "window_cm1": 30}]}}})
+    finally:
+        (bdir / "sim_laser_line").unlink()
+    r = api.reanalyse(st["request"])
+    s = r["studies"]["s"]
+    assert "error" not in s, s
+    new = json.loads(Path(s["result"]).read_text())
+    assert new["checks"]["zero"]["correction_used"]["a"] is not None
+    c = s["compare"]
+    assert isinstance(c["now"]["laser_line_bad_fits"], dict) and "laser_line_warnings" in c["now"]
+    assert all("points" in p_ for p_ in c["now"]["plateaus"])
+
+
+def test_a_followed_hop_with_much_left_is_not_reliable():
+    """T9.55, 2 Dec: a hop followed with 2.2 cm-1 left (line -5.5, Si -7.7) was reported reliable, only a warning
+    saying +-2.24. A followed step that leaves more than RESIDUAL_MAX_CM1 at spectra that count makes the result not
+    reliable, naming the points and how much may remain."""
+    bdir = config.active_bridge_dir()
+    sim = S.ensure(bdir)
+    (bdir / "sim_laser_line").write_text("1")
+    setup = dict(SETUP, grating=600)
+    acq = {"center_cm1": 250, "exposure_s": 1}
+    try:
+        run_inline({"c": {"kind": "calibration", "sample": {"name": "Si"}, "setup": setup, "acquire": acq,
+                          "calibration": {"adjust": "ls6t", "store": "per_centre"}}})
+        # then the laser hops by -8.7 after the first spectrum (line and Raman), and the line alone reads 1.5 high
+        (bdir / "sim_shift_after_first").write_text("1")
+        sim._shift_armed = False
+        (bdir / "sim_laser_line_drift").write_text("1.5")
+        sim._ll_drift_n_fixed = True
+        st = run_inline({"s": {"kind": "series", "sample": {"name": "Si"}, "setup": setup,
+                               "acquire": dict(acq, laser_reference="anchor"), "series": {"count": 3, "interval_s": 0},
+                               "process": {"peaks": [{"name": "Si", "near_cm1": 520.7, "window_cm1": 30}]}}})
+    finally:
+        for f_ in ("sim_laser_line", "sim_shift_after_first", "sim_laser_line_drift"):
+            (bdir / f_).unlink(missing_ok=True)
+        sim._ll_drift_n_fixed = False
+    s = st["studies"]["s"]
+    plats = s["checks"]["zero_correction"]["plateaus"]
+    followed = [p_ for p_ in plats if p_.get("applied") and abs(p_.get("residual_cm1") or 0) > 0.5]
+    assert followed, plats
+    assert not s["reliable"] and any("may remain there" in u for u in s["unreliable_because"]), s["unreliable_because"]

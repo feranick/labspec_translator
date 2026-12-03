@@ -61,13 +61,15 @@ def _sandboxed_home():
 
 
 @contextlib.contextmanager
-def _correction_as_used(used: dict | None):
-    """xcal.get returns the correction the run used (its own fields, not the derived ones)."""
+def _correction_as_used(used: dict | None, zero: dict | None = None):
+    """xcal.get returns the correction the run used (its own fields, not the derived ones), with what the result
+    keeps beside it (its reference line: T9.55, 2 Dec: KeyError 'reference' on every "as used" re-analysis)."""
     from . import xcal
     if not isinstance(used, dict) or used.get("a") is None:
         yield
         return
     corr = {k: v for k, v in used.items() if k not in DERIVED}
+    corr.setdefault("reference", (zero or {}).get("reference") or "si")
     orig = xcal.get
 
     def _get(*_a, **_k):
@@ -141,7 +143,8 @@ def reanalyse(folder: Path, study: str | None = None, correction: str = "as used
             notes.append(f"spectra files missing for points {missing[:10]}: not re-analysed")
         study_def = dict(sdef, kind=kind)
         try:
-            with _sandboxed_home(), (_correction_as_used(used) if correction == "as used"
+            zero_ = (res.get("checks") or {}).get("zero") or {}
+            with _sandboxed_home(), (_correction_as_used(used, zero_) if correction == "as used"
                                      else contextlib.nullcontext()):
                 if correction == "as used" and not used:
                     from . import xcal
@@ -186,10 +189,14 @@ def _summary_of(r: dict) -> dict:
            for k, v in pk.items()}
     return {"reliable": r.get("reliable"), "unreliable_because": (r.get("unreliable_because") or [])[:3],
             "positions_cm1": {k: (round(v, 3) if isinstance(v, (int, float)) else v) for k, v in pos.items()},
-            "laser_line_bad_fits": sorted((ck.get("laser_line_bad_fits") or {}).keys()),
+            # the reasons too, so the comparison is read without fetching the result file (T9.55, 2 Dec)
+            "laser_line_bad_fits": ck.get("laser_line_bad_fits") or {},
             "jumps": [j.get("point") for j in ((ck.get("laser_line") or {}).get("jumps") or [])],
-            "plateaus": [{"points": p.get("points"), "applied": p.get("applied")}
+            "plateaus": [{k_: p.get(k_) for k_ in ("points", "laser_line_cm1", "step_cm1", "raman_moved_cm1",
+                                                   "applied", "residual_cm1", "not_applied_because", "landing")
+                          if p.get(k_) is not None}
                          for p in ((ck.get("zero_correction") or {}).get("plateaus") or [])],
+            "laser_line_warnings": [w for w in (r.get("warnings") or []) if "laser line" in w or "laser-line" in w],
             "expected_uncertainty_cm1": (((ck.get("zero") or {}).get("correction_used") or {})
                                          .get("expected_uncertainty_cm1"))}
 

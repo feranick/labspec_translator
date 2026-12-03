@@ -93,15 +93,19 @@ SHIPPED_TOOLS = Path(__file__).with_name("client_tools.json")
 
 
 def known_tools() -> list:
-    """The PC's tools as last listed (kept after each pairing), else the list shipped with the client."""
+    """The PC's tools as last listed (kept after each pairing), with the ones shipped with this client that the last
+    list did not have (T9.55, 2 Dec: an older cached list hid a new tool until the next pairing)."""
+    out: list = []
     for p in (data_dir() / "tools.json", SHIPPED_TOOLS):
         try:
             t = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(t, list) and t:
-                return [x for x in t if isinstance(x, dict) and x.get("name") not in LOCAL_NAMES]
         except (OSError, ValueError):
             continue
-    return []
+        if isinstance(t, list):
+            have = {x.get("name") for x in out}
+            out += [x for x in t if isinstance(x, dict) and x.get("name") not in LOCAL_NAMES
+                    and x.get("name") not in have]
+    return out
 
 
 def _err_text(body) -> str:
