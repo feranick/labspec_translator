@@ -1,0 +1,200 @@
+"""reanalysis.py — a finished request's spectra analysed again with this version's code (`reanalyse`).
+
+Nothing touches the instrument. The saved spectra (each study's spectra/p*.txt) are read again and analysed with the
+analysis of this version, as the study ran (its kind, set-up, range, peaks). What ls6t has learned is not changed: the
+analysis runs against a temporary copy of the instrument's folder (corrections, learned scatter, performance records),
+thrown away afterwards. Each new result is written next to the original, in <study>/reanalysis/<version>_<time>/, and
+the original result is left as it was.
+
+The zero correction: by default the one the run used (checks.zero.correction_used), so that a change in the code is
+what differs; "current" uses the correction stored now. Ages ("4.8 h old") and LabSpec-restart notes are as of now.
+Supported kinds: spectrum, series, calibration (nothing is stored), map with ls6t's own points (not LabSpec's native
+map). (Nicola, 2026-12-02: T9.51's cases were seen in recorded runs but never on demand: replaying them is the test.)
+"""
+from __future__ import annotations
+
+import contextlib
+import shutil
+import tempfile
+import time
+from pathlib import Path
+
+from . import __version__, config
+from .io_util import read_json, write_json
+
+SUPPORTED = ("spectrum", "series", "calibration", "map")
+# what an acquisition left in each spectrum's record that the analysis reads back
+POINT_KEYS = ("point", "offset", "stage", "file", "native", "t", "exposure_s", "accumulations", "optics_check",
+              "t_start", "auto_exposure", "ics", "shutter_hold_after")
+# derived from a correction by the analysis itself: dropped when the correction used is given again
+DERIVED = ("expected_uncertainty_cm1", "expected_uncertainty_from", "expected_uncertainty_parts", "age_min", "age_h",
+           "before_labspec_restart", "labspec_started", "focus_sensitive", "window_distance_nm", "key", "hole_um",
+           "objective")
+
+
+@contextlib.contextmanager
+def _sandboxed_home():
+    """config.home() (and the simulator's store) pointed at a temporary copy of the instrument's folder: reads see
+    what is stored, writes (learned values, records) go to the copy and are dropped."""
+    real_home = config.home()
+    tmp = Path(tempfile.mkdtemp(prefix="ls6t_reanalysis_"))
+    try:
+        if real_home.exists():
+            for f in real_home.iterdir():
+                if f.is_file() and f.suffix in (".json", ".jsonl", ".csv"):
+                    shutil.copy2(f, tmp / f.name)
+        orig_home, orig_out = config.home, config.out_dir
+        out_tmp = tmp / "out"
+        out_tmp.mkdir()
+        if config.mode() == "sim":                  # the simulator keeps its store under out_dir (sim_<name>)
+            for f in config.out_dir().glob("sim_*.json"):
+                shutil.copy2(f, out_tmp / f.name)
+        config.home = lambda: tmp
+        if config.mode() == "sim":
+            config.out_dir = lambda: out_tmp
+        try:
+            yield tmp
+        finally:
+            config.home, config.out_dir = orig_home, orig_out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@contextlib.contextmanager
+def _correction_as_used(used: dict | None):
+    """xcal.get returns the correction the run used (its own fields, not the derived ones)."""
+    from . import xcal
+    if not isinstance(used, dict) or used.get("a") is None:
+        yield
+        return
+    corr = {k: v for k, v in used.items() if k not in DERIVED}
+    orig = xcal.get
+
+    def _get(*_a, **_k):
+        return dict(corr)
+    xcal.get = _get
+    try:
+        yield
+    finally:
+        xcal.get = orig
+
+
+def reanalyse(folder: Path, study: str | None = None, correction: str = "as used") -> dict:
+    from . import profile as P
+    from . import runner
+    from .analysis import _f
+    if correction not in ("as used", "current"):
+        return {"ok": False, "error": "correction: 'as used' (the run's own, the default) or 'current'"}
+    st = read_json(folder / "state.json", {}) or {}
+    if st.get("state") not in runner.FINAL:
+        return {"ok": False, "error": f"the request is {st.get('state') or 'not finished'}: re-analyse it once it has "
+                                      "ended"}
+    studies = read_json(folder / "studies.json", {}) or {}
+    names = [study] if study else list(studies)
+    if study and study not in studies:
+        return {"ok": False, "error": f"no study {study!r} in this request (it has: {', '.join(studies)})"}
+    prof = P.load()
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    out: dict = {"ok": True, "request": str(folder), "version": __version__, "correction": correction, "studies": {}}
+    for name in names:
+        res = read_json(folder / name / f"{name}.json", None)
+        sdef = studies.get(name) or {}
+        kind = (res or {}).get("kind") or sdef.get("kind", "spectrum")
+        if not isinstance(res, dict):
+            out["studies"][name] = {"skipped": "no result was written for it"}
+            continue
+        if kind not in SUPPORTED or (kind == "map" and (sdef.get("map") or {}).get("engine") == "native"):
+            out["studies"][name] = {"skipped": f"kind {kind!r}{' (native map)' if kind == 'map' else ''}: not "
+                                               f"re-analysed (supported: {', '.join(SUPPORTED)}, ls6t's own maps)"}
+            continue
+        per_point, missing = [], []
+        for s in res.get("spectra") or []:
+            rec = {k: s.get(k) for k in POINT_KEYS if s.get(k) is not None}
+            if not rec.get("file") or not Path(rec["file"]).exists():
+                missing.append(s.get("point"))
+                continue
+            per_point.append(rec)
+        if not per_point:
+            out["studies"][name] = {"skipped": "its spectra files are not there"}
+            continue
+        after = ((res.get("setup") or {}).get("after") or {})
+        inst = res.get("instrument") or {}
+        laser = _f(inst.get("laser_nm")) or _f(after.get("laser_nm"))
+        grating = _f(inst.get("grating")) or _f(after.get("grating"))
+        rng = res.get("range") or {}
+        sd = folder / name / "reanalysis" / f"{__version__}_{stamp}"
+        sd.mkdir(parents=True, exist_ok=True)
+        warnings: list = []
+        unreliable: list = []
+        checks: dict = {}
+        if (res.get("checks") or {}).get("grating_changed"):
+            checks["grating_changed"] = True
+        used = ((res.get("checks") or {}).get("zero") or {}).get("correction_used")
+        notes = ["what ls6t has learned was not changed (the analysis ran against a temporary copy)",
+                 "ages and LabSpec-restart notes are as of now, not as of the run"]
+        if correction == "as used":
+            notes.append("the zero correction the run used" if used else
+                         "the run used no stored correction: none here either")
+        else:
+            notes.append("the zero correction stored now (it may differ from the run's)")
+        if missing:
+            notes.append(f"spectra files missing for points {missing[:10]}: not re-analysed")
+        study_def = dict(sdef, kind=kind)
+        try:
+            with _sandboxed_home(), (_correction_as_used(used) if correction == "as used"
+                                     else contextlib.nullcontext()):
+                if correction == "as used" and not used:
+                    from . import xcal
+                    with _no_correction(xcal):
+                        result = runner.analyse(name, study_def, per_point, prof, laser, rng, sd, warnings,
+                                                unreliable, checks, grating=grating, request=str(folder),
+                                                objective=after.get("objective"), hole=after.get("hole_um"))
+                else:
+                    result = runner.analyse(name, study_def, per_point, prof, laser, rng, sd, warnings, unreliable,
+                                            checks, grating=grating, request=str(folder),
+                                            objective=after.get("objective"), hole=after.get("hole_um"))
+        except Exception as exc:  # noqa: BLE001 - said, the original untouched
+            out["studies"][name] = {"ok": False, "error": f"the analysis failed: {type(exc).__name__}: {exc}"}
+            continue
+        result.update(reliable=bool(per_point) and not unreliable, unreliable_because=unreliable,
+                      warnings=warnings, checks=checks, kind=kind, sample=res.get("sample"), setup=res.get("setup"),
+                      instrument=inst, range=rng, points_measured=len(per_point),
+                      reanalysis={"of": str(folder / name / f"{name}.json"), "version": __version__,
+                                  "original_version": (res.get("execution") or {}).get("translator"),
+                                  "correction": correction, "notes": notes, "time": stamp})
+        write_json(sd / f"{name}.json", runner.clean(result) if hasattr(runner, "clean") else result)
+        out["studies"][name] = {"result": str(sd / f"{name}.json"), "compare": _compare(res, result),
+                                "notes": notes}
+    return out
+
+
+@contextlib.contextmanager
+def _no_correction(xcal):
+    orig = xcal.get
+    xcal.get = lambda *a, **k: None
+    try:
+        yield
+    finally:
+        xcal.get = orig
+
+
+def _summary_of(r: dict) -> dict:
+    ck = r.get("checks") or {}
+    pk = r.get("peaks_by_name") or {}
+    ser = ((r.get("series") or {}).get("summary") or {})
+    pos = {k: (ser.get(k) or {}).get("position_cm1", {}).get("mean") if ser.get(k) else (v or {}).get("position_cm1")
+           for k, v in pk.items()}
+    return {"reliable": r.get("reliable"), "unreliable_because": (r.get("unreliable_because") or [])[:3],
+            "positions_cm1": {k: (round(v, 3) if isinstance(v, (int, float)) else v) for k, v in pos.items()},
+            "laser_line_bad_fits": sorted((ck.get("laser_line_bad_fits") or {}).keys()),
+            "jumps": [j.get("point") for j in ((ck.get("laser_line") or {}).get("jumps") or [])],
+            "plateaus": [{"points": p.get("points"), "applied": p.get("applied")}
+                         for p in ((ck.get("zero_correction") or {}).get("plateaus") or [])],
+            "expected_uncertainty_cm1": (((ck.get("zero") or {}).get("correction_used") or {})
+                                         .get("expected_uncertainty_cm1"))}
+
+
+def _compare(old: dict, new: dict) -> dict:
+    """The original's and the re-analysis's main outcomes side by side, and which differ."""
+    a, b = _summary_of(old), _summary_of(new)
+    return {"original": a, "now": b, "changed": [k for k in a if a.get(k) != b.get(k)]}

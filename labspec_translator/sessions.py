@@ -237,6 +237,13 @@ def _t_get_file(path: str, max_mb: float = 20) -> dict:
         return {"ok": False, "error": str(exc)}
 
 
+def _t_reanalyse(request: str, study: str | None = None, correction: str = "as used") -> dict:
+    """One of this account's finished requests analysed again with this version (nothing on the instrument; learned
+    data unchanged; the new result next to the original): the original's and the new outcomes side by side.
+    correction: "as used" (default) or "current"."""
+    return api.reanalyse(request, study, correction)
+
+
 def _t_get_image(path: str):
     """An image written by one of this account's studies, as an image."""
     data, fmt, _ = api.image_for_view(path)

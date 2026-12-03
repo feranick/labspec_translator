@@ -288,6 +288,28 @@
   "name": "get_file"
  },
  {
+  "description": "One of this account's finished requests analysed again with this version (nothing on the instrument; learned data unchanged; the new result next to the original): the original's and the new outcomes side by side. correction: \"as used\" (default) or \"current\".",
+  "inputSchema": {
+   "properties": {
+    "correction": {
+     "default": "as used",
+     "type": "string"
+    },
+    "request": {
+     "type": "string"
+    },
+    "study": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "request"
+   ],
+   "type": "object"
+  },
+  "name": "reanalyse"
+ },
+ {
   "description": "An image written by one of this account's studies, as an image.",
   "inputSchema": {
    "properties": {

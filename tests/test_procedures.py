@@ -4369,3 +4369,48 @@ def test_a_cancel_mid_series_says_where_it_came_from_and_who_closed_the_shutter(
     # when the stop was asked for and when ls6t acted on it, so a late STOP shows (T9.53, 2 Dec)
     so = s["stop"]
     assert so["from"] == "the chat (cancel)" and so["asked_at"] and so["acted_at"] and 0 <= so["acted_after_s"] < 5, so
+
+
+def test_the_landing_tolerance_grows_with_the_laser_lines_scatter():
+    """T9.51, 2 Dec: with the laser line jittering 0.4-0.6 cm-1, a landing of +1.35 with Si at +0.97 (0.38 apart) was
+    refused at the 0.3 floor. The tolerance is now also twice the line's scatter over the plateau's spectra / sqrt(n),
+    with the larger of the learned (or profile) scatter and the plateau's own; the floor and a quarter of the step
+    stay."""
+    from labspec_translator import analysis as A
+    assert A._landing_tolerance(1.35, [-2.6] * 5, 0.15) == pytest.approx(0.3375)        # a quarter of the step
+    assert A._landing_tolerance(0.6, [-2.6], 0.15) == pytest.approx(0.3)                 # the floor
+    t = A._landing_tolerance(1.35, [-2.6, -3.4, -2.5, -3.5, -2.9], 0.15)                 # its own scatter ~0.45
+    assert t > 0.38, t                                                                   # followed now
+    assert A._landing_tolerance(1.26, [-2.68, -3.16, -2.62, -3.28], 0.15) < 0.52         # case (a): still refused
+
+
+def test_reanalyse_a_finished_request():
+    """`reanalyse` (Nicola, 2026-12-02: T9.51's cases existed in recorded runs, replayed by hand): a finished
+    request's spectra analysed again with this version; the new result next to the original, the original untouched,
+    nothing learned changed; both outcomes side by side."""
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    (bdir / "sim_laser_line").write_text("1")
+    ser = {"kind": "series", "sample": {"name": "Si"}, "setup": SETUP,
+           "acquire": {"center_cm1": 250, "exposure_s": 0.2, "laser_reference": "correct", "shutter": "auto"},
+           "series": {"count": 4, "interval_s": 0},
+           "process": {"peaks": [{"name": "Si", "near_cm1": 520.7, "window_cm1": 30}]}}
+    try:
+        st = run_inline({"s": ser})
+    finally:
+        (bdir / "sim_laser_line").unlink()
+    req = Path(st["request"])
+    orig = (req / "s" / "s.json").read_text()
+    store_before = {f.name: f.read_text() for f in config.out_dir().glob("sim_*.json")}
+    r = api.reanalyse(str(req))
+    assert r["ok"], r
+    s = r["studies"]["s"]
+    new = json.loads(Path(s["result"]).read_text())
+    assert Path(s["result"]).parent.parent.name == "reanalysis" and new["reanalysis"]["version"]
+    assert (req / "s" / "s.json").read_text() == orig                        # the original untouched
+    assert {f.name: f.read_text() for f in config.out_dir().glob("sim_*.json")} == store_before   # nothing learned
+    c = s["compare"]
+    assert c["original"]["positions_cm1"]["Si"] == pytest.approx(c["now"]["positions_cm1"]["Si"], abs=0.05), c
+    assert "reliable" in c["original"] and isinstance(c["changed"], list)
+    assert not api.reanalyse(str(req), study="nope")["ok"]
+    assert "correction" in api.reanalyse(str(req), correction="x")["error"]

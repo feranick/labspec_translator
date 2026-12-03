@@ -145,6 +145,18 @@ def calibration_window(study: dict, grating, n_lines: int) -> float:
     return base
 
 
+def _landing_tolerance(step: float, line_positions: list, sd_used: float) -> float:
+    """How far the Raman peaks may move otherwise than the laser line for a landing step to be followed: at least
+    0.3 cm-1 and a quarter of the step, and twice the laser line's own scatter over the plateau's spectra (the larger
+    of the learned or profile value and this plateau's own) divided by the square root of their number (T9.51, 2 Dec:
+    with the line's jitter at 0.4-0.6, line +1.35 / Si +0.97 was refused at 0.3; since 2026.12.02.8 a followed step's
+    residual is in the expected uncertainty, so following it is said, not hidden)."""
+    n = max(1, len(line_positions))
+    own = float(np.std(line_positions, ddof=1)) if n >= 3 else 0.0
+    sd = max(float(sd_used or 0.0), own)
+    return max(0.3, 0.25 * abs(float(step)), 2.0 * sd / math.sqrt(n))
+
+
 def _pts(points: list) -> str:
     """Point numbers as ranges: [0] -> "0", [1, 2, 3, 4] -> "1-4", [1, 3] -> "1, 3"."""
     pts = sorted(int(p) for p in points)
@@ -759,6 +771,8 @@ def _analyse_laser_line_tracking(study, per_point, prof, laser, rng, warnings, c
                      and bool(((corr or {}).get("repeats") or {}).get("anchored_to_laser_line")))
     land_thr = (0.0 if anchored_true else
                 float(landing_threshold(prof, laser, grating, placement)["threshold_cm1"])) if laser else 0.0
+    ll_sd_used = (float(landing_threshold(prof, laser, grating, placement)["laser_line_sd_used_cm1"])
+                  if laser else LL_SD_DEFAULT_CM1)
     if corr_broad:
         land_thr = max(land_thr, BROAD_LANDING_MIN_CM1)
     anchor = ll_mode == "anchor"
@@ -1003,9 +1017,10 @@ def _analyse_laser_line_tracking(study, per_point, prof, laser, rng, warnings, c
                 elif land_thr > 0 and dpk is None:
                     why = (f"{d_:+.2f} cm-1 and no Raman peak to confirm it (process.peaks): a landing step is "
                            "followed only when the peaks moved with it")
-                elif dpk is not None and abs(dpk - d_) > max(0.3, 0.25 * abs(d_)):
+                elif dpk is not None and abs(dpk - d_) > _landing_tolerance(d_, [v for _, v in pl], ll_sd_used):
                     why = (f"the Raman peaks moved {dpk:+.2f} cm-1, not {d_:+.2f}: not the spectrometer's landing "
-                           "(the laser line moved alone)")
+                           f"(the laser line moved alone; within {_landing_tolerance(d_, [v for _, v in pl], ll_sd_used):.2f} "
+                           "would be followed)")
                 else:
                     landing = True
             elif abs(d_) <= fmin:

@@ -862,6 +862,17 @@ def cancel(request: str, by: str = "the chat (cancel)") -> dict:
                     "study_status shows the partial results"}
 
 
+def reanalyse(request: str, study: str | None = None, correction: str = "as used") -> dict:
+    """A finished request's spectra analysed again with this version (nothing on the instrument; learned data not
+    changed; the new result next to the original): reanalysis.reanalyse."""
+    from . import reanalysis
+    try:
+        folder = _resolve(request)
+    except (ValueError, OSError) as exc:
+        return {"ok": False, "error": str(exc)}
+    return reanalysis.reanalyse(folder, study, correction)
+
+
 def jobs(limit: int = 20, active: bool = False) -> dict:
     base = config.out_dir()
     rows = []

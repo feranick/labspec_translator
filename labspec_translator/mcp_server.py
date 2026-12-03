@@ -417,6 +417,17 @@ def get_file(path: str, max_mb: float = 20) -> dict:
 
 
 @server.tool()
+def reanalyse(request: str, study: str | None = None, correction: str = "as used") -> dict:
+    """A finished request's saved spectra analysed again with this version's code (nothing on the instrument; what
+    ls6t has learned is not changed). Writes the new result next to the original (<study>/reanalysis/...) and
+    returns, per study, the original's and the new main outcomes side by side (reliable, positions, bad fits,
+    jumps, plateaus, uncertainty) and which changed. correction: "as used" (the run's own zero correction, the
+    default: only the code differs) or "current" (the one stored now). Kinds: spectrum, series, calibration (nothing
+    stored), ls6t's own maps."""
+    return api.reanalyse(request, study, correction)
+
+
+@server.tool()
 def get_image(path: str) -> Image:
     """An image written by a study or a snapshot (results images.<name>.path, a snapshot's frame.marked.png or LabSpec's
     own snapshot files), as an image you can see and show; images over about 1 MB or in other formats come as a
