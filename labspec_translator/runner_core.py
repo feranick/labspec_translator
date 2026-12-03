@@ -2410,9 +2410,24 @@ def _acq_timeout(study: dict, prof: dict, rng: dict) -> float:
     return 120.0 + 3.0 * plan.acquire_seconds(study, prof, rng)
 
 
-def _eta(t0: float, done: int, total: int, study: dict, prof: dict) -> float | None:
+def _eta(t0: float, done: int, total: int, study: dict, prof: dict, first_start: float | None = None) -> float | None:
+    """Minutes left in a study's spectra, from their own pace: the time since the first spectrum began, over the
+    spectra done (Nicola, 2026-12-03: at point 2 of 10 a series said 20.7 min, about 4 was right, then 13.3 and 6.7:
+    the time since the study began, with the set-up, the go-ahead and the settling wait, was spread over 2 spectra).
+    Before any spectrum: the plan's acquisitions (and series waits), not its set-up, which is over by then."""
+    left = max(0, int(total) - int(done))
+    if left == 0:
+        return 0.0
+    if done > 0 and first_start is not None and time.time() > first_start:
+        return round((time.time() - first_start) / done * left / 60.0, 2)
+    est = plan.estimate(study, prof)
+    s_ = est.get("seconds") or {}
+    if done <= 0 and s_.get("acquisitions") is not None:
+        rest = (float(s_.get("acquisitions") or 0) + float(s_.get("series_waits") or 0)
+                + float(s_.get("calibration_moves") or 0))
+        return round(rest / 60.0, 2)
     if done <= 0:
-        return plan.estimate(study, prof)["minutes"]
+        return est["minutes"]
     el = time.time() - t0
-    return round(el / done * (total - done) / 60.0, 2)
+    return round(el / done * left / 60.0, 2)
 

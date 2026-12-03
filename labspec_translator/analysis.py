@@ -715,8 +715,14 @@ def _analyse_zero_and_bg(study, per_point, prof, laser, rng, warnings, unreliabl
         if not corr and process.get("laser_check"):
             stored_c = xcal.get(laser, grating, None, placement, setup=setup_)
             if stored_c and stored_c.get("centre_nm") is not None and wc is not None:
-                warnings.append(f"correction stored for {float(stored_c['centre_nm']):g} nm, not applied at "
-                                f"{float(wc):g} nm (laser_check measures raw positions)")
+                if abs(float(stored_c["centre_nm"]) - float(wc)) <= 1.0:
+                    # the same window (Nicola, 2026-12-03: "stored for 659.66 nm, not applied at 659.656 nm" read
+                    # as a window mismatch that was only rounding)
+                    warnings.append(f"the correction stored at this window ({float(stored_c['centre_nm']):.2f} nm, "
+                                    f"{stored_c.get('time')}) is not applied: a laser check measures raw positions")
+                else:
+                    warnings.append(f"correction stored for {float(stored_c['centre_nm']):.2f} nm, not applied at "
+                                    f"{float(wc):.2f} nm (another window; a laser check measures raw positions)")
             elif zs.get("offset_cm1") is not None and abs(float(zs["offset_cm1"])) > tol0:
                 warnings.append(f"the last calibration check for {combo(laser, grating)} ({zs['time']}) found the "
                                 f"reference line {float(zs['offset_cm1']):+.2f} cm-1 off: the positions here carry it. "
@@ -2128,12 +2134,11 @@ def drift_pair_readiness(prof: dict, out: dict, laser, grating, objective, hole,
         else:
             ready = chain[-1] + m_need * 60
             more = max(n_need - n, 1 if span < m_need else 0)
-            res.update(steady=False, ready_from=_hm(max(ready, now)),
-                       needs=(f"{more} more healthy check{'s' if more > 1 else ''} at this window"
-                              + (f", the last at {_hm(ready)} or later (the checks must span {m_need:g} min; "
-                                 f"{n} so far since {_hm(chain[-1])}, over {span:.0f} min)" if span < m_need else
-                                 f" ({n} of {n_need} so far since {_hm(chain[-1])})")
-                              + f", the laser line staying within {thr:.2f} cm-1"))
+            res.update(steady=False, ready_from=_hm(max(ready, now)), more_checks=more,
+                       needs=(f"needs {n_need} healthy checks at this window over at least {m_need:g} min, the laser "
+                              f"line within {thr:.2f} cm-1 of each other ({n} so far since {_hm(chain[-1])}, over "
+                              f"{span:.0f} min): {more} more"
+                              + (f", the last at {_hm(ready)} or later" if span < m_need else "")))
     if broke:
         res["restarted_because"] = broke
     # a calibration now: would it pair with the last one at this window (what the drift learning takes)?
@@ -2429,7 +2434,11 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
             dp_ = {"steady": None, "needs": f"not judged ({type(exc).__name__}: {exc})"}
         out["drift_pairs"] = dp_
         out["steady_for_drift_pairs"] = dp_.get("steady")
-        out["steady_for_drift_pairs_why"] = dp_.get("said") or dp_.get("needs")
+        out["steady_for_drift_pairs_why"] = (dp_.get("said") or (
+            f"healthy, but {dp_['needs']}" if out.get("verdict") == "healthy" and dp_.get("needs") else dp_.get("needs"))
+            or "not judged")
+        if dp_.get("restarted_because") and not dp_.get("steady"):
+            out["steady_for_drift_pairs_why"] += f" ({dp_['restarted_because']})"
     try:
         p_ = config.home() / LASER_LOG
         p_.parent.mkdir(parents=True, exist_ok=True)

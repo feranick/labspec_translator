@@ -4710,6 +4710,11 @@ def test_laser_check_measures_at_the_calibrations_window():
         w = h["window"]
         assert w["center_cm1"] == 520.7 and "the window of the calibration in use" in w["why"], w
         assert h["study"]["acquire"]["center_cm1"] == 520.7
+        # the same window: no "stored for X nm, not applied at X' nm" that differs only by rounding
+        ws_ = h["studies"]["check"]["warnings"]
+        assert not any("not applied at" in w_ for w_ in ws_), ws_
+        assert any(w_.startswith("the correction stored at this window") and "measures raw positions" in w_
+                   for w_ in ws_), ws_
         lh = h["laser_health"]
         assert lh.get("laser_line_cm1") is not None and lh["centre_nm"] == round(P.shift_to_nm(520.7, 532.0), 2), lh
         # its laser line is compared with the calibration itself (the same window), not with an old 260 cm-1 check
@@ -4748,9 +4753,14 @@ def test_steady_for_drift_pairs_says_what_it_waits_for():
         h = api.laser_check(**kw)["laser_health"]
         assert h["verdict"] == "healthy", h
         dp = h["drift_pairs"]
-        assert h["steady_for_drift_pairs"] is False and h["steady_for_drift_pairs_why"] == dp["needs"], h
-        assert dp["checks_counted"] == 1 and "2 more healthy checks at this window" in dp["needs"], dp
-        assert "span 10 min" in dp["needs"] and dp["ready_from"] and "3 healthy checks" in dp["rule"], dp
+        assert h["steady_for_drift_pairs"] is False and h["steady_for_drift_pairs_why"] == "healthy, but " + dp["needs"]
+        assert dp["checks_counted"] == 1 and dp["needs"].startswith("needs 3 healthy checks at this window over at "
+                                                                    "least 10 min"), dp
+        assert "(1 so far since" in dp["needs"] and ": 2 more, the last at " in dp["needs"], dp
+        assert dp["ready_from"] and dp["more_checks"] == 2 and "3 healthy checks" in dp["rule"], dp
+        top = api.laser_check(**kw)
+        assert top["steady_for_drift_pairs"] is False and top["steady_for_drift_pairs_why"].startswith("healthy, but")
+        log_.write_text("\n".join(log_.read_text().splitlines()[:1]) + "\n")
         # two earlier healthy checks, 12 and 6 minutes ago, with the laser line where it is now: steady
         rows = [json.loads(l_) for l_ in log_.read_text().splitlines()]
         last = rows[-1]
@@ -4768,6 +4778,7 @@ def test_steady_for_drift_pairs_says_what_it_waits_for():
         log_.write_text("\n".join([ago(12), ago(6, verdict="mode_change")]) + "\n")
         dp = api.laser_check(**kw)["laser_health"]["drift_pairs"]
         assert dp["steady"] is False and "was mode_change: counting starts after it" in dp["restarted_because"], dp
+        assert "1 so far" in dp["needs"]
         # the laser line 1 cm-1 away 6 minutes ago: more than the landing threshold
         log_.write_text("\n".join([ago(12), ago(6, laser_line_cm1=float(last["laser_line_cm1"]) + 1.0)]) + "\n")
         dp = api.laser_check(**kw)["laser_health"]["drift_pairs"]
@@ -4797,3 +4808,23 @@ def test_steady_for_drift_pairs_says_what_it_waits_for():
         (bdir / "sim_laser_line").unlink()
         from labspec_translator import xcal
         xcal.clear()
+
+
+def test_eta_counts_the_spectra_not_the_setup():
+    """Nicola, 2026-12-03: at point 2 of 10 a series said 20.7 min left (about 4 was right), then 13.3, 6.7: the time
+    since the study began (set-up, go-ahead, settling) was spread over the first spectra. The pace now runs from the
+    first spectrum's start; before it, the plan's acquisitions only."""
+    from labspec_translator import runner_core as RC
+    prof = P.load()
+    study = {"kind": "series", "sample": {"name": "Si"}, "setup": dict(SETUP),
+             "acquire": {"center_cm1": 520.7, "exposure_s": 1}, "series": {"count": 10, "interval_s": 15}}
+    now = time.time()
+    # 5 min of set-up and the operator, then 2 spectra 15 s apart (point 2 starts now)
+    eta = RC._eta(now - 300, 2, 10, study, prof, first_start=now - 30)
+    assert eta == pytest.approx(30 / 2 * 8 / 60, abs=0.02), eta          # 2 min, not 20
+    assert RC._eta(now - 300, 2, 10, study, prof) == pytest.approx(300 / 2 * 8 / 60, abs=0.05)   # the old way
+    est = plan.estimate(study, prof)
+    first = RC._eta(now, 0, 10, study, prof)
+    s_ = est["seconds"]
+    assert first == pytest.approx((s_["acquisitions"] + s_["series_waits"]) / 60, abs=0.02), (first, s_)
+    assert first < est["minutes"] and RC._eta(now, 10, 10, study, prof) == 0.0

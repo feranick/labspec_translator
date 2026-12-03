@@ -617,6 +617,9 @@ def laser_check(laser_nm=637.75, grating=1200, filter=None, objective="x100_VIS"
     if full.get("laser_health"):
         out["laser_health"] = full["laser_health"]
         out["verdict"] = full["laser_health"]["verdict"]
+        # said at the top, next to the verdict (Nicola, 2026-12-03: false with no reason)
+        out["steady_for_drift_pairs"] = full["laser_health"].get("steady_for_drift_pairs")
+        out["steady_for_drift_pairs_why"] = full["laser_health"].get("steady_for_drift_pairs_why")
         out["next"] = ("healthy (no healthy baseline: only hops detectable — seed one with "
                        "'ls6t references baseline set <laser> --from <timestamp>')"
                        if out["verdict"] == "healthy" and full["laser_health"].get("no_baseline") else

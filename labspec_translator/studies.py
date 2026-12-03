@@ -292,7 +292,9 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                     zcur = fs.get("z_now", zcur)
                     warnings.append(f"calibration refocus found no clear best ({fs.get('why')}); kept the previous focus")
             _progress(sd, stage="measuring", point=k, points=len(pts),
-                      eta_min=_eta(t_start, k, len(pts), study, prof))
+                      eta_min=_eta(t_start, k, len(pts), study, prof,
+                                   first_start=(t_start + float(per_point[0]["t_start"]))
+                                   if per_point and per_point[0].get("t_start") is not None else None))
             t_a = time.time()
             t_last_start = t_a
             r = ctx.call("acquire", timeout_s=_acq_timeout(study, prof, rng), **params)
