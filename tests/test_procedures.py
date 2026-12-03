@@ -2904,8 +2904,10 @@ def test_laser_check_and_calibration_precheck():
     assert st_["reliable"], st_
     full = runner.read_json(Path(h["request"]) / "check" / "check.json", {})
     assert "correction_used" not in (full["checks"].get("zero") or {})
-    assert "steady_for_drift_pairs" in lh
-    if lh.get("no_baseline"):
+    assert "steady_for_drift_pairs" in lh and lh["steady_for_drift_pairs_why"]
+    # 2026.12.03.7: the check measures at the calibration's window, where no healthy check had set a counts baseline
+    # yet (the calibration's own precheck had none to compare with): seeded as with no_baseline
+    if lh.get("no_baseline") or not lh["compared_with"]["last_healthy"]:
         assert lh["counts_baseline"] is False
         seeded = api.references_baseline_set(532, lh["time"])
         assert seeded["ok"] and seeded["counts_baseline_set"], seeded
@@ -4688,3 +4690,110 @@ def test_the_measured_floor_takes_over_from_three_back_to_back_pairs():
                                            + [{"abs_cm1": 2.0}]})
     m = A._measured_floor(532, 600, "centred")
     assert m == (pytest.approx(0.2), 3), m
+
+
+def test_laser_check_measures_at_the_calibrations_window():
+    """Nicola, 2026-12-03: the check ran at 648.5 nm (260 cm-1) and the calibration after it at 659.66 (Si-centred): a
+    spectrometer move between them. The check now measures at the calibration's own window when the laser line fits
+    in it, and says which and why; the 260 cm-1 window only when it does not."""
+    from labspec_translator import xcal, store, plan as PL
+    xcal.clear()
+    store.write("xcal_pending.json", {})
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    (bdir / "sim_laser_line").write_text("1")
+    try:
+        c = api.calibrate_si(laser_nm=532, grating=1200, repeats=3, objective="x100", filter="10%", inline=True,
+                             wait_total_s=90)
+        assert c["studies"]["calibration"]["reliable"], c["studies"]["calibration"]
+        h = api.laser_check(laser_nm=532, grating=1200, objective="x100", filter="10%", inline=True, wait_total_s=90)
+        w = h["window"]
+        assert w["center_cm1"] == 520.7 and "the window of the calibration in use" in w["why"], w
+        assert h["study"]["acquire"]["center_cm1"] == 520.7
+        lh = h["laser_health"]
+        assert lh.get("laser_line_cm1") is not None and lh["centre_nm"] == round(P.shift_to_nm(520.7, 532.0), 2), lh
+        # its laser line is compared with the calibration itself (the same window), not with an old 260 cm-1 check
+        assert lh["compared_with"]["laser_line_reference"]["same_window"] is True, lh["compared_with"]
+        # asked for another window: as asked
+        assert api.check_window(P.load(), 532.0, 1200.0, "x100", 100, 1500.0)["why"] == "as asked (center_cm1)"
+    finally:
+        (bdir / "sim_laser_line").unlink()
+        xcal.clear()
+    # a narrow window (the laser line outside a Si-centred one): 260 cm-1, and why
+    prof = P.load()
+    prof["gratings"]["1800"] = {"window_nm": 8.0}
+    old = PL.window_store()
+    PL.window_store({k: v for k, v in old.items() if not k.startswith("1800@")})
+    try:
+        w = api.check_window(prof, 637.75, 1800.0, "x100", 100)
+        assert w["center_cm1"] == api.CHECK_WIDE_CM1 and "without the laser line" in w["why"], w
+        assert "gratings.1800.window_nm" in w["why"]
+    finally:
+        PL.window_store(old)
+
+
+def test_steady_for_drift_pairs_says_what_it_waits_for():
+    """Nicola, 2026-12-03: a healthy check said steady_for_drift_pairs false with no reason. Steady now means N healthy
+    checks at this window over at least M minutes with the laser line within the landing threshold; otherwise it says
+    how many more checks and from when, and what restarted the count. And whether a calibration now would pair with
+    the last one (its age, the laser line since)."""
+    from labspec_translator import analysis as A
+    log_ = config.home() / A.LASER_LOG
+    log_.unlink(missing_ok=True)
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    (bdir / "sim_laser_line").write_text("1")
+    kw = dict(laser_nm=532, grating=1200, objective="x100", filter="10%", inline=True, wait_total_s=90)
+    try:
+        h = api.laser_check(**kw)["laser_health"]
+        assert h["verdict"] == "healthy", h
+        dp = h["drift_pairs"]
+        assert h["steady_for_drift_pairs"] is False and h["steady_for_drift_pairs_why"] == dp["needs"], h
+        assert dp["checks_counted"] == 1 and "2 more healthy checks at this window" in dp["needs"], dp
+        assert "span 10 min" in dp["needs"] and dp["ready_from"] and "3 healthy checks" in dp["rule"], dp
+        # two earlier healthy checks, 12 and 6 minutes ago, with the laser line where it is now: steady
+        rows = [json.loads(l_) for l_ in log_.read_text().splitlines()]
+        last = rows[-1]
+
+        def ago(m, **kv):
+            e = dict(last, time=time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - m * 60)), **kv)
+            e.pop("drift_pairs", None)
+            return json.dumps(e)
+        log_.write_text("\n".join([ago(12), ago(6)]) + "\n")
+        h = api.laser_check(**kw)["laser_health"]
+        dp = h["drift_pairs"]
+        assert h["steady_for_drift_pairs"] is True and dp["checks_counted"] == 3 and dp["span_min"] >= 10, dp
+        assert dp["said"].startswith("steady: 3 healthy checks over 12 min"), dp
+        # a mode change 6 minutes ago restarts the count, and says so
+        log_.write_text("\n".join([ago(12), ago(6, verdict="mode_change")]) + "\n")
+        dp = api.laser_check(**kw)["laser_health"]["drift_pairs"]
+        assert dp["steady"] is False and "was mode_change: counting starts after it" in dp["restarted_because"], dp
+        # the laser line 1 cm-1 away 6 minutes ago: more than the landing threshold
+        log_.write_text("\n".join([ago(12), ago(6, laser_line_cm1=float(last["laser_line_cm1"]) + 1.0)]) + "\n")
+        dp = api.laser_check(**kw)["laser_health"]["drift_pairs"]
+        assert dp["steady"] is False and "the laser line moved" in dp["restarted_because"], dp
+        # older than 30 minutes: not counted
+        log_.write_text("\n".join([ago(45), ago(40)]) + "\n")
+        dp = api.laser_check(**kw)["laser_health"]["drift_pairs"]
+        assert dp["checks_counted"] == 1, dp
+        # the profile sets the rule
+        prof = P.load()
+        prof.setdefault("checks", {})["drift_pairs"] = {"checks": 2, "minutes": 5}
+        P.save(prof)
+        log_.write_text(ago(6) + "\n")
+        dp = api.laser_check(**kw)["laser_health"]["drift_pairs"]
+        assert dp["steady"] is True and dp["rule"].startswith("2 healthy checks"), dp
+        prof["checks"].pop("drift_pairs")
+        P.save(prof)
+        # a calibration now and the last one: too young to pair
+        c = api.calibrate_si(laser_nm=532, grating=1200, repeats=3, objective="x100", filter="10%", inline=True,
+                             wait_total_s=90)
+        assert c["studies"]["calibration"]["reliable"]
+        dp = api.laser_check(**kw)["laser_health"]["drift_pairs"]
+        pw = dp["calibration_now_pairs_with_last"]
+        assert pw["learned"] is False and any("a pair needs 0.5 to 24 h" in w_ for w_ in pw["why_not"]), pw
+        assert "shutter held" in pw["also"]
+    finally:
+        (bdir / "sim_laser_line").unlink()
+        from labspec_translator import xcal
+        xcal.clear()

@@ -2045,6 +2045,127 @@ def _check_ref_key(laser, grating, objective, hole, centre_cm1) -> str:
             f"@c{float(centre_cm1):g}")
 
 
+DRIFT_STEADY = {"checks": 3, "minutes": 10.0, "within_minutes": 30.0}   # profile checks.drift_pairs overrides
+
+
+def _hm(ts: float) -> str:
+    return time.strftime("%H:%M", time.localtime(ts))
+
+
+def _log_ts(e: dict) -> float | None:
+    try:
+        return time.mktime(time.strptime(str(e.get("time"))[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def drift_pair_readiness(prof: dict, out: dict, laser, grating, objective, hole, centre_nm, corr: dict,
+                         placement: str = "centred") -> dict:
+    """Is the laser steady enough to start a pair of calibrations for the zero's drift, and what is it waiting for
+    (Nicola, 2026-12-03: a healthy check said steady_for_drift_pairs false with no reason)? Steady: the last N healthy
+    checks at this window (laser, grating, objective, hole; checks and calibration prechecks alike, none older than
+    within_minutes, no unhealthy one between them) span at least M minutes with the laser line within the landing
+    threshold of each other (max - min). One check alone cannot say the laser is steady: a pair's change must be the
+    spectrometer's drift, not the laser moving. Also: whether a calibration now would pair with the last one here
+    (the conditions the drift learning uses)."""
+    cfg = dict(DRIFT_STEADY, **(((prof.get("checks") or {}).get("drift_pairs")) or {}))
+    n_need, m_need, within = int(cfg["checks"]), float(cfg["minutes"]), float(cfg["within_minutes"])
+    lt_ = landing_threshold(prof, laser, grating, placement) if laser else {"threshold_cm1": 0.5, "from": "default"}
+    thr = float(lt_["threshold_cm1"])
+    rule = (f"{n_need} healthy checks at this window within {within:g} min, spanning at least {m_need:g} min, the "
+            f"laser line within {thr:.2f} cm-1 of each other (max - min; the landing threshold, {lt_.get('from')}); "
+            "set by the profile's checks.drift_pairs {checks, minutes, within_minutes}")
+    now = time.time()
+    res: dict = {"rule": rule, "limit_cm1": thr}
+    # the newest first: this check, then the log
+    chain, broke = [], None
+    entries = [out]
+    try:
+        lines_ = (config.home() / LASER_LOG).read_text(encoding="utf-8").splitlines()[-300:]
+        entries += [json.loads(l_) for l_ in reversed(lines_) if l_.strip()]
+    except (OSError, ValueError):
+        pass
+    lo_ = hi_ = None
+    for e in entries:
+        if not (float(e.get("laser_nm") or 0) == float(laser) and _f(e.get("grating")) == _f(grating)
+                and str(e.get("objective")) == str(objective) and _f(e.get("hole_um")) == _f(hole)):
+            continue
+        e_nm = _f(e.get("centre_nm"))
+        if centre_nm is None or e_nm is None or abs(e_nm - float(centre_nm)) > 1.0:
+            continue
+        ts = now if e is out else _log_ts(e)
+        if ts is None or now - ts > within * 60:
+            break
+        if e.get("verdict") != "healthy":
+            broke = f"the check at {_hm(ts)} was {e.get('verdict')}: counting starts after it"
+            break
+        llv = _f(e.get("laser_line_cm1"))
+        if llv is None:
+            broke = f"the check at {_hm(ts)} had no laser line: counting starts after it"
+            break
+        lo2, hi2 = min(lo_ if lo_ is not None else llv, llv), max(hi_ if hi_ is not None else llv, llv)
+        if hi2 - lo2 > thr:
+            broke = (f"the laser line moved {float(out.get('laser_line_cm1', llv)) - llv:+.2f} cm-1 since the check "
+                     f"at {_hm(ts)} (more than {thr:.2f}): counting starts after it")
+            break
+        lo_, hi_ = lo2, hi2
+        chain.append(ts)
+    if out.get("verdict") != "healthy":
+        res.update(steady=False, checks_counted=0,
+                   needs=f"this check is {out.get('verdict')}: the laser must be healthy first, then {n_need} healthy "
+                         f"checks over at least {m_need:g} min")
+    elif out.get("laser_line_cm1") is None:
+        res.update(steady=None, checks_counted=0,
+                   needs="the laser line is not in this window: steadiness cannot be judged here (use the "
+                         "calibration's window with the laser line in it)")
+    else:
+        n, span = len(chain), (chain[0] - chain[-1]) / 60.0 if chain else 0.0
+        res.update(checks_counted=n, span_min=round(span, 1),
+                   laser_line_spread_cm1=round((hi_ or 0) - (lo_ or 0), 3), since=_hm(chain[-1]))
+        if n >= n_need and span >= m_need:
+            res.update(steady=True, said=f"steady: {n} healthy checks over {span:.0f} min, the laser line within "
+                                         f"{(hi_ or 0) - (lo_ or 0):.2f} cm-1 (limit {thr:.2f})")
+        else:
+            ready = chain[-1] + m_need * 60
+            more = max(n_need - n, 1 if span < m_need else 0)
+            res.update(steady=False, ready_from=_hm(max(ready, now)),
+                       needs=(f"{more} more healthy check{'s' if more > 1 else ''} at this window"
+                              + (f", the last at {_hm(ready)} or later (the checks must span {m_need:g} min; "
+                                 f"{n} so far since {_hm(chain[-1])}, over {span:.0f} min)" if span < m_need else
+                                 f" ({n} of {n_need} so far since {_hm(chain[-1])})")
+                              + f", the laser line staying within {thr:.2f} cm-1"))
+    if broke:
+        res["restarted_because"] = broke
+    # a calibration now: would it pair with the last one at this window (what the drift learning takes)?
+    pair: dict = {}
+    if corr and corr.get("time"):
+        from . import xcal as _xc
+        why = []
+        c_nm = _f(corr.get("centre_nm"))
+        same = centre_nm is not None and c_nm is not None and abs(c_nm - float(centre_nm)) <= 1.0
+        age_h = ((_xc.age_min(corr) or 0.0) / 60.0)
+        if not same:
+            why.append(f"the last calibration ({corr.get('time')}) is at another window ({c_nm} nm): pairs are "
+                       "taken at one window")
+        elif out.get("laser_line_cm1") is not None and corr.get("laser_line_cm1") is not None:
+            d_ = float(out["laser_line_cm1"]) - float(corr["laser_line_cm1"])
+            pair["laser_line_since_cm1"] = round(d_, 3)
+            if abs(d_) > thr:
+                why.append(f"the laser line moved {d_:+.2f} cm-1 since that calibration (more than {thr:.2f}: a "
+                           "laser mode change, not drift): it starts a new pair instead")
+        if age_h < 0.5:
+            why.append(f"that calibration is {age_h * 60:.0f} min old: a pair needs 0.5 to 24 h (learned from "
+                       f"{_hm(now + (0.5 - age_h) * 3600)}); a back-to-back one is logged as the noise floor")
+        elif age_h > 24:
+            why.append(f"that calibration is {age_h:.0f} h old (pairs 0.5 to 24 h apart are used): this one "
+                       "starts a new pair")
+        pair.update(calibration=corr.get("time"), age_h=round(age_h, 2), learned=not why,
+                    **({"why_not": why} if why else {}),
+                    also="the calibrations need 3 or more repeats each, with the shutter held")
+        res["calibration_now_pairs_with_last"] = pair
+    return res
+
+
 def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: str = "centred", objective=None,
                  filter_=None, hole=None, centre_cm1=None, refocused: bool = False,
                  grating_changed: bool = False) -> dict:
@@ -2206,11 +2327,8 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
         lt_ = landing_threshold(prof, laser, grating, placement) if laser else {"laser_line_sd_used_cm1": 0.2,
                                                                                   "threshold_cm1": 0.5}
         sd_ = float(lt_["laser_line_sd_used_cm1"])
-        # two limits for two uses (01:38: -0.655 'healthy' here, a mode change for drift pairs): a mode change
-        # (a hop) for measuring over max(3, 3 x scatter); steady enough to pair calibrations for drift within the
-        # landing threshold
-        # steady enough for drift pairs: judged only against the same window
-        out["steady_for_drift_pairs"] = (abs(move) <= float(lt_["threshold_cm1"])) if same_win else None
+        # a mode change (a hop) for measuring over max(3, 3 x scatter); whether the laser is steady enough for drift
+        # pairs is judged over several checks below (drift_pairs), not from this move against an old reference
         if abs(move) > max(HEALTH_MOVE_MIN_CM1, 3.0 * sd_):
             verdicts.append("mode_change")
             reasons.append(f"the laser line sits {move:+.2f} cm-1 from {ll_ref_from}")
@@ -2304,6 +2422,14 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
         except (OSError, TypeError, ValueError):
             pass
     out.setdefault("window_reference_set", False)
+    if laser:
+        try:
+            dp_ = drift_pair_readiness(prof, out, laser, grating, objective, hole, chk_nm_, corr, placement)
+        except Exception as exc:  # noqa: BLE001 - only advice
+            dp_ = {"steady": None, "needs": f"not judged ({type(exc).__name__}: {exc})"}
+        out["drift_pairs"] = dp_
+        out["steady_for_drift_pairs"] = dp_.get("steady")
+        out["steady_for_drift_pairs_why"] = dp_.get("said") or dp_.get("needs")
     try:
         p_ = config.home() / LASER_LOG
         p_.parent.mkdir(parents=True, exist_ok=True)

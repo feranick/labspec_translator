@@ -150,9 +150,12 @@
   "name": "calibrate_si"
  },
  {
-  "description": "A quick laser health check on the silicon wafer, compared with the last good state (verdict healthy | mode_change | multimode | low_signal), waiting up to about 40 s.",
+  "description": "A quick laser health check on the silicon wafer, compared with the last good state (verdict healthy | mode_change | multimode | low_signal), waiting up to about 40 s. It measures at the calibration's own window (no spectrometer move before calibrate_si); center_cm1 for another. laser_health.drift_pairs says whether the laser is steady enough to start a pair of calibrations for the zero's drift, and if not, what it waits for.",
   "inputSchema": {
    "properties": {
+    "center_cm1": {
+     "type": "number"
+    },
     "grating": {
      "default": 1200,
      "type": "number"

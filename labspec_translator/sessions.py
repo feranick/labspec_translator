@@ -187,10 +187,13 @@ def _t_calibrate_si(laser_nm: float = 637.75, grating: float = 1200, repeats: in
                             wait_total_s=TOOL_WAIT_S, hole_um=hole_um, refocus=refocus)
 
 
-def _t_laser_check(laser_nm: float = 637.75, grating: float = 1200, hole_um: float | None = None) -> dict:
+def _t_laser_check(laser_nm: float = 637.75, grating: float = 1200, hole_um: float | None = None,
+                   center_cm1: float | None = None) -> dict:
     """A quick laser health check on the silicon wafer, compared with the last good state (verdict healthy |
-    mode_change | multimode | low_signal), waiting up to about 40 s."""
-    return api.laser_check(laser_nm, grating, wait_total_s=TOOL_WAIT_S, hole_um=hole_um)
+    mode_change | multimode | low_signal), waiting up to about 40 s. It measures at the calibration's own window (no
+    spectrometer move before calibrate_si); center_cm1 for another. laser_health.drift_pairs says whether the laser
+    is steady enough to start a pair of calibrations for the zero's drift, and if not, what it waits for."""
+    return api.laser_check(laser_nm, grating, wait_total_s=TOOL_WAIT_S, hole_um=hole_um, center_cm1=center_cm1)
 
 
 def _t_study_status(request: str, wait_s: float = 30) -> dict:

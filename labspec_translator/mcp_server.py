@@ -211,12 +211,16 @@ async def measure_spectrum(ctx: Context, laser_nm: float = 637.75, center_cm1: f
 
 @server.tool()
 async def laser_check(ctx: Context, laser_nm: float = 637.75, grating: float = 1200,
-                      hole_um: float | None = None) -> dict:
+                      hole_um: float | None = None, center_cm1: float | None = None) -> dict:
     """A quick laser health check: one short silicon spectrum (the shutter held), compared with the last good state.
     Answers verdict healthy | mode_change | multimode | low_signal with the reasons and what to do next. Use it
     before calibrating, or when results look off. The sample must be the silicon wafer. hole_um: the confocal hole
-    (left out: 100 at x100)."""
-    return await _keepalive(ctx, functools.partial(api.laser_check, laser_nm, grating, hole_um=hole_um),
+    (left out: 100 at x100). It measures at the calibration's own window ('window' says which and why), so
+    calibrate_si after it needs no spectrometer move; center_cm1 for another window. laser_health.drift_pairs: whether
+    the laser is steady enough to start a pair of calibrations for the zero's drift and, if not, what it waits for
+    (more healthy checks, until when)."""
+    return await _keepalive(ctx, functools.partial(api.laser_check, laser_nm, grating, hole_um=hole_um,
+                                                   center_cm1=center_cm1),
                             msg=api.flat_progress)
 
 

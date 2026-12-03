@@ -20,6 +20,7 @@ from . import format as F
 from . import profile as P
 from . import shutter as SH
 from .bridge import Bridge, BridgeError
+from .io_util import to_float
 import functools as _ft
 
 
@@ -546,27 +547,72 @@ def measure_spectrum(laser_nm=637.75, center_cm1=None, from_cm1=None, to_cm1=Non
     return out
 
 
+CHECK_WIDE_CM1 = 260.0     # the laser line (0) and Si (520.7) in one window, when the calibration's has no laser line
+
+
+def check_window(prof: dict, laser, grating, objective=None, hole_um=None, center_cm1=None) -> dict:
+    """Where a laser check measures (Nicola, 2026-12-03: the check ran at 648.5 nm and the calibration after it at
+    659.66, a spectrometer move between them): the calibration's own window (the one in use at this set-up, else
+    Si-centred as calibrate_si), so a check before a calibration needs no move and compares like with like. Only
+    when the laser line would fall outside that window (the width learned per grating and laser, else the
+    profile's window_nm), the wider 260 cm-1 window. {center_cm1, center_nm, why, ...}."""
+    from . import xcal
+    PL = plan
+    las, g = float(laser), float(grating)
+    if center_cm1 is not None:
+        c = float(center_cm1)
+        return {"center_cm1": c, "center_nm": round(P.shift_to_nm(c, las), 2), "why": "as asked (center_cm1)"}
+    c, why = 520.7, "Si-centred, as calibrate_si measures by default"
+    corr = xcal.get(las, g, None, "centred", setup=xcal.setup_of(objective, hole_um)) or {}
+    cn = to_float(corr.get("centre_nm"))
+    if cn:
+        if abs(cn - P.shift_to_nm(520.7, las)) > 1.0:
+            c = round(float(P.nm_to_shift(cn, las)), 1)
+        why = f"the window of the calibration in use ({corr.get('time')}, centred at {cn:.2f} nm)"
+    w_ = (PL.window_store().get(f"{g:g}@{las:g}") or {}).get("width_nm")
+    w_from = "measured with this grating and laser" if w_ else None
+    if not w_:
+        w_ = ((prof.get("gratings") or {}).get(f"{g:g}") or {}).get("window_nm")
+        w_from = f"the profile's gratings.{g:g}.window_nm" if w_ else None
+    c_nm = P.shift_to_nm(c, las)
+    if not w_:
+        return {"center_cm1": CHECK_WIDE_CM1, "center_nm": round(P.shift_to_nm(CHECK_WIDE_CM1, las), 2),
+                "why": f"the window width for grating {g:g} is not known: centred at {CHECK_WIDE_CM1:g} cm-1 to hold "
+                       "the laser line and Si (a spectrometer move before a calibration at another window)"}
+    edge = float(P.nm_to_shift(c_nm - float(w_) / 2.0, las))
+    if edge > -15.0:
+        return {"center_cm1": CHECK_WIDE_CM1, "center_nm": round(P.shift_to_nm(CHECK_WIDE_CM1, las), 2),
+                "why": f"the calibration's window ({c_nm:.2f} nm, {float(w_):.1f} nm wide: {w_from}) starts at "
+                       f"{edge:+.0f} cm-1, without the laser line: centred at {CHECK_WIDE_CM1:g} cm-1 instead (the "
+                       "calibration after it moves the spectrometer)",
+                "calibration_window_nm": round(c_nm, 2)}
+    return {"center_cm1": c, "center_nm": round(c_nm, 2), "why": why, "starts_at_cm1": round(edge),
+            "width_nm": round(float(w_), 1), "width_from": w_from}
+
+
 def laser_check(laser_nm=637.75, grating=1200, filter=None, objective="x100_VIS", wait_total_s: float | None = None,
-                inline: bool = False, hole_um=None) -> dict:
+                inline: bool = False, hole_um=None, center_cm1=None) -> dict:
     """A quick laser health check (Nicola, 2026-11-27): one short Si spectrum with the shutter held, the laser line
     and Si in the window, compared with the last good state: verdict healthy | mode_change | multimode | low_signal,
-    logged to LS6T_HOME/laser_log.jsonl."""
+    logged to LS6T_HOME/laser_log.jsonl. Measured at the calibration's own window (check_window), so a calibration
+    after it needs no spectrometer move; center_cm1 chooses another."""
     prof = P.load()
     try:
         las = snap_laser(prof, laser_nm)
         obj_ = snap_objective(prof, objective)
+        hole_ = default_hole(prof, obj_, hole_um)
+        win_ = check_window(prof, las, grating, obj_, hole_, center_cm1)
         study = {"kind": "spectrum", "sample": {"name": "Si wafer"},
                  "setup": _with_hole({"laser_nm": las, "grating": float(grating),
-                                      "filter": laser_filter(prof, las, filter), "objective": obj_},
-                                     default_hole(prof, obj_, hole_um)),
-                 # centred at 260 cm-1: the laser line (0) and Si (520.7) in one window at 600 and 1200
-                 "acquire": {"center_cm1": 260.0, "exposure_s": 1, "accumulations": 2, "spike": "double",
+                                      "filter": laser_filter(prof, las, filter), "objective": obj_}, hole_),
+                 "acquire": {"center_cm1": win_["center_cm1"], "exposure_s": 1, "accumulations": 2, "spike": "double",
                              **({"shutter": "hold"} if SH_gate_ok(prof, las) else {})},
                  "process": {"laser_check": True, "peaks": [{"name": "Si", "near_cm1": 520.7}]}}
     except (TypeError, ValueError) as exc:
         log_rejected("laser_check", {"laser_nm": laser_nm, "grating": grating}, str(exc))
         return {"ok": False, "error": str(exc)}
     out = run_and_wait({"check": study}, wait_total_s, inline)
+    out["window"] = win_
     full = runner.read_json(Path(out["request"]) / "check" / "check.json", {}) if out.get("request") else {}
     if full.get("laser_health"):
         out["laser_health"] = full["laser_health"]
@@ -574,7 +620,11 @@ def laser_check(laser_nm=637.75, grating=1200, filter=None, objective="x100_VIS"
         out["next"] = ("healthy (no healthy baseline: only hops detectable — seed one with "
                        "'ls6t references baseline set <laser> --from <timestamp>')"
                        if out["verdict"] == "healthy" and full["laser_health"].get("no_baseline") else
-                       "healthy: calibrate or measure" if out["verdict"] == "healthy" else
+                       ("healthy: calibrate or measure" + (
+                           f" (calibrate_si with center_cm1 {win_['center_cm1']:g}: this check's window, no "
+                           "spectrometer move)" if abs(float(win_["center_cm1"]) - 520.7) > 0.05
+                           and win_["center_cm1"] != CHECK_WIDE_CM1 else ""))
+                       if out["verdict"] == "healthy" else
                        "Si broadened after grating change: laser, alignment or confocal hole; check before trusting "
                        "(recalibrate or wait)"
                        if out["verdict"] == "spectrometer_broadening" else
