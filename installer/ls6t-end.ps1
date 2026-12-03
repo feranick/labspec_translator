@@ -4,8 +4,13 @@
 # every app that had started ls6t was found and quit: the Claude app on another computer over SSH, local LLM apps,
 # a server left by a dropped SSH connection).
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File ls6t-end.ps1 -InstDir <install folder> [-RunnerWaitS 30]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File ls6t-end.ps1 -InstDir <install folder> [-FacilityDir <dir>]
+#                [-RunnerWaitS 30] [-SessionWaitS 15]
 #
+# 0. A facility session (FacilityDir\session.json, any account's: the per-machine installer runs elevated) is asked to
+#    end the way the admin page ends it ('end_requested' in that file): it revokes its token and records its end in
+#    the usage log (the brief's U7: a reinstall over running sessions ends them cleanly). Its request is not stopped by
+#    that; step 1 stops it.
 # 1. A request still running is stopped the way the operator's STOP / `ls6t cancel` does: its request folder gets a
 #    'cancel' file; the runner ends the current command, closes what it opened (the laser shutter, a hold) and
 #    releases the instrument lock. The script waits up to RunnerWaitS s for the request to end (its state final, or
@@ -17,7 +22,9 @@
 
 param(
     [Parameter(Mandatory = $true)][string]$InstDir,
-    [int]$RunnerWaitS = 30
+    [string]$FacilityDir = $(Join-Path $env:ProgramData 'ls6t'),
+    [int]$RunnerWaitS = 30,
+    [int]$SessionWaitS = 15
 )
 
 $ErrorActionPreference = 'Continue'
@@ -52,12 +59,39 @@ function Get-RunnerPid([string]$folder) {
     return $null
 }
 
+# ---- 0. a facility session: asked to end, as the admin page does
+$sessFile = Join-Path $FacilityDir 'session.json'
+$sess = Read-Json $sessFile
+if ($sess -and $sess.pid -and (Get-Process -Id ([int]$sess.pid) -ErrorAction SilentlyContinue)) {
+    Say "ending the session of $($sess.user) (pid $($sess.pid)) as the admin page does: its end is recorded in the usage log"
+    try {
+        $sess | Add-Member -NotePropertyName end_requested -NotePropertyValue ([pscustomobject]@{
+            by = '(the ls6t installer, for an update)'; time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); stop_request = $false
+        }) -Force
+        $tmp = "$sessFile.tmp"
+        # UTF-8 without a BOM (Windows PowerShell's -Encoding UTF8 writes one, which Python's JSON reader refuses)
+        [IO.File]::WriteAllText($tmp, ($sess | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding $false))
+        Move-Item -LiteralPath $tmp -Destination $sessFile -Force
+        $t0 = Get-Date
+        do {
+            Start-Sleep -Milliseconds 500
+            if (-not (Test-Path -LiteralPath $sessFile)) { break }
+            $s2 = Read-Json $sessFile
+            if (-not $s2 -or [int]$s2.pid -ne [int]$sess.pid) { break }
+        } while (((Get-Date) - $t0).TotalSeconds -lt $SessionWaitS)
+        if (Test-Path -LiteralPath $sessFile) { Say "the session did not end within $SessionWaitS s: its process is ended next" }
+        else { Say "the session ended (recorded in the usage log)" }
+    } catch { Say "could not ask the session to end: $_" }
+}
+
 # ---- 1. requests still running: asked to stop first
 $homeDir = if ($env:LS6T_HOME) { $env:LS6T_HOME } else { Join-Path $env:USERPROFILE 'ls6t' }
 $outDir = if ($env:LS6T_OUT) { $env:LS6T_OUT } else { Join-Path $env:USERPROFILE 'ls6t_runs' }
 $folders = New-Object System.Collections.Generic.List[string]
 
-foreach ($lock in @((Join-Path $homeDir 'instrument.lock'), (Join-Path $outDir 'sim_instrument.lock'))) {
+# the facility folder's lock: the request holding the instrument, whichever account started it
+foreach ($lock in @((Join-Path $FacilityDir 'instrument.lock'), (Join-Path $homeDir 'instrument.lock'),
+                    (Join-Path $outDir 'sim_instrument.lock'))) {
     $l = Read-Json $lock
     if ($l -and $l.request -and (Test-Path -LiteralPath (Join-Path ([string]$l.request) 'request.json'))) {
         $folders.Add([string]$l.request)

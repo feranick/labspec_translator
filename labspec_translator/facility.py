@@ -326,7 +326,71 @@ def save_policy(pol: dict, change: str, prof: dict | None = None) -> dict:
             fh.write(json.dumps({"time": pol["updated"], "by": pol["updated_by"], "change": change}) + "\n")
     except OSError:
         pass
+    # the atomic write made a new file, with the folder's permissions (every account may change files there): made
+    # read-only for users again
+    protect([policy_path(), policy_path().with_name("policy_log.jsonl")])
     return {"ok": True, "policy": pol}
+
+
+# ---------------------------------------------------------------- the folder's permissions (step 4)
+
+SID_ADMINS, SID_SYSTEM, SID_USERS, SID_CREATOR = "*S-1-5-32-544", "*S-1-5-18", "*S-1-5-32-545", "*S-1-3-0"
+ADMIN_ONLY = ("policy.json", "policy_log.jsonl", "facility.json")      # users read, Administrators write
+
+
+def acl_plan(root: Path) -> list:
+    """The icacls commands for the facility folder (the brief's table; well-known SIDs, so any Windows language):
+    the folder: Administrators and SYSTEM full, every account (Users) may change files (the instrument lock, the
+    bridge folder, the learned corrections and references are written by whoever measures), nothing inherited from
+    ProgramData; what is there already takes it (reset); usage\\: an account adds its own file and changes only that
+    one (CREATOR OWNER), Administrators read all; policy.json, its log and facility.json: Users read only."""
+    r, u = str(root), str(Path(root) / "usage")
+    plan = [["icacls", r, "/inheritance:r", "/grant:r", f"{SID_ADMINS}:(OI)(CI)F", f"{SID_SYSTEM}:(OI)(CI)F",
+             f"{SID_USERS}:(OI)(CI)M"],
+            ["icacls", str(Path(root) / "*"), "/reset", "/T", "/C", "/Q"],
+            ["icacls", u, "/inheritance:r", "/grant:r", f"{SID_ADMINS}:(OI)(CI)F", f"{SID_SYSTEM}:(OI)(CI)F",
+             f"{SID_USERS}:(RD,WD,AD,X,RA,REA,RC)", f"{SID_CREATOR}:(OI)(IO)M"],
+            ["icacls", str(Path(u) / "*"), "/reset", "/C", "/Q"]]
+    plan += _protect_cmds([Path(root) / n for n in ADMIN_ONLY])
+    return plan
+
+
+def _protect_cmds(paths) -> list:
+    return [["icacls", str(p), "/inheritance:r", "/grant:r", f"{SID_ADMINS}:F", f"{SID_SYSTEM}:F", f"{SID_USERS}:R"]
+            for p in paths]
+
+
+def _icacls(cmds: list, run=None) -> list:
+    import subprocess
+    run = run or (lambda c: subprocess.run(c, capture_output=True, text=True, timeout=120))
+    out = []
+    for c in cmds:
+        if any(ch in c[1] for ch in "*?") or Path(c[1]).exists():
+            try:
+                p = run(c)
+                out.append({"cmd": " ".join(c), "rc": p.returncode,
+                            **({"said": (p.stdout or p.stderr or "").strip()[-300:]} if p.returncode else {})})
+            except (OSError, ValueError) as exc:
+                out.append({"cmd": " ".join(c), "rc": None, "said": str(exc)})
+    return out
+
+
+def protect(paths) -> list:
+    """Users read only (Windows; elsewhere nothing): after the policy's atomic write."""
+    if os.name != "nt":
+        return []
+    return _icacls(_protect_cmds([p for p in paths if Path(p).exists()]))
+
+
+def apply_acls(root: Path | None = None, run=None) -> dict:
+    """The installer's step (elevated): the facility folder's permissions. {ok, steps}."""
+    root = Path(root or config.facility_dir())
+    if os.name != "nt" and run is None:
+        return {"ok": True, "steps": [], "note": "not Windows: nothing to set"}
+    (root / "usage").mkdir(parents=True, exist_ok=True)
+    steps = _icacls(acl_plan(root), run)
+    bad = [s for s in steps if s["rc"] not in (0,)]
+    return {"ok": not bad, "steps": steps, **({"failed": bad} if bad else {})}
 
 
 def policy_log(n: int = 50) -> list:

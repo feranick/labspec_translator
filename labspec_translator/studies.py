@@ -18,7 +18,7 @@ from . import shutter as SH
 from . import profile as P
 from .io_util import parse_kv_and_csv
 from .runner_core import (
-    BLOCK_BY_HAND, Ctx, Stop, _acq_timeout, _af_bound, _band_said, _check_abs, _eta, _f,
+    BLOCK_BY_HAND, Ctx, Stop, _acq_timeout, _af_bound, _band_said, _check_abs, _eta, eta_stage, _f,
     _finish, _focus_here, _jsonable, _live_view, _objective_source, _paint_band, _progress,
     _retract_before_xy, _setup, _shutter_gate, _snapshot, _video_focus_after_travel, _warmup,
     _z_direct, abs_xy, ae_record, axial_shape, clean, grating_guard, grating_landing_pending, header_ics_denoise,
@@ -38,13 +38,14 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
     prof = ctx.prof
     sd = sd or ctx.folder / name
     ctx.study_dir = sd
+    ctx.eta_study = study                     # the settle's ETA (Ctx._hold_on)
     (sd / "spectra").mkdir(parents=True, exist_ok=True)
     t_start = time.time()
     n_calls = len(ctx.calls)
     kind = study.get("kind", "spectrum")
     pts = plan.positions(study)
     _progress(sd, state="running", stage="setup", point=0, points=len(pts), started=t_start,
-              estimate_min=plan.estimate(study, prof)["minutes"])
+              estimate_min=plan.estimate(study, prof)["minutes"], eta_min=eta_stage("setup", study, prof))
     warnings: list[str] = []
     unreliable: list[str] = []
     checks: dict = {}
@@ -645,6 +646,7 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
     result = clean(result)
     write_json(sd / f"{name}.json", result)
     ctx.study_dir = None
+    ctx.eta_study = None
     if stop_exc is not None and stop_exc.by in ("cancel", "operator", "bridge", "timeout"):
         raise stop_exc
     return result

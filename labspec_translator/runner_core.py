@@ -652,7 +652,9 @@ class Ctx:
         self.settle_info = {"settle_waited_s": round(w, 1), "after_selection_s": round(w_sel, 1),
                             "hold_open_s": round(w_open, 1), "why": why_, "how": "the shutter held open"}
         if w > 0 and getattr(self, "study_dir", None) is not None:
-            _progress(self.study_dir, stage="settling", settle_s=round(w, 1))
+            st_ = getattr(self, "eta_study", None)
+            _progress(self.study_dir, stage="settling", settle_s=round(w, 1),
+                      **({"eta_min": eta_stage("settling", st_, self.prof, w)} if st_ else {}))
         self._hold_open_t = time.time()           # the shutter opens at the start of the wait
         try:
             r = self.call("shutter_hold", timeout_s=30 + w, state="on", max_s=getattr(self, "hold_max_s", 3600),
@@ -1360,6 +1362,9 @@ def _setup(name: str, study: dict, ctx: Ctx, warnings: list, unreliable: list, c
         what = (f"ls6t is about to expose '{study.get('sample', {}).get('name', name)}' ({kind}, {n_points} "
                 f"point(s)) with laser {laser:g} nm, filter {after.get('filter')}.{obj_q} Continue?")
         t_q = time.time()
+        if getattr(ctx, "study_dir", None) is not None:
+            # while the go-ahead waits: the settle and the spectra still to come (not the wait itself)
+            _progress(ctx.study_dir, eta_min=eta_stage("go-ahead", study, prof))
         r = ctx.call("confirm", timeout_s=3600, text=what)
         if r.get("answer") != "yes" and (r.get("stopped_by") == "request" or ctx.cancelled()):
             # cancelled while the question waited (T9.53, 2 Dec: recorded as "the operator declined in LabSpec")
@@ -2410,24 +2415,67 @@ def _acq_timeout(study: dict, prof: dict, rng: dict) -> float:
     return 120.0 + 3.0 * plan.acquire_seconds(study, prof, rng)
 
 
+def eta_parts(study: dict, prof: dict) -> dict:
+    """The plan's time in three parts (seconds): the set-up (moves, checks), the laser's settle before the first
+    spectrum (a held shutter's open wait), the spectra (acquisitions, series waits, calibration re-placings), and
+    the planned time per spectrum after the first (a series: at least its interval)."""
+    try:
+        est = plan.estimate(study, prof)
+    except Exception:  # noqa: BLE001 - only an ETA
+        return {}
+    s_ = est.get("seconds") or {}
+    rest = (float(s_.get("acquisitions") or 0) + float(s_.get("series_waits") or 0)
+            + float(s_.get("calibration_moves") or 0))
+    settle = 0.0
+    try:
+        if study.get("kind") not in NO_HOLD_KINDS and plan.hold_shutter(study, prof, plan.laser_nm(study, prof)):
+            settle = float(plan.hold_open_s(prof, plan.laser_nm(study, prof), study.get("kind")))
+    except Exception:  # noqa: BLE001
+        settle = 0.0
+    per = float(s_.get("per_acquisition") or 0)
+    if study.get("kind") == "series":
+        per = max(per, float((study.get("series") or {}).get("interval_s", 0) or 0))
+    return {"setup_s": float(s_.get("setup") or 0), "settle_s": settle, "spectra_s": rest, "per_spectrum_s": per,
+            "total_s": float(s_.get("total") or 0), "minutes": est.get("minutes")}
+
+
 def _eta(t0: float, done: int, total: int, study: dict, prof: dict, first_start: float | None = None) -> float | None:
     """Minutes left in a study's spectra, from their own pace: the time since the first spectrum began, over the
     spectra done (Nicola, 2026-12-03: at point 2 of 10 a series said 20.7 min, about 4 was right, then 13.3 and 6.7:
     the time since the study began, with the set-up, the go-ahead and the settling wait, was spread over 2 spectra).
-    Before any spectrum: the plan's acquisitions (and series waits), not its set-up, which is over by then."""
+    With one spectrum done, not less than the planned time per spectrum (a series: its interval); before any, the
+    plan's spectra (the set-up and the settle are over by then: they are counted at those stages, eta_stage)."""
     left = max(0, int(total) - int(done))
     if left == 0:
         return 0.0
+    parts = eta_parts(study, prof)
     if done > 0 and first_start is not None and time.time() > first_start:
-        return round((time.time() - first_start) / done * left / 60.0, 2)
-    est = plan.estimate(study, prof)
-    s_ = est.get("seconds") or {}
-    if done <= 0 and s_.get("acquisitions") is not None:
-        rest = (float(s_.get("acquisitions") or 0) + float(s_.get("series_waits") or 0)
-                + float(s_.get("calibration_moves") or 0))
-        return round(rest / 60.0, 2)
+        pace = (time.time() - first_start) / done
+        if done == 1 and parts.get("per_spectrum_s"):
+            pace = max(pace, float(parts["per_spectrum_s"]))
+        return round(pace * left / 60.0, 2)
+    if done <= 0 and parts.get("spectra_s") is not None:
+        return round(float(parts["spectra_s"]) / 60.0, 2)
     if done <= 0:
-        return est["minutes"]
+        return parts.get("minutes")
+    if parts.get("per_spectrum_s"):
+        return round(float(parts["per_spectrum_s"]) * left / 60.0, 2)
     el = time.time() - t0
     return round(el / done * left / 60.0, 2)
+
+
+def eta_stage(stage: str, study: dict, prof: dict, settle_s: float | None = None) -> float | None:
+    """Minutes left at the stages before the first spectrum (Nicola, 2026-12-03: during the set-up and the go-ahead
+    the answer must still hold the settle and what is left of the set-up): 'setup' the whole plan; 'go-ahead' the
+    settle and the spectra; 'settling' this settle (as it runs) and the spectra."""
+    p_ = eta_parts(study, prof)
+    if not p_:
+        return None
+    if stage == "setup":
+        s = p_["setup_s"] + p_["settle_s"] + p_["spectra_s"]
+    elif stage == "go-ahead":
+        s = p_["settle_s"] + p_["spectra_s"]
+    else:
+        s = float(settle_s if settle_s is not None else p_["settle_s"]) + p_["spectra_s"]
+    return round(s / 60.0, 2)
 

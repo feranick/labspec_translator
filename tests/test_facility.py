@@ -310,3 +310,36 @@ def test_ls6t_access_user_only_lowers_rights(fac, monkeypatch):
     assert api.tool_status()["facility"]["mode"] == "user"
     monkeypatch.setenv("LS6T_ACCESS", "admin")            # anything else changes nothing (it never raises rights)
     assert FA.access()["mode"] == "admin"
+
+
+def test_the_facility_folders_permissions_plan(tmp_path):
+    """Step 4 (the brief's table): every account changes the instrument's data; usage: each account its own file
+    (CREATOR OWNER), Administrators read all; the policy, its log and facility.json: users read only. Well-known
+    SIDs (any Windows language); what is there already takes it (reset)."""
+    root = tmp_path / "ls6t"
+    plan = FA.acl_plan(root)
+    cmds = [" ".join(c) for c in plan]
+    assert cmds[0] == (f"icacls {root} /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F "
+                       "*S-1-5-32-545:(OI)(CI)M")
+    assert any(c.startswith(f"icacls {root / '*'} /reset /T") for c in cmds)
+    usage = next(c for c in cmds if c.startswith(f"icacls {root / 'usage'} "))
+    assert "*S-1-3-0:(OI)(IO)M" in usage and "*S-1-5-32-545:(RD,WD,AD,X,RA,REA,RC)" in usage
+    assert "(OI)" not in usage.split("*S-1-5-32-545:")[1].split()[0]           # users: this folder only
+    for n in ("policy.json", "policy_log.jsonl", "facility.json"):
+        c = next(c for c in cmds if c.startswith(f"icacls {root / n} "))
+        assert c.endswith("*S-1-5-32-544:F *S-1-5-18:F *S-1-5-32-545:R") and "/inheritance:r" in c
+    # the order: the root first, its reset, then usage and the policy files (the reset would undo them)
+    assert cmds.index(usage) > 1 and cmds[-1].startswith(f"icacls {root / 'facility.json'}")
+    # run through a stand-in: every command reported, a failure named
+    (root / "policy.json").parent.mkdir(parents=True)
+    (root / "policy.json").write_text("{}")
+    calls = []
+
+    class R:
+        def __init__(self, rc):
+            self.returncode, self.stdout, self.stderr = rc, "", "Access is denied." if rc else ""
+
+    r = FA.apply_acls(root, run=lambda c: calls.append(c) or R(5 if c[1].endswith("policy.json") else 0))
+    assert not r["ok"] and r["failed"][0]["said"] == "Access is denied." and len(calls) >= 5, r
+    # files not there are skipped (policy_log.jsonl, facility.json)
+    assert not any(c[1].endswith("facility.json") for c in calls)

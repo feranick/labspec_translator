@@ -18,7 +18,9 @@ install:   checks that every package imports; precompiles the packages (a faster
 uninstall: removes the PATH entry and, in every app, the entries that run this Python. The profile, the bridge
            folder and the results (LS6T_HOME, LS6T_OUT) are kept.
 Exit codes: 0 done, 1 failed, 2 done with warnings (the installer then asks to read its details).
-Nothing here needs administrator rights: everything is per user. `ls6t connect` does the same for one app later.
+--machine (the per-machine installer, elevated; user-mode brief step 4): also the facility folder in ProgramData
+(`ls6t admin init`), the admins (this account and --admins), its permissions (facility.apply_acls) and the PATH for
+every account. Without it nothing needs administrator rights. `ls6t connect` does the app part for one app later.
 """
 from __future__ import annotations
 
@@ -51,9 +53,17 @@ def path_remove(current: str, d: str) -> tuple[str, bool]:
 
 # --------------------------------------------------------------------------------------------- the machine
 
-def _user_path() -> tuple[str, int]:
+MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+
+
+def _env_key(machine: bool):
     import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+    return (winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV) if machine else (winreg.HKEY_CURRENT_USER, "Environment")
+
+
+def _user_path(machine: bool = False) -> tuple[str, int]:
+    import winreg
+    with winreg.OpenKey(*_env_key(machine)) as k:
         try:
             v, t = winreg.QueryValueEx(k, "Path")
             return v, t
@@ -61,10 +71,10 @@ def _user_path() -> tuple[str, int]:
             return "", winreg.REG_EXPAND_SZ
 
 
-def _set_user_path(value: str, kind: int):
+def _set_user_path(value: str, kind: int, machine: bool = False):
     import ctypes
     import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+    with winreg.OpenKey(*_env_key(machine), 0, winreg.KEY_SET_VALUE) as k:
         winreg.SetValueEx(k, "Path", 0, kind or winreg.REG_EXPAND_SZ, value)
     # tell open programs (Explorer: new terminals) that the environment changed
     res = ctypes.c_ulong()
@@ -184,7 +194,56 @@ def end_running_bridge(log: Log) -> dict:
     return rec
 
 
-def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, compile_: bool, log: Log) -> int:
+def facility_setup(admins: list, log: Log) -> bool:
+    """The per-machine install (user-mode brief, step 4), elevated: the facility folder (`ls6t admin init`: this
+    account's profile, learned data and logs copied in, nothing overwritten; a policy where nobody is allowed yet),
+    and the admins: this account and the ones named (/ADMINS: their SSH logins get every tool)."""
+    from . import config, facility as FA
+    if config.facility_dir() is None:
+        log.warn("no facility folder on this system (LS6T_FACILITY is empty): user mode not set up")
+        return False
+    r = FA.init()
+    if not r.get("ok"):
+        log.warn(f"the facility folder was not set up: {r.get('error')} {r.get('errors') or ''}".rstrip())
+        return False
+    log(f"facility folder: {r['facility']} ({'made' if r['made'] else 'already there'}; policy "
+        f"{'made: nobody is allowed yet' if r['policy_made'] else 'kept'})"
+        + (f"; copied from your ls6t folder: {', '.join(r['copied'])}" if r.get("copied") else ""))
+    pol, errs = FA.load_policy()
+    want = [FA.current_user()] + [a.strip() for a in admins if a and a.strip()]
+    if pol is not None:
+        have = list(pol.get("admins") or [])
+        new = [a for a in want if FA.norm(a) not in {FA.norm(h) for h in have}]
+        if new:
+            s = FA.save_policy(dict(pol, admins=have + new), f"the installer added the admins {', '.join(new)}")
+            if s.get("ok"):
+                log(f"admins (every tool, e.g. over SSH): {', '.join(have + new)}")
+            else:
+                log.warn(f"the admins were not added: {s.get('errors')}")
+        else:
+            log(f"admins: {', '.join(have)}")
+    else:
+        log.warn(f"the policy is not valid ({'; '.join(errs)}): fix it on the admin page (ls6t admin)")
+    return True
+
+
+def facility_acls(log: Log) -> None:
+    from . import config, facility as FA
+    if not config.facility_active():
+        return
+    r = FA.apply_acls(config.facility_dir())
+    for s in r.get("steps", []):
+        log(f"permissions: {s['cmd']} -> {s['rc']}" + (f" ({s['said']})" if s.get("said") else ""))
+    if not r["ok"]:
+        log.warn("some permissions of the facility folder were not set (above): other accounts may not be able to "
+                 "use ls6t, or may change the policy")
+    else:
+        log(f"permissions set: {config.facility_dir()} (every account changes the instrument's data; the policy "
+            "read-only for users; usage: each account its own file)")
+
+
+def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, compile_: bool, log: Log,
+            machine: bool = False, admins: list | None = None) -> int:
     from . import __version__
     log(f"ls6t {__version__}: Python {sys.version.split()[0]} at {python}")
     if not check(log):
@@ -196,6 +255,9 @@ def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, c
         site = Path(python).parent / "Lib" / "site-packages"
         log(f"precompiling {site} (a minute or two)")
         compileall.compile_dir(str(site), quiet=1, rx=re.compile(r"[\\/](tests?|testing)[\\/]"), workers=1)
+    if machine:
+        # before the LabSpec scripts: they go to the facility folder, where every account's LabSpec finds them
+        facility_setup(admins or [], log)
     # the LabSpec scripts, with the folders an existing server entry uses (all apps and the scripts must agree)
     env = C.existing_env()
     for k in ("LS6T_HOME", "LS6T_BRIDGE_DIR"):
@@ -223,11 +285,11 @@ def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, c
         log.warn(f"the LabSpec scripts were not written ({exc}): run `ls6t bridge install` later")
     if add_path:
         try:
-            cur, kind = _user_path()
+            cur, kind = _user_path(machine)
             new, changed = path_add(cur, str(bindir))
             if changed:
-                _set_user_path(new, kind)
-                log(f"PATH: added {bindir} (new terminals see it)")
+                _set_user_path(new, kind, machine)
+                log(f"PATH: added {bindir} ({'every account; ' if machine else ''}new terminals see it)")
             else:
                 log(f"PATH: {bindir} already there")
         except Exception as exc:  # noqa: BLE001
@@ -240,20 +302,24 @@ def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, c
         log("restart the apps you connected (quit them completely, then start them) to load the ls6t tools")
     else:
         log("no LLM app connected: run `ls6t connect` once one is installed")
+    if machine:
+        facility_acls(log)
     return 2 if log.warnings else 0
 
 
-def uninstall(python: Path, bindir: Path, log: Log) -> int:
-    try:
-        cur, kind = _user_path()
-        new, changed = path_remove(cur, str(bindir))
-        if changed:
-            _set_user_path(new, kind)
-            log(f"PATH: removed {bindir}")
-    except Exception as exc:  # noqa: BLE001
-        log.warn(f"PATH not changed ({exc})")
+def uninstall(python: Path, bindir: Path, log: Log, machine: bool = False) -> int:
+    for m_ in ([True, False] if machine else [False]):
+        try:
+            cur, kind = _user_path(m_)
+            new, changed = path_remove(cur, str(bindir))
+            if changed:
+                _set_user_path(new, kind, m_)
+                log(f"PATH: removed {bindir}" + (" (every account)" if m_ else ""))
+        except Exception as exc:  # noqa: BLE001
+            log.warn(f"PATH not changed ({exc})")
     report(C.disconnect(list(C.CLIENTS), str(python)), log)
-    log("kept: the profile, the bridge folder, the LabSpec scripts and the results (LS6T_HOME, LS6T_OUT)")
+    log("kept: the profile, the bridge folder, the LabSpec scripts and the results (LS6T_HOME, LS6T_OUT)"
+        + ("; the facility folder (policy, usage) in ProgramData" if machine else ""))
     return 2 if log.warnings else 0
 
 
@@ -265,6 +331,10 @@ def main(argv=None) -> int:
     ap.add_argument("--sim", action="store_true", help="also add 'ls6t-sim' (the simulator) to those apps")
     ap.add_argument("--path", action="store_true", help="add the launchers' folder to the user's PATH")
     ap.add_argument("--compile", action="store_true", help="precompile the packages")
+    ap.add_argument("--machine", action="store_true",
+                    help="the per-machine install (elevated): the facility folder, its permissions, the admins, the "
+                         "PATH for every account")
+    ap.add_argument("--admins", default="", help="more admins for the policy, ';'-separated (DOMAIN\\user)")
     ap.add_argument("--python", help="the Python the entries run (default: this one)")
     ap.add_argument("--bin", help="the launchers' folder (default: <python>/../bin)")
     a = ap.parse_args(argv)
@@ -281,8 +351,9 @@ def main(argv=None) -> int:
         log("winsetup install/uninstall are for Windows (elsewhere: ls6t connect)")
         return 1
     if a.action == "install":
-        return install(python, bindir, [c for c in C.CLIENTS if getattr(a, c)], a.sim, a.path, a.compile, log)
-    return uninstall(python, bindir, log)
+        return install(python, bindir, [c for c in C.CLIENTS if getattr(a, c)], a.sim, a.path, a.compile, log,
+                       machine=a.machine, admins=[x for x in a.admins.replace(",", ";").split(";") if x.strip()])
+    return uninstall(python, bindir, log, machine=a.machine)
 
 
 if __name__ == "__main__":

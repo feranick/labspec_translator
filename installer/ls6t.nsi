@@ -1,8 +1,11 @@
 ; ls6t.nsi - the Windows installer of labspec-translator (ls6t). Built by installer/build_installer.py:
 ;   makensis /DVERSION=<version> /DSTAGE=<staged files> /DOUTFILE=<setup exe> ls6t.nsi
 ; STAGE holds python\ (the embeddable Python with every package in Lib\site-packages), bin\ (launchers), docs\,
-; examples\. Per-user install (no administrator rights): %LOCALAPPDATA%\Programs\ls6t.
-; Python does the rest (labspec_translator.winsetup): checks, LabSpec scripts, PATH, the LLM apps' MCP configuration.
+; examples\. Per-machine install (an administrator; user-mode brief, step 4): C:\Program Files\ls6t, the facility folder
+; C:\ProgramData\ls6t with its permissions, the Start menu for every account, the firewall rule for sessions. A
+; per-user install of an older version (%LOCALAPPDATA%\Programs\ls6t) is removed first (its data kept).
+; Python does the rest (labspec_translator.winsetup --machine): checks, the facility folder, its permissions, the
+; admins, LabSpec scripts, PATH, the installing account's LLM apps.
 
 Unicode true
 SetCompressor /SOLID lzma
@@ -29,12 +32,14 @@ ManifestDPIAware true
 !define PUBLISHER "Nicola Ferralis"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ls6t"
 !define PY "$INSTDIR\python\python.exe"
+!define SESSION_PORT 8643
+!define FWRULE "ls6t session"
 
 Name "${APPNAME} ${VERSION}"
 OutFile "${OUTFILE}"
-InstallDir "$LOCALAPPDATA\Programs\ls6t"
-InstallDirRegKey HKCU "Software\ls6t" "InstallDir"
-RequestExecutionLevel user
+InstallDir "$PROGRAMFILES64\ls6t"
+InstallDirRegKey HKLM "Software\ls6t" "InstallDir"
+RequestExecutionLevel admin
 BrandingText "${APPNAME} ${VERSION}"
 ShowInstDetails show
 ShowUninstDetails show
@@ -55,10 +60,10 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This installs ls6t, which lets an LLM app (the Claude desktop app or Claude Code, ChatGPT / Codex, Gemini CLI, Cursor, GitHub Copilot, Windsurf or LM Studio) run Raman measurements on a HORIBA instrument through LabSpec 6, while the operator watches and can stop it at any time.$\r$\n$\r$\nEverything is installed for your Windows account only (no administrator rights): a private Python, the ls6t commands, and the LabSpec scripts in $PROFILE\ls6t\vbs.$\r$\n$\r$\nInstall it with the Windows account that runs LabSpec.$\r$\n$\r$\nThe update ends ls6t's own processes itself: a measurement in progress is stopped first (as ls6t cancel does), then the ls6t servers the LLM apps started (here or over SSH) are ended; nothing else is touched. Reopen the LLM apps afterwards (Claude: right-click its tray icon, Quit, then start it again) so they use the new version. LabSpec can stay open: a running ls6t bridge is ended cleanly, and you start ls6t_bridge.vbs again in LabSpec yourself after the installation (the installer cannot start it). LabSpec need not be restarted."
+!define MUI_WELCOMEPAGE_TEXT "This installs ls6t, which lets an LLM app (the Claude desktop app or Claude Code, ChatGPT / Codex, Gemini CLI, Cursor, GitHub Copilot, Windsurf or LM Studio) run Raman measurements on a HORIBA instrument through LabSpec 6, while the operator watches and can stop it at any time.$\r$\n$\r$\nIt is installed for every Windows account on this PC (an administrator installs it): a private Python and the ls6t commands in Program Files, and the shared facility folder C:\ProgramData\ls6t (the instrument's profile, learned data, the LabSpec scripts, the policy and the usage log). Each person starts a session at the PC (Start > ls6t > ls6t session) and pairs their own chat with it; the admin page (ls6t admin) says who may do what. A per-user ls6t from an older version is replaced (its data are kept and copied into the facility folder).$\r$\n$\r$\nThe update ends ls6t's own processes itself: a measurement in progress is stopped first (as ls6t cancel does), then the ls6t servers the LLM apps started (here or over SSH) are ended; nothing else is touched. Reopen the LLM apps afterwards (Claude: right-click its tray icon, Quit, then start it again) so they use the new version. LabSpec can stay open: a running ls6t bridge is ended cleanly, and you start ls6t_bridge.vbs again in LabSpec yourself after the installation (the installer cannot start it). LabSpec need not be restarted."
 !define MUI_COMPONENTSPAGE_SMALLDESC
 !define MUI_FINISHPAGE_TITLE "ls6t is installed"
-!define MUI_FINISHPAGE_TEXT "Next steps (INSTALL.md, 'The installer'):$\r$\n$\r$\n1. In LabSpec 6: Processing > Scripts, start ls6t_bridge.vbs from $PROFILE\ls6t\vbs (add it first if it is not listed). If an ls6t bridge was running, the installer has ended it (its window closed): start it again now. It reads the instrument (lasers, gratings, filters, objectives) and ls6t builds its machine profile from that by itself (cautious: lasers capped at 10 %).$\r$\n2. Quit and restart the LLM apps connected: the ls6t tools appear in a new chat. (An app installed later: ls6t connect auto.)$\r$\n3. With the maintainer, review the profile and set the limits (INSTALL.md step 7, TESTING.md T1)."
+!define MUI_FINISHPAGE_TEXT "Next steps (ADMIN_GUIDE.md):$\r$\n$\r$\n1. In LabSpec 6: Processing > Scripts, start ls6t_bridge.vbs from C:\ProgramData\ls6t\vbs (add it first if it is not listed; every account uses the same one). If an ls6t bridge was running, the installer has ended it: start it again now.$\r$\n2. Open the admin page (Start > ls6t > ls6t admin) to allow accounts and set the limits: nobody but the admins can use the Raman until then.$\r$\n3. Users connect from their own computers: USER_GUIDE.md (the Claude desktop extension from the release)."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Open the LabSpec scripts folder"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenScripts
@@ -69,6 +74,7 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
+Page custom AdminsPage AdminsLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 ; the finish page's third option (FinishShow / FinishLeave below): prompts to try
@@ -88,6 +94,30 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 Var PromptsBox
 Var PromptsWanted
 Var InstallDone
+Var AdminsList
+Var AdminsBox
+
+; the admins (every tool, e.g. their SSH logins from their own computers: the brief's "admin access over SSH for
+; named accounts"): the installing account always; more here, or /ADMINS=DOMAIN\a;DOMAIN\b for silent installs
+Function AdminsPage
+  !insertmacro MUI_HEADER_TEXT "Admins" "Who gets every ls6t tool (the people who run this PC)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ReadEnvStr $1 USERNAME
+  ReadEnvStr $2 USERDOMAIN
+  ${NSD_CreateLabel} 0 0 100% 52u "Your account ($2\$1) is an admin. Add other accounts that should have every tool, for example over SSH from their own computers, separated by ';' (DOMAIN\user, as whoami prints it). Everyone else is a user: what they may run is set on the admin page.$\r$\n$\r$\nAdmins already in the policy are kept."
+  Pop $0
+  ${NSD_CreateText} 0 60u 100% 12u "$AdminsList"
+  Pop $AdminsBox
+  nsDialogs::Show
+FunctionEnd
+
+Function AdminsLeave
+  ${NSD_GetText} $AdminsBox $AdminsList
+FunctionEnd
 
 Function FinishShow
   StrCpy $PromptsWanted "1"
@@ -171,16 +201,17 @@ FunctionEnd
 ; that had started ls6t was found and quit, over SSH too): a running request is stopped first as `ls6t cancel` does,
 ; then every process of THIS installation's Python is ended (installer\ls6t-end.ps1, shipped here so it works when
 ; updating from a version without it). Nothing else is touched.
-!macro EndLs6t
+!macro EndLs6tIn dir
   InitPluginsDir
   File "/oname=$PLUGINSDIR\ls6t-end.ps1" "ls6t-end.ps1"
-  ${If} ${FileExists} "$INSTDIR\python\python.exe"
-    DetailPrint "Ending ls6t's own processes (a running request is stopped first, as ls6t cancel does)"
-    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\ls6t-end.ps1" -InstDir "$INSTDIR"'
+  ${If} ${FileExists} "${dir}\python\python.exe"
+    DetailPrint "Ending ls6t's processes from ${dir}, every account's (a session is ended and recorded first, a running request stopped as ls6t cancel does)"
+    nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\ls6t-end.ps1" -InstDir "${dir}" -FacilityDir "$APPDATA\ls6t"'
     Pop $0
     DetailPrint "ls6t-end.ps1: exit code $0 (0: none left)"
   ${EndIf}
 !macroend
+!define EndLs6t "!insertmacro EndLs6tIn $INSTDIR"
 
 ; Python (or a measurement started by ls6t) still running from this folder: its files cannot be replaced
 !macro WaitUnlocked
@@ -194,23 +225,58 @@ FunctionEnd
       FileClose $0
       ${ExitDo}
     ${EndIf}
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "An ls6t process from $INSTDIR could not be ended by the installer (another Windows user's, or an elevated one).$\r$\n$\r$\nEnd it (Task Manager: python.exe from $INSTDIR\python), or quit the app that started it, then press Retry." /SD IDCANCEL IDRETRY +2
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "An ls6t process from $INSTDIR could not be ended by the installer.$\r$\n$\r$\nEnd it (Task Manager: python.exe from $INSTDIR\python), or quit the app that started it, then press Retry." /SD IDCANCEL IDRETRY +2
     Abort "ls6t is still running: nothing was changed."
   ${Loop}
 !macroend
 
 Function OpenScripts
-  Exec '"$WINDIR\explorer.exe" "$PROFILE\ls6t\vbs"'     ; a folder (FileExists wants a file)
+  Exec '"$WINDIR\explorer.exe" "$APPDATA\ls6t\vbs"'     ; a folder; $APPDATA is ProgramData (SetShellVarContext all)
 FunctionEnd
+
+; a per-user install of an older version (%LOCALAPPDATA%\Programs\ls6t, HKCU): its processes ended, then removed
+; with its own uninstaller (its LLM app entries and PATH entry go with it; this install adds them back with its own
+; Python). Its data (%USERPROFILE%\ls6t, the results) are kept; the facility step copies them into ProgramData.
+Function RemovePerUser
+  ReadRegStr $R5 HKCU "Software\ls6t" "InstallDir"
+  ${If} $R5 == ""
+  ${OrIf} $R5 == $INSTDIR
+    Return
+  ${EndIf}
+  ${If} ${FileExists} "$R5\uninstall.exe"
+    DetailPrint "Removing the per-user ls6t in $R5 (its profile and results are kept)"
+    !insertmacro EndLs6tIn $R5
+    ExecWait '"$R5\uninstall.exe" /S _?=$R5' $0
+    DetailPrint "its uninstaller: exit code $0"
+    Delete "$R5\uninstall.exe"
+    RMDir /r "$R5\python"
+    RMDir /r "$R5\bin"
+    RMDir "$R5"
+  ${EndIf}
+  DeleteRegKey HKCU "Software\ls6t"
+  DeleteRegKey HKCU "${UNINSTKEY}"
+  SetShellVarContext current
+  Delete "$SMSTARTUP\ls6t browser panel.lnk"
+  Delete "$SMSTARTUP\ls6t panel (network).lnk"
+  RMDir /r "$SMPROGRAMS\ls6t"
+  SetShellVarContext all
+FunctionEnd
+
+; only Administrators may open (and see) a shortcut
+!macro AdminsOnly lnk
+  nsExec::ExecToLog 'icacls "${lnk}" /inheritance:r /grant:r *S-1-5-32-544:F *S-1-5-18:F'
+  Pop $0
+!macroend
 
 ; ------------------------------------------------------------------------------------------------ sections
 
 Section "ls6t (required)" SecCore
   SectionIn RO
-  !insertmacro EndLs6t
+  Call RemovePerUser
+  ${EndLs6t}
   !insertmacro WaitUnlocked
-  Delete "$SMSTARTUP\ls6t browser panel.lnk"        ; re-added by its component when ticked
-  Delete "$SMSTARTUP\ls6t panel (network).lnk"      ; idem
+  Delete "$SMSTARTUP\ls6t browser panel.lnk"        ; every account's Startup: not used by the per-machine install
+  Delete "$SMSTARTUP\ls6t panel (network).lnk"
   SetOutPath "$INSTDIR"
   DetailPrint "Removing the previous version's program files (your profile and results are kept)"
   RMDir /r "$INSTDIR\python"
@@ -219,20 +285,20 @@ Section "ls6t (required)" SecCore
   RMDir /r "$INSTDIR\examples"
   File /r "${STAGEFILES}"
   WriteUninstaller "$INSTDIR\uninstall.exe"
-  WriteRegStr HKCU "Software\ls6t" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "Software\ls6t" "Version" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"
-  WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
-  WriteRegStr HKCU "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
-  WriteRegStr HKCU "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
-  WriteRegStr HKCU "${UNINSTKEY}" "URLInfoAbout" "https://github.com/feranick/labspec_translator"
-  WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
-  WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+  WriteRegStr HKLM "Software\ls6t" "InstallDir" "$INSTDIR"
+  WriteRegStr HKLM "Software\ls6t" "Version" "${VERSION}"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APPNAME}"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
+  WriteRegStr HKLM "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKLM "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegStr HKLM "${UNINSTKEY}" "URLInfoAbout" "https://github.com/feranick/labspec_translator"
+  WriteRegDWORD HKLM "${UNINSTKEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${UNINSTKEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
-  WriteRegDWORD HKCU "${UNINSTKEY}" "EstimatedSize" "$0"
+  WriteRegDWORD HKLM "${UNINSTKEY}" "EstimatedSize" "$0"
 SectionEnd
 
 SectionGroup /e "Connect ls6t to the LLM apps found" SecApps
@@ -261,57 +327,48 @@ SectionGroupEnd
 Section "Add ls6t to PATH" SecPath
 SectionEnd
 
-Section "Start menu shortcuts" SecMenu
+Section "Start menu for every account" SecMenu
+  ; every account (SetShellVarContext all in .onInit): ls6t session and the panels for all; ls6t admin and Uninstall
+  ; for Administrators only (their shortcuts' permissions)
+  RMDir /r "$SMPROGRAMS\ls6t"
   CreateDirectory "$SMPROGRAMS\ls6t"
   CreateShortcut "$SMPROGRAMS\ls6t\ls6t PowerShell.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
     '-NoExit -NoLogo -ExecutionPolicy Bypass -File "$INSTDIR\bin\ls6t-shell.ps1"' "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" 0
-  ; the browser panel (`ls6t panel --web`): its console window, minimized, keeps the server running and shows the
-  ; address (Nicola, 2026-12-01)
-  SetOutPath "$INSTDIR"
-  CreateShortcut "$SMPROGRAMS\ls6t\ls6t browser panel.lnk" "$INSTDIR\bin\ls6t.cmd" 'panel --web' \
-    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" \
-    "The operator panel in a web browser: the instrument and the request live, STOP, the operator's questions"
-  ; the browser panel also for other computers (`ls6t panel --web --network`: HTTPS, opened there with a one-time
-  ; link from the chat; Nicola, 2026-12-01)
-  SetOutPath "$INSTDIR"
-  CreateShortcut "$SMPROGRAMS\ls6t\ls6t panel (network).lnk" "$INSTDIR\bin\ls6t.cmd" 'panel --web --network' \
-    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" \
-    "The browser panel, here and for other computers (opened there with a one-time link: ask Claude for panel access)"
-  ; a facility session (`ls6t session`, user-mode step 2): the window with the line to type in the chat and the
-  ; panel; pythonw, no console (all accounts' Start menu comes with the per-machine installer, step 4)
+  ; a facility session (`ls6t session`): the window with the line to type in the chat and the panel; pythonw
   SetOutPath "$INSTDIR"
   CreateShortcut "$SMPROGRAMS\ls6t\ls6t session.lnk" "$INSTDIR\python\pythonw.exe" \
     '-m labspec_translator.cli session' "$INSTDIR\python\pythonw.exe" 0 SW_SHOWNORMAL "" \
-    "A Raman session for this Windows account: the line to type in the chat, the panel, End session"
-  ; the read-only status panel (`ls6t ui`), with pythonw: no console window behind it (Nicola, 2026-12-01: not opened
-  ; at login; the update ends it with the other ls6t processes)
+    "A Raman session for your Windows account: the line to type in your chat, the panel, End session"
+  ; the browser panel on this PC (`ls6t panel --web`): its console window, minimized, keeps it running
+  SetOutPath "$INSTDIR"
+  CreateShortcut "$SMPROGRAMS\ls6t\ls6t panel.lnk" "$INSTDIR\bin\ls6t.cmd" 'panel --web' \
+    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" \
+    "The operator panel in a web browser: the instrument and the request live, STOP, the operator's questions"
+  ; the read-only status panel (`ls6t ui`)
   SetOutPath "$INSTDIR"
   CreateShortcut "$SMPROGRAMS\ls6t\ls6t status panel.lnk" "$INSTDIR\python\pythonw.exe" \
     '-m labspec_translator.cli ui' "$INSTDIR\python\pythonw.exe" 0 SW_SHOWNORMAL "" \
     "The Raman's state: the bridge, who holds the instrument, the set-up, the latest spectrum (read only)"
-  CreateShortcut "$SMPROGRAMS\ls6t\LabSpec scripts (ls6t).lnk" "$PROFILE\ls6t\vbs"
+  CreateShortcut "$SMPROGRAMS\ls6t\LabSpec scripts (ls6t).lnk" "$APPDATA\ls6t\vbs"
   CreateShortcut "$SMPROGRAMS\ls6t\ls6t guides.lnk" "$INSTDIR\docs"
   CreateShortcut "$SMPROGRAMS\ls6t\Prompts to try.lnk" "$INSTDIR\docs\PROMPTS.html"
+  ; the admin page, elevated (it writes the policy): Administrators only
+  CreateShortcut "$SMPROGRAMS\ls6t\ls6t admin.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
+    `-NoProfile -WindowStyle Hidden -Command "Start-Process -FilePath '$INSTDIR\bin\ls6t.cmd' -ArgumentList 'admin' -Verb RunAs"` \
+    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" \
+    "The admin page: who may use the Raman and how, sessions, usage (as Administrator)"
+  !insertmacro AdminsOnly "$SMPROGRAMS\ls6t\ls6t admin.lnk"
   CreateShortcut "$SMPROGRAMS\ls6t\Uninstall ls6t.lnk" "$INSTDIR\uninstall.exe"
+  !insertmacro AdminsOnly "$SMPROGRAMS\ls6t\Uninstall ls6t.lnk"
 SectionEnd
 
-Section /o "Start the browser panel when you log in" SecWebPanel
-  ; a Startup-folder shortcut (removed at the start of every install, re-added here when ticked; /WEBPANEL for silent
-  ; installs; the uninstaller removes it)
-  SetOutPath "$INSTDIR"
-  CreateShortcut "$SMSTARTUP\ls6t browser panel.lnk" "$INSTDIR\bin\ls6t.cmd" 'panel --web' \
-    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" "The ls6t operator panel in a web browser"
-SectionEnd
-
-Section /o "Start the browser panel, also for other computers, when you log in" SecNetPanel
-  ; the same as SecWebPanel plus the HTTPS panel for other computers (/NETPANEL for silent installs); it includes the
-  ; local panel, so the plain one is not started as well. The firewall rule needs an administrator: printed here.
-  Delete "$SMSTARTUP\ls6t browser panel.lnk"
-  SetOutPath "$INSTDIR"
-  CreateShortcut "$SMSTARTUP\ls6t panel (network).lnk" "$INSTDIR\bin\ls6t.cmd" 'panel --web --network' \
-    "$INSTDIR\python\python.exe" 0 SW_SHOWMINIMIZED "" "The ls6t browser panel, also for other computers"
-  DetailPrint "The network panel needs its port allowed once in the Windows firewall (as administrator):"
-  DetailPrint '  netsh advfirewall firewall add rule name="ls6t panel (network)" dir=in action=allow protocol=TCP localport=8643 profile=domain,private'
+Section "Allow sessions through the Windows firewall (port ${SESSION_PORT})" SecFirewall
+  ; users' chats reach their session on this port (domain and private networks); one rule, replaced on every install
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${FWRULE}"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${FWRULE}" dir=in action=allow protocol=TCP localport=${SESSION_PORT} profile=domain,private'
+  Pop $0
+  DetailPrint "firewall rule '${FWRULE}' (TCP ${SESSION_PORT}, domain and private networks): exit code $0"
 SectionEnd
 
 Section "-setup" SecSetup
@@ -349,7 +406,8 @@ Section "-setup" SecSetup
   ${If} ${SectionIsSelected} ${SecPath}
     StrCpy $1 "$1 --path"
   ${EndIf}
-  DetailPrint "Setting up (checks, precompiling, LabSpec scripts, PATH, LLM apps): this takes a minute or two"
+  StrCpy $1 '$1 --machine --admins "$AdminsList"'
+  DetailPrint "Setting up (checks, precompiling, the facility folder and its permissions, LabSpec scripts, PATH, LLM apps): this takes a minute or two"
   nsExec::ExecToLog '"${PY}" -m labspec_translator.winsetup install $1'
   Pop $0
   ${If} $0 == "1"
@@ -365,8 +423,8 @@ Section "-setup" SecSetup
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The ls6t commands, the MCP server, a private Python with every package, the guides and the LabSpec scripts (in $PROFILE\ls6t\vbs)."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecApps} "Adds the 'ls6t' MCP server to the apps ticked (each file is backed up first; your other servers and ls6t settings are kept). The apps found on this PC are ticked. Later: ls6t connect."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The ls6t commands, the session server, the MCP server, a private Python with every package and the guides in Program Files; the facility folder C:\ProgramData\ls6t (profile, learned data, LabSpec scripts, policy, usage) with its permissions."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecApps} "For YOUR account (an admin's, on this PC): adds the 'ls6t' MCP server to the apps ticked (each file is backed up first). Users connect from their own computers instead (USER_GUIDE.md). Later: ls6t connect."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecClaude} "Claude desktop app: claude_desktop_config.json, where the app reads it (Microsoft Store builds: %LOCALAPPDATA%\Claude-Data\claude_...). Quit Claude (tray icon > Quit) before installing: it rewrites the file when it quits."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCodex} "ChatGPT desktop app, Codex CLI and Codex IDE extension (they share %USERPROFILE%\.codex\config.toml)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCursor} "Cursor (its agent and chat, every project): %USERPROFILE%\.cursor\mcp.json."
@@ -376,10 +434,9 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecLMStudio} "LM Studio, with models running on this PC (nothing leaves it): %USERPROFILE%\.lmstudio\mcp.json. Small local models follow long instructions less reliably."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecBionic} "LM Studio Bionic keeps its own MCP list (%USERPROFILE%\.lmstudio\apps\bionic\.internal\ng-mcp.json), not LM Studio's mcp.json. The ls6t skill (how to run studies) goes to %USERPROFILE%\.lmstudio\skills\ls6t\SKILL.md. Quit Bionic before installing; start it once first if it never ran."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecGemini} "Gemini CLI: %USERPROFILE%\.gemini\settings.json. (The Gemini app and ChatGPT on the web take only internet servers and cannot use ls6t.)"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "Lets any new PowerShell window run ls6t, ls6t-mcp and ls6t-typelib."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu: ls6t PowerShell, the ls6t browser panel, ls6t panel (network), the ls6t status panel (read only), the LabSpec scripts folder, the guides, Uninstall."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecWebPanel} "Opens the ls6t browser panel (ls6t panel --web, its console minimized) when you log in to Windows. Off by default; /WEBPANEL for silent installs."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecNetPanel} "Opens the browser panel when you log in, also for other computers over HTTPS (ls6t panel --web --network; opened there with a one-time link: ask Claude for panel access). Includes the local panel. Port 8643 must be allowed once in the Windows firewall by an administrator (the command is in the install log and INSTALL.md). Off by default; /NETPANEL for silent installs."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "For every account: any new PowerShell window (and an SSH login) runs ls6t, ls6t-mcp and ls6t-typelib."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu for every account: ls6t session, ls6t panel, the ls6t status panel, ls6t PowerShell, the LabSpec scripts folder, the guides; for Administrators only: ls6t admin, Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "One inbound rule, '${FWRULE}', TCP ${SESSION_PORT} on domain and private networks: users' chats reach their session there. Removed by the uninstaller."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecSim} "Also adds 'ls6t-sim' to the apps ticked: the same tools on the built-in simulator (results in $PROFILE\ls6t_sim_runs)."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -387,7 +444,7 @@ SectionEnd
 
 ; ticks the apps found on this PC (the same checks as labspec_translator.clients.detect). From the command line
 ; (/S installs), /CLAUDE /CODEX /GEMINI /CURSOR /CLAUDECODE /COPILOT /WINDSURF /LMSTUDIO /BIONIC /SIM choose instead, and /NOAPPS connects none.
-; /WEBPANEL: the browser panel at login (a Startup-folder shortcut); /NETPANEL: the same, also for other computers.
+; /ADMINS=DOMAIN\a;DOMAIN\b: more admins (the installing account always is one).
 !macro TickIf sec
   ${If} $R9 == "1"
     !insertmacro SelectSection ${sec}
@@ -415,7 +472,14 @@ Function .onInit
     MessageBox MB_OK|MB_ICONSTOP "ls6t needs 64-bit Windows (10 or 11)." /SD IDOK
     Abort
   ${EndIf}
+  SetShellVarContext all          ; the Start menu and ProgramData ($APPDATA) of every account
+  SetRegView 64
   ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/ADMINS=" $AdminsList
+  ${If} ${Errors}
+    StrCpy $AdminsList ""
+  ${EndIf}
   StrCpy $R1 "0"
   ClearErrors
   ${GetOptions} $R0 "/CLAUDE" $R2
@@ -480,25 +544,6 @@ Function .onInit
   ${GetOptions} $R0 "/SIM" $R2
   ${IfNot} ${Errors}
     !insertmacro SelectSection ${SecSim}
-  ${EndIf}
-  ; the browser panel at login: /WEBPANEL; an update with the window ticks it again when it was there
-  ClearErrors
-  ${GetOptions} $R0 "/WEBPANEL" $R2
-  ${IfNot} ${Errors}
-    !insertmacro SelectSection ${SecWebPanel}
-  ${ElseIfNot} ${Silent}
-    ${If} ${FileExists} "$SMSTARTUP\ls6t browser panel.lnk"
-      !insertmacro SelectSection ${SecWebPanel}
-    ${EndIf}
-  ${EndIf}
-  ClearErrors
-  ${GetOptions} $R0 "/NETPANEL" $R2
-  ${IfNot} ${Errors}
-    !insertmacro SelectSection ${SecNetPanel}
-  ${ElseIfNot} ${Silent}
-    ${If} ${FileExists} "$SMSTARTUP\ls6t panel (network).lnk"
-      !insertmacro SelectSection ${SecNetPanel}
-    ${EndIf}
   ${EndIf}
   ${If} $R1 == "1"
     Return
@@ -585,14 +630,21 @@ FunctionEnd
 
 ; ------------------------------------------------------------------------------------------------ uninstall
 
+Function un.onInit
+  SetShellVarContext all
+  SetRegView 64
+FunctionEnd
+
 Section "Uninstall"
-  !insertmacro EndLs6t
+  ${EndLs6t}
   !insertmacro WaitUnlocked
   ${If} ${FileExists} "${PY}"
-    DetailPrint "Removing the PATH entry and the ls6t entries of the LLM apps"
-    nsExec::ExecToLog '"${PY}" -m labspec_translator.winsetup uninstall'
+    DetailPrint "Removing the PATH entries and this account's ls6t entries of the LLM apps"
+    nsExec::ExecToLog '"${PY}" -m labspec_translator.winsetup uninstall --machine'
     Pop $0
   ${EndIf}
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${FWRULE}"'
+  Pop $0
   RMDir /r "$SMPROGRAMS\ls6t"
   Delete "$SMSTARTUP\ls6t browser panel.lnk"
   Delete "$SMSTARTUP\ls6t panel (network).lnk"
@@ -603,7 +655,7 @@ Section "Uninstall"
   Delete "$INSTDIR\install.log"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
-  DeleteRegKey HKCU "${UNINSTKEY}"
-  DeleteRegKey HKCU "Software\ls6t"
-  DetailPrint "Kept: $PROFILE\ls6t (profile, bridge folder, LabSpec scripts) and the results folders."
+  DeleteRegKey HKLM "${UNINSTKEY}"
+  DeleteRegKey HKLM "Software\ls6t"
+  DetailPrint "Kept: the facility folder $APPDATA\ls6t (profile, learned data, LabSpec scripts, policy, usage) and every account's results."
 SectionEnd

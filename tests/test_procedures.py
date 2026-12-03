@@ -4822,9 +4822,51 @@ def test_eta_counts_the_spectra_not_the_setup():
     # 5 min of set-up and the operator, then 2 spectra 15 s apart (point 2 starts now)
     eta = RC._eta(now - 300, 2, 10, study, prof, first_start=now - 30)
     assert eta == pytest.approx(30 / 2 * 8 / 60, abs=0.02), eta          # 2 min, not 20
-    assert RC._eta(now - 300, 2, 10, study, prof) == pytest.approx(300 / 2 * 8 / 60, abs=0.05)   # the old way
+    # without the first spectrum's start: the planned pace (the interval), never the time since the study began
+    assert RC._eta(now - 300, 2, 10, study, prof) == pytest.approx(15 * 8 / 60, abs=0.02)
     est = plan.estimate(study, prof)
     first = RC._eta(now, 0, 10, study, prof)
     s_ = est["seconds"]
     assert first == pytest.approx((s_["acquisitions"] + s_["series_waits"]) / 60, abs=0.02), (first, s_)
     assert first < est["minutes"] and RC._eta(now, 10, 10, study, prof) == 0.0
+    # one spectrum done (its start only 3 s ago): not less than the interval per spectrum left
+    one = RC._eta(now - 300, 1, 10, study, prof, first_start=now - 3)
+    assert one == pytest.approx(15 * 9 / 60, abs=0.02), one
+    # before the first spectrum: the set-up stage holds the set-up, the settle and the spectra; the go-ahead the
+    # settle and the spectra; the settle what is left of it and the spectra
+    p_ = RC.eta_parts(study, prof)
+    assert p_["per_spectrum_s"] == 15 and p_["spectra_s"] > 0
+    su, ga = RC.eta_stage("setup", study, prof), RC.eta_stage("go-ahead", study, prof)
+    assert su == pytest.approx((p_["setup_s"] + p_["settle_s"] + p_["spectra_s"]) / 60, abs=0.02)
+    assert ga == pytest.approx((p_["settle_s"] + p_["spectra_s"]) / 60, abs=0.02) and su >= ga >= first
+    assert RC.eta_stage("settling", study, prof, 40.0) == pytest.approx((40 + p_["spectra_s"]) / 60, abs=0.02)
+
+
+def test_eta_through_a_series_run():
+    """The ETA a running series writes at each stage, read from its progress file: at the set-up the whole plan, at
+    the settle the settle and the spectra, then the spectra's own pace (simulator, a 4-spectrum series)."""
+    from labspec_translator import runner_core as RC
+    seen = []
+    orig = RC._progress
+
+    def spy(sd, **kw):
+        orig(sd, **kw)
+        if kw.get("eta_min") is not None:
+            seen.append((kw.get("stage"), kw.get("point"), kw["eta_min"]))
+    import labspec_translator.studies as ST
+    old_rc, old_st = RC._progress, ST._progress
+    RC._progress = ST._progress = spy
+    try:
+        st = {"kind": "series", "sample": {"name": "Si"}, "setup": dict(SETUP),
+              "acquire": {"center_cm1": 520.7, "exposure_s": 1},
+              "series": {"count": 4, "interval_s": 2}}
+        run_inline({"s": st})
+    finally:
+        RC._progress, ST._progress = old_rc, old_st
+    stages = [s for s, _, _ in seen]
+    assert stages[0] == "setup" and "measuring" in stages, seen
+    meas = [(pt, e) for s, pt, e in seen if s == "measuring"]
+    # never more than the spectra left at the interval, plus a little
+    for pt, e in meas:
+        assert e <= (4 - pt) * 2 / 60 + 0.2, (pt, e, seen)
+    assert seen[0][2] >= max(e for _, e in meas), seen
