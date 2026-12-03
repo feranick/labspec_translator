@@ -80,10 +80,26 @@ the touched paths at the instrument.
 Steps 1-4 done: policy and admin page (.12.02), sessions (.12.02), the client (.mcpb and ls6t-client.js, .12.03.6), the
 per-machine installer (.12.03.10). Step 5: TESTING's U0-U7 at the Raman with a second account and a second computer.
 
-## Next (the audit of 2026-12-03)
+## Next (agreed with Nicola, 2026-12-03)
 
-Done in .12.03.13 and .12.03.14: every finding except the big-function split, which stays with "Deferred: core
-refactors" above (`analysis.py` and `api.py` have grown past `runner_core.py`): after the U tests, one module at a time.
+The audit of 2026-12-03: every finding is done in .12.03.13 and .12.03.14 except the big-function split, planned below.
+The 637.75 nm laser is multimode for now: steps 1 and 2 wait until it is stable in single mode.
+
+1. **With the laser in single mode** (before the split: these tests run straight through `analysis.py`):
+   - recalibrate first: LabSpec restarted twice on 3 Dec after the last calibration (2 Dec 22:35);
+   - T9.58: the calibration series for the drift model (pairs at about 0, 0, 1, 3 and 16 h);
+   - T9.61: the steady path (3 healthy checks over 10 min) and the calibration after it with no spectrometer move;
+   - seed the counts baseline at 659.66 nm from a healthy check (`ls6t references baseline set 637.75 --from <time>`);
+   - the drift pair's `noise_floor_from: "SE"` check (T9.59).
+2. **The split** (behaviour-preserving; one module per release):
+   - a baseline first: the full test suite, the benchmarks, and `reanalyse` of 15-20 representative recorded runs from the
+     PC (calibrations, series, the hop and multimode cases, laser checks), their results kept;
+   - `analysis.py` into laser health and drift pairs, calibration evaluation, and spectrum analysis; then `api.py`; then
+     `studies.run_study` if still worth it; the old import names kept so nothing outside changes;
+   - after each: the tests, the benchmarks, and the same re-analyses, compared field by field; tag only when identical.
+   - Not in the middle of the T9.58 series.
+3. **U0-U7** (TESTING "U."), whenever a second Windows account and a second computer are available: independent of the
+   laser and of the split (they exercise sessions, the policy, the installer and the clients).
 
 ## Open questions (Nicola to decide)
 
