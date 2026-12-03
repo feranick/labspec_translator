@@ -87,7 +87,7 @@ function load(name) {
 
 function save(name, data) {
   const p = path.join(dataDir(), name);
-  const tmp = p + '.tmp';
+  const tmp = `${p}.${process.pid}.tmp`;          // the Python client may share this folder
   fs.writeFileSync(tmp, JSON.stringify(data, null, 1), { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmp, p);
 }
@@ -149,6 +149,14 @@ function split(address) {
     throw new Unreachable(`${address}: not an address; give the first part of the line, e.g. raman-pc.mit.edu:8643`);
   }
   return [host, port];
+}
+
+function pinKey(address) {
+  // host:port, lower case, whatever scheme or path was typed (audit, 3 Dec)
+  try {
+    const [h, p] = split(address);
+    return `${h.toLowerCase()}:${p}`;
+  } catch (e) { return String(address || '').trim().toLowerCase(); }
 }
 
 class Unreachable extends Error {
@@ -221,7 +229,7 @@ class Client {
       if (e instanceof Mismatch) sent = false;
       else return { ok: false, error: e.message };
     }
-    const pinned = this.pins[String(address).toLowerCase()];
+    const pinned = this.pins[pinKey(address)] || this.pins[String(address).toLowerCase()];
     return {
       ok: !sent, address, fingerprint: fmtFp(fp),
       compare: 'the same 16 digits as the third part of the line in the session window',
@@ -236,7 +244,7 @@ class Client {
     const { sock, fp } = await connect(address);
     const [host, port] = split(address);
     const key = String(address).toLowerCase();
-    const pinned = this.pins[key];
+    const pinned = this.pins[pinKey(address)] || this.pins[key];
     if (expectFp !== null) {
       if (hex(expectFp).length < 16 || !fp.startsWith(hex(expectFp))) {
         sock.destroy();
@@ -277,7 +285,8 @@ class Client {
       parsed = { error: { message: raw.slice(0, 300).toString('utf8') } };
     }
     if (expectFp !== null && status === 200) {
-      this.pins[key] = fp;
+      delete this.pins[key];
+      this.pins[pinKey(address)] = fp;
       save('pins.json', this.pins);
     }
     return [status, parsed];
@@ -457,4 +466,4 @@ if (require.main === module) {
   main(process.argv.slice(2)).then((rc) => { if (rc !== null) process.exitCode = rc; });
 }
 
-module.exports = { Client, split, hex, fmtFp, refusal, knownTools, VERSION, CONNECT_S };
+module.exports = { Client, split, pinKey, hex, fmtFp, refusal, knownTools, VERSION, CONNECT_S };

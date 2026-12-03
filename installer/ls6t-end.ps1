@@ -8,7 +8,7 @@
 #                [-RunnerWaitS 30] [-SessionWaitS 15]
 #
 # 0. A facility session (FacilityDir\session.json, any account's: the per-machine installer runs elevated) is asked to
-#    end the way the admin page ends it ('end_requested' in that file): it revokes its token and records its end in
+#    end the way the admin page ends it (session_end.json; 'end_requested' in session.json too, for older sessions): it revokes its token and records its end in
 #    the usage log (the brief's U7: a reinstall over running sessions ends them cleanly). Its request is not stopped by
 #    that; step 1 stops it.
 # 1. A request still running is stopped the way the operator's STOP / `ls6t cancel` does: its request folder gets a
@@ -65,11 +65,16 @@ $sess = Read-Json $sessFile
 if ($sess -and $sess.pid -and (Get-Process -Id ([int]$sess.pid) -ErrorAction SilentlyContinue)) {
     Say "ending the session of $($sess.user) (pid $($sess.pid)) as the admin page does: its end is recorded in the usage log"
     try {
-        $sess | Add-Member -NotePropertyName end_requested -NotePropertyValue ([pscustomobject]@{
-            by = '(the ls6t installer, for an update)'; time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds(); stop_request = $false
-        }) -Force
-        $tmp = "$sessFile.tmp"
+        # session_end.json, a file of its own (2026.12.03.13; session.json is rewritten by the session itself), and
+        # end_requested in session.json for a session of an older version
+        $req = [pscustomobject]@{ by = '(the ls6t installer, for an update)'; time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds();
+                                   stop_request = $false; pid = [int]$sess.pid }
+        $endFile = Join-Path $FacilityDir 'session_end.json'
         # UTF-8 without a BOM (Windows PowerShell's -Encoding UTF8 writes one, which Python's JSON reader refuses)
+        [IO.File]::WriteAllText("$endFile.tmp", ($req | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))
+        Move-Item -LiteralPath "$endFile.tmp" -Destination $endFile -Force
+        $sess | Add-Member -NotePropertyName end_requested -NotePropertyValue $req -Force
+        $tmp = "$sessFile.tmp"
         [IO.File]::WriteAllText($tmp, ($sess | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding $false))
         Move-Item -LiteralPath $tmp -Destination $sessFile -Force
         $t0 = Get-Date

@@ -80,6 +80,15 @@ the touched paths at the instrument.
 Steps 1-4 done: policy and admin page (.12.02), sessions (.12.02), the client (.mcpb and ls6t-client.js, .12.03.6), the
 per-machine installer (.12.03.10). Step 5: TESTING's U0-U7 at the Raman with a second account and a second computer.
 
+## Next (the audit of 2026-12-03, after its first fixes in .12.03.13)
+
+- One small shared HTTP helper for webpanel, netpanel and adminpanel (security headers, Host/Origin/header checks, a bounded
+  JSON body reader): the three have drifted once already.
+- Fewer repeated reads: `api.tool_status` calls `facility.access()` (the policy from disk) up to three times; the panel's
+  state reads the profile and studies every second.
+- Narrow the silent `except Exception: pass` blocks that hide real faults (sessions' lock check, bridge.py, panel.question).
+- The big-function split ("Deferred: core refactors" above; `analysis.py` and `api.py` have grown past `runner_core.py`).
+
 ## Open questions (Nicola to decide)
 
 - **Ending a session while its measurement runs**: decided 2026-12-03 (Nicola): the measurement is not stopped when

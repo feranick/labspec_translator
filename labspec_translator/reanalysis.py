@@ -140,6 +140,47 @@ def _correction_as_used(used: dict | None, zero: dict | None = None):
         xcal.get = orig
 
 
+ISOLATED_TIMEOUT_S = 900.0
+
+
+def reanalyse_isolated(folder: Path, study: str | None = None, correction: str = "as used",
+                       tolerance_cm1: float | None = None, timeout_s: float = ISOLATED_TIMEOUT_S) -> dict:
+    """reanalyse() in a process of its own (audit of 2026-12-03): it swaps module functions for the run's
+    (the sandboxed home, the corrections as used, the age at the run) while it works, which must not be seen by the
+    other threads of a long-lived server (the session's panel polls the folders every second; two re-analyses at
+    once would undo each other's swaps). The child prints its result as one JSON line."""
+    import json
+    import os
+    import subprocess
+    import sys
+    py = Path(sys.executable)
+    if py.name.lower() == "pythonw.exe" and py.with_name("python.exe").exists():
+        py = py.with_name("python.exe")             # a session runs under pythonw: the child needs a stdout
+    args = json.dumps([str(folder), study, correction, tolerance_cm1])
+    code = ("import json, sys; from labspec_translator import reanalysis as R; a = json.loads(sys.argv[1]); "
+            "r = R.reanalyse(R.Path(a[0]), a[1], a[2], a[3]); "
+            "sys.stdout.write('\\n@@LS6T@@' + json.dumps(r, default=str) + '\\n')")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([p_ for p_ in sys.path if p_] +
+                                        ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
+    kw = {"creationflags": 0x08000000} if os.name == "nt" else {}       # CREATE_NO_WINDOW
+    try:
+        p = subprocess.run([str(py), "-c", code, args], capture_output=True, text=True, timeout=timeout_s, env=env,
+                           **kw)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"the re-analysis took more than {timeout_s / 60:.0f} min and was stopped"}
+    except OSError as exc:
+        return {"ok": False, "error": f"the re-analysis could not start ({exc})"}
+    out = (p.stdout or "").rsplit("@@LS6T@@", 1)
+    if len(out) == 2:
+        try:
+            return json.loads(out[1])
+        except ValueError:
+            pass
+    tail = ((p.stderr or "").strip().splitlines() or ["no output"])[-1]
+    return {"ok": False, "error": f"the re-analysis failed (exit code {p.returncode}): {tail[:500]}"}
+
+
 def reanalyse(folder: Path, study: str | None = None, correction: str = "as used",
               tolerance_cm1: float | None = None) -> dict:
     from . import profile as P

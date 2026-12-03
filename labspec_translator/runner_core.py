@@ -2267,9 +2267,9 @@ def note_grating_set(asked, got, by: str) -> None:
     try:
         p = config.home() / "last_grating_set.json"
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(
-            {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "asked": asked, "got": got, "by": by, "landed": False}),
-            encoding="utf-8")
+        # atomic: other ls6t processes read it (audit, 3 Dec)
+        write_json(p, {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "asked": asked, "got": got, "by": by,
+                       "landed": False})
     except OSError:
         pass
 
@@ -2291,7 +2291,7 @@ def note_landed() -> None:
         d = json.loads(p.read_text(encoding="utf-8"))
         if d.get("landed") is False:
             d.update(landed=True, landed_time=time.strftime("%Y-%m-%dT%H:%M:%S"))
-            p.write_text(json.dumps(d), encoding="utf-8")
+            write_json(p, d)
     except (OSError, ValueError):
         pass
 

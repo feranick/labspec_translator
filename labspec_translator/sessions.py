@@ -76,6 +76,19 @@ def session_path() -> Path:
     return (config.facility_dir() or config.home()) / "session.json"
 
 
+def end_request_path() -> Path:
+    """Where the admin page and the installer ask the running session to end: a file of its own, written only by
+    them, read and removed only by the session (audit of 2026-12-03: an `end_requested` written into session.json
+    could be lost when the session rewrote that file between its own read and write)."""
+    return session_path().with_name("session_end.json")
+
+
+def request_end(by: str, stop_request: bool = False, pid: int | None = None) -> None:
+    """Asks the session (its pid, when known) to end; it sees it within a second or two."""
+    write_json(end_request_path(), {"by": by, "time": time.time(), "stop_request": bool(stop_request),
+                                    **({"pid": int(pid)} if pid else {})})
+
+
 def _iso(t: float | None) -> str | None:
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t)) if t else None
 
@@ -363,6 +376,12 @@ class Session:
                 raise Refused(msg) from exc
             threading.Thread(target=self.server.serve_forever, daemon=True).start()
         FA.SESSION = self
+        try:
+            er = read_json(end_request_path())
+            if not isinstance(er, dict) or er.get("pid") != os.getpid():
+                end_request_path().unlink(missing_ok=True)   # left from an earlier session: not for this one
+        except OSError:
+            pass
         self._write()
 
     # -- the line and the code
@@ -409,16 +428,21 @@ class Session:
             if time.time() > c["expires"]:
                 return {"ok": False, "error": "the code has expired (5 minutes): press New code in the session "
                                               "window and give me the new line"}
+            wrong = None
             if not hmac.compare_digest(_sha(norm), c["sha"]):
                 c["wrong"] += 1
-                time.sleep(0.5)
-                return {"ok": False, "error": f"wrong code ({MAX_WRONG - c['wrong']} tries left for it): check the "
-                                              "line in the session window"}
-            c["used"] = True
-            tok = secrets.token_urlsafe(32)
-            self._token_hash = _sha(tok)            # a new pairing replaces the previous chat's token
-            self.paired_at = time.time()
-            self.events.append(("paired", self.paired_at))
+                wrong = {"ok": False, "error": f"wrong code ({MAX_WRONG - c['wrong']} tries left for it): check the "
+                                               "line in the session window"}
+            else:
+                c["used"] = True
+                tok = secrets.token_urlsafe(32)
+                self._token_hash = _sha(tok)            # a new pairing replaces the previous chat's token
+                self.paired_at = time.time()
+                self.events.append(("paired", self.paired_at))
+        if wrong is not None:
+            # the pause against guessing, outside the lock: token checks and New code go on meanwhile (audit, 3 Dec)
+            time.sleep(0.5)
+            return wrong
         self._write()
         return {"ok": True, "token": tok, "user": self.user, "account_name": self.display, "mode": self.mode,
                 "expires": _iso(self.expires), "unsupervised": self.unsupervised,
@@ -436,8 +460,17 @@ class Session:
         if self.ended:
             return self.ended
         now = time.time() if now is None else now
-        s = read_json(session_path()) or {}
-        er = s.get("end_requested") if isinstance(s, dict) else None
+        er = read_json(end_request_path())
+        if isinstance(er, dict) and er.get("pid") not in (None, os.getpid()):
+            er = None                                   # meant for another (an older) session
+        if isinstance(er, dict):
+            try:
+                end_request_path().unlink()
+            except OSError:
+                pass
+        else:
+            s = read_json(session_path()) or {}         # an older admin page or installer wrote it here
+            er = s.get("end_requested") if isinstance(s, dict) else None
         if er:
             self.end(f"ended by the admin {er.get('by', '')}".strip(), stop_request=bool(er.get("stop_request")))
             return self.ended
@@ -450,7 +483,7 @@ class Session:
             self._was_running = None
         if now > self.expires and running is None and (self.grace_until is None or now > self.grace_until):
             self.end("the longest session for this account ended")
-        elif int(now) % 10 == 0:
+        elif now - getattr(self, "_last_write", 0.0) >= 10.0:
             self._write()
         return self.ended
 
@@ -512,8 +545,9 @@ class Session:
             cur = read_json(session_path())
             d = self.info()
             if isinstance(cur, dict) and cur.get("pid") == os.getpid() and cur.get("end_requested"):
-                d["end_requested"] = cur["end_requested"]
+                d["end_requested"] = cur["end_requested"]       # an older admin page's way, kept
             write_json(session_path(), d)
+            self._last_write = time.time()
         except OSError:
             pass
 
@@ -531,9 +565,14 @@ class Session:
             return 400, {}, _rpc_err(None, -32700, "parse error")
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or "method" not in msg:
             return 400, {}, _rpc_err(None, -32600, "one JSON-RPC 2.0 request per POST")
-        mid, method, params = msg.get("id"), msg["method"], msg.get("params") or {}
+        mid, method, params = msg.get("id"), msg["method"], msg.get("params")
+        params = {} if params is None else params
         if "id" not in msg:                                     # a notification
             return 202, {}, b""
+        if not isinstance(method, str) or not isinstance(params, dict):
+            # the network can reach /mcp before any token: a malformed call gets an answer, not a dropped connection
+            # (audit, 3 Dec)
+            return 200, {}, _rpc_err(mid, -32602, "params: a JSON object")
         auth = str(h.get("authorization") or "")
         tok = auth[7:].strip() if auth.lower().startswith("bearer ") else None
         if tok is not None and not self.token_ok(tok):
@@ -553,7 +592,10 @@ class Session:
             return 200, {}, _rpc_ok(mid, {"tools": tool_list()})
         if method != "tools/call":
             return 200, {}, _rpc_err(mid, -32601, f"method {method!r} not found")
-        name, args = params.get("name"), params.get("arguments") or {}
+        name, args = params.get("name"), params.get("arguments")
+        args = {} if args is None else args
+        if not isinstance(name, str) or not isinstance(args, dict):
+            return 200, {}, _rpc_err(mid, -32602, "tools/call: name (a string) and arguments (a JSON object)")
         if name not in TOOLS:
             return 200, {}, _rpc_err(mid, -32602, f"unknown tool {name!r}")
         if name not in OPEN and tok is None:

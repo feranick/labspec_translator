@@ -30,15 +30,19 @@ def _fake_request(waiting: dict | None = None) -> Path:
     return f
 
 
-def _http(srv, method, path, body=None, host=None, origin=None):
+def _http(srv, method, path, body=None, host=None, origin=None, xh=True, raw_body=None, length=None):
     c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
     h = {"Host": host or f"127.0.0.1:{srv.port}"}
+    if xh and method == "POST":
+        h["X-Ls6t"] = "1"                       # what the page sends
     if origin:
         h["Origin"] = origin
-    data = None
+    data = raw_body
     if body is not None:
         data = json.dumps(body).encode()
         h["Content-Type"] = "application/json"
+    if length is not None:
+        h["Content-Length"] = str(length)
     c.request(method, path, body=data, headers=h)
     r = c.getresponse()
     raw = r.read()
@@ -82,6 +86,10 @@ def test_key_and_host_refused(server):
     assert _http(server, "GET", f"/{k}/state", host=f"evil.example:{server.port}")[0] == 403
     assert _http(server, "GET", f"/{k}/state", host="127.0.0.1:1")[0] == 403
     assert _http(server, "POST", f"/{k}/stop", {}, origin="http://evil.example")[0] == 403
+    # audit, 3 Dec: without the page's header; a body that is not an object; a negative length
+    assert _http(server, "POST", f"/{k}/stop", {}, xh=False)[0] == 403
+    assert _http(server, "POST", f"/{k}/answer", [])[0] == 400
+    assert _http(server, "POST", f"/{k}/answer", raw_body=b"{}", length=-1)[0] == 400
     assert server.key != WP.PanelServer(PN.LocalSource(interval=60), 0).key        # a new key at each start
 
 
@@ -214,3 +222,24 @@ def test_the_panel_shows_the_held_shutter_while_labspec_is_busy(tmp_path, monkey
     ins = PN.state()["instrument"]
     assert ins["laser_nm"] == 637.75 and ins["grating"] == 1200 and ins["filter"] == "1%", ins
     assert ins["laser_shutter_label"] == f"held open by {req.name}" and "running request" in ins["from"], ins
+
+
+def test_a_chatty_ssh_does_not_block_the_remote_panel():
+    """Audit, 3 Dec: the SSH child's stderr was read only after its stdout ended; a long session writing to stderr
+    would fill the pipe and block it. It is drained as it comes: a feed that writes 400 kB to stderr first still
+    delivers its state."""
+    import sys
+    import time
+    from labspec_translator import panel as PN
+    code = ("import sys, json, time\n"
+            "sys.stderr.write('x' * 400000 + '\\n'); sys.stderr.flush()\n"
+            "print(json.dumps({'state': {'time': 1, 'instrument': {}}}), flush=True)\n"
+            "time.sleep(30)\n")
+    src = PN.RemoteSource("test", argv=[sys.executable, "-c", code], retry_s=60)
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 15 and not (src.get().get("connection") or {}).get("ok"):
+            time.sleep(0.1)
+        assert (src.get().get("connection") or {}).get("ok"), src.get()
+    finally:
+        src.close()

@@ -209,9 +209,18 @@ class _Handler(BaseHTTPRequestHandler):
         r = self._route()
         if r is None:
             return
+        if self.headers.get("X-Ls6t") != "1":
+            # the page sends it; a form on another site cannot (as the network panel and the admin page; audit, 3 Dec)
+            self._json(403, {"error": "forbidden"})
+            return
         try:
-            n = min(int(self.headers.get("Content-Length") or 0), 65536)
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0:
+                raise ValueError("negative Content-Length")
+            n = min(n, 65536)
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            if not isinstance(body, dict):
+                raise ValueError("not an object")
         except (ValueError, OSError):
             self._json(400, {"ok": False, "error": "a JSON body"})
             return

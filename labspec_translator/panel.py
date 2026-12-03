@@ -275,6 +275,7 @@ class RemoteSource:
         self._proc = None
         self._lk = threading.Lock()
         self._replies: dict = {}
+        self._late: set = set()                     # ids whose waiter gave up: their replies are dropped
         self._cv = threading.Condition()
         self._n = 0
         self._stop = threading.Event()
@@ -288,6 +289,15 @@ class RemoteSource:
                                      stderr=subprocess.PIPE, text=True, bufsize=1)
                 with self._lk:
                     self._proc = p
+                # ssh's stderr read as it comes, its last lines kept: a full pipe would block ssh (audit, 3 Dec)
+                err: list = []
+
+                def drain(f=p.stderr, keep=err):
+                    for ln in f:
+                        keep.append(ln)
+                        del keep[:-20]
+                dt = threading.Thread(target=drain, daemon=True)
+                dt.start()
                 for line in p.stdout:
                     try:
                         msg = json.loads(line)
@@ -299,10 +309,14 @@ class RemoteSource:
                                                                                             time.localtime(t0))})
                     elif "reply" in msg:
                         with self._cv:
-                            self._replies[msg.get("id")] = msg["reply"]
+                            if msg.get("id") in self._late:
+                                self._late.discard(msg.get("id"))
+                            else:
+                                self._replies[msg.get("id")] = msg["reply"]
                             self._cv.notify_all()
-                err = (p.stderr.read() or "").strip().splitlines()
                 p.wait(timeout=5)
+                dt.join(timeout=2)
+                err = [ln.strip() for ln in err if ln.strip()]
                 why = (err[-1] if err else f"the connection ended (exit {p.returncode})")
             except Exception as exc:  # noqa: BLE001
                 why = f"{type(exc).__name__}: {exc}"
@@ -322,8 +336,9 @@ class RemoteSource:
             p = self._proc
         if p is None or p.poll() is not None:
             return {"ok": False, "error": f"not connected to {self.target}: nothing was sent"}
-        self._n += 1
-        cid = f"{time.time():.3f}-{self._n}"
+        with self._lk:
+            self._n += 1
+            cid = f"{time.time():.3f}-{self._n}"
         try:
             with self._lk:
                 p.stdin.write(json.dumps(dict(cmd, id=cid)) + "\n")
@@ -335,6 +350,7 @@ class RemoteSource:
             while cid not in self._replies:
                 left = end - time.time()
                 if left <= 0:
+                    self._late.add(cid)            # its reply, if it comes, is dropped (no orphans kept)
                     return {"ok": False, "error": f"no reply from {self.target} within {timeout_s:g} s: it may or may "
                                                   "not have been done: look at the state"}
                 self._cv.wait(left)

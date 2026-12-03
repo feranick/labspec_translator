@@ -86,8 +86,8 @@ def test_the_extension_pairs_and_forwards(sess, tmp_path):  # noqa: F811
         r = x.call("pair", {"address": host, "code": code, "fingerprint": wrong})
         assert not r["ok"] and "NOT sent" in r["error"] and sess.code_left_s() > 0        # the code still unused
         assert not (cdir / "session.json").exists()
-        r = x.call("pair", {"address": host, "code": code.lower(), "fingerprint": fp})
-        assert r["ok"] and r["user"] == ME and "token" not in r and r["paired_with"] == host, r
+        r = x.call("pair", {"address": f"https://{host}/", "code": code.lower(), "fingerprint": fp})
+        assert r["ok"] and r["user"] == ME and "token" not in r and r["paired_with"] == f"https://{host}/", r
         assert any(n.get("method") == "notifications/tools/list_changed" for n in x.notes)
         names = x.tools()
         assert names[0] == "pair" and "run_studies" in names and names.count("pair") == 1
@@ -95,7 +95,9 @@ def test_the_extension_pairs_and_forwards(sess, tmp_path):  # noqa: F811
         r = x.call("jobs")
         assert not r["_isError"] and "requests" in r, r
         st = json.loads((cdir / "session.json").read_text())
-        assert st["address"] == host.lower() and st["token"] and st["user"] == ME
+        assert st["address"] == f"https://{host}/".lower() and st["token"] and st["user"] == ME
+        # the pin under host:port, whatever was typed (audit, 3 Dec)
+        assert list(json.loads((cdir / "pins.json").read_text())) == [host.lower()]
         pins = json.loads((cdir / "pins.json").read_text())
         assert pins[host.lower()] == sess.fingerprint.replace(":", "").upper()
         if os.name != "nt":

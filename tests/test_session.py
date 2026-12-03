@@ -454,3 +454,87 @@ def test_an_older_cached_tool_list_gains_the_new_tools(tmp_path, monkeypatch):
     (tmp_path / "client" / "tools.json").write_text(json.dumps([{"name": "study_format", "description": "old"}]))
     names = [t["name"] for t in CL.known_tools()]
     assert names[0] == "study_format" and "reanalyse" in names and names.count("study_format") == 1
+
+
+def test_the_admins_end_has_a_file_of_its_own(sess, monkeypatch):
+    """Audit, 3 Dec: `end_requested` written into session.json could be lost when the session rewrote that file
+    between its own read and write. The admin page (and the installer) write session_end.json, which only the session
+    reads and removes; a stale one for another session is ignored and cleared; the older way still works."""
+    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    assert AP.act({"op": "end_session", "stop_request": False})["ok"]
+    e = json.loads(SS.end_request_path().read_text())
+    assert e["pid"] == os.getpid() and e["by"] == ME
+    assert "end_requested" not in json.loads(SS.session_path().read_text())
+    sess._write()                                            # the session's own rewrite no longer drops it
+    assert sess.tick() and sess.ended.startswith(f"ended by the admin {ME}") and not SS.end_request_path().exists()
+
+
+def test_a_stale_end_request_is_not_for_a_new_session(fac):
+    SS.request_end("LAB\\admin", pid=999999)                  # left by an earlier session's end
+    s = SS.Session(port=0, link_host="127.0.0.1")
+    try:
+        assert not SS.end_request_path().exists() and s.tick() is None
+        SS.request_end("LAB\\admin", pid=999999)              # another session's: ignored
+        assert s.tick() is None
+        # the older way (an admin page or installer of an earlier version): end_requested in session.json
+        cur = json.loads(SS.session_path().read_text())
+        cur["end_requested"] = {"by": "(the ls6t installer, for an update)"}
+        SS.session_path().write_text(json.dumps(cur))
+        assert s.tick() == "ended by the admin (the ls6t installer, for an update)"
+    finally:
+        s.close()
+
+
+def test_malformed_calls_get_an_answer(sess):
+    """Audit, 3 Dec: /mcp is reachable before any token; params or arguments that are not objects got a dropped
+    connection (an AttributeError), not a JSON-RPC error."""
+    ctx = ssl.create_default_context(cafile=sess.server.tls["cert"])
+    for msg in ({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": []},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": "x"},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "pair", "arguments": []}},
+                {"jsonrpc": "2.0", "id": 4, "method": 5}):
+        c = http.client.HTTPSConnection("127.0.0.1", sess.port, context=ctx, timeout=10)
+        c.request("POST", "/mcp", body=json.dumps(msg).encode(),
+                  headers={"Host": f"127.0.0.1:{sess.port}", "Content-Type": "application/json"})
+        r = c.getresponse()
+        body = json.loads(r.read())
+        c.close()
+        assert r.status == 200 and body["error"]["code"] == -32602 and body["id"] == msg["id"], body
+    # a negative length is refused, not read until the connection closes
+    c = http.client.HTTPSConnection("127.0.0.1", sess.port, context=ctx, timeout=10)
+    c.putrequest("POST", "/mcp", skip_host=True)
+    for k, v in (("Host", f"127.0.0.1:{sess.port}"), ("Content-Type", "application/json"), ("Content-Length", "-1")):
+        c.putheader(k, v)
+    c.endheaders()
+    assert c.getresponse().status == 400
+    c.close()
+
+
+def test_a_wrong_code_does_not_hold_the_session(sess):
+    """Audit, 3 Dec: the half-second pause after a wrong code was taken while holding the session's lock: every
+    token check waited. It now waits outside it."""
+    import threading
+    bad = ("A" if sess.code[0] != "A" else "B") + sess.code[1:]
+    th = threading.Thread(target=sess.pair, args=(bad,))
+    th.start()
+    time.sleep(0.05)
+    t0 = time.time()
+    assert sess.token_ok("nope") is False and sess.code_left_s() > 0
+    assert time.time() - t0 < 0.2
+    th.join()
+
+
+def test_the_client_says_a_bad_address_and_pins_by_host_and_port(sess, tmp_path, monkeypatch):
+    """Audit, 3 Dec: an address with a port that is not a number raised a ValueError out of pair and check; the pins
+    were kept under the address as typed (https://pc:8643/ and pc:8643 twice)."""
+    from labspec_translator import client as CL
+    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
+    cl = CL.Client()
+    assert "not an address" in cl.pair("raman-pc:abc", "K7QM3XRA", "3AF9C046B2BF E618")["error"]
+    assert "not an address" in cl.check("raman-pc:abc")["error"]
+    host, code, fp = sess.line().split()
+    r = cl.pair(f"https://{host}/", code, fp)
+    assert r["ok"], r
+    pins = json.loads((tmp_path / "client" / "pins.json").read_text())
+    assert list(pins) == [host.lower()], pins
+    assert cl.check(host)["pinned_here"] is True

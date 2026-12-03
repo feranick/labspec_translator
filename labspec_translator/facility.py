@@ -523,6 +523,8 @@ def init(copy_from: Path | None = None) -> dict:
     if made:
         write_json(f / "facility.json", {"created": time.strftime("%Y-%m-%dT%H:%M:%S"), "by": current_user(),
                                           "copied_from": str(src), "version": POLICY_VERSION})
+    if made:
+        protect([f / "facility.json"])          # users read it (the installer sets it again with the folder)
     from . import profile as P
     pol_made = False
     if not policy_path().exists():

@@ -88,13 +88,18 @@ def _load(name: str) -> dict:
         return {}
 
 
-def _save(name: str, data: dict) -> None:
+_SAVE_LK = threading.Lock()
+
+
+def _save(name: str, data) -> None:
+    """Atomic, one writer at a time (the stdio server answers each request in a thread of its own; audit, 3 Dec)."""
     p = data_dir() / name
-    tmp = p.with_name(p.name + ".tmp")
-    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    os.replace(tmp, p)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    with _SAVE_LK:
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+        os.replace(tmp, p)
 
 
 SHIPPED_TOOLS = Path(__file__).with_name("client_tools.json")
@@ -146,18 +151,31 @@ def _hex(s: str) -> str:
 
 
 def _split(address: str) -> tuple[str, int]:
+    """(host, port) of an address as typed (a scheme or a path are dropped); not an address: Unreachable, said as
+    the Node client says it (audit, 3 Dec: a ValueError came out of pair and check)."""
     a = str(address or "").strip()
     for pre in ("https://", "http://"):
         if a.lower().startswith(pre):
             a = a[len(pre):]
     a = a.split("/", 1)[0]
+    h, port = a, "443"
     if a.startswith("["):
         h, _, rest = a[1:].partition("]")
-        return h, int(rest[1:]) if rest.startswith(":") else 443
-    if a.count(":") == 1:
-        h, p = a.split(":")
-        return h, int(p)
-    return a, 443
+        port = rest[1:] if rest.startswith(":") else "443"
+    elif a.count(":") == 1:
+        h, port = a.split(":")
+    if not h or not port.isdigit() or not 0 < int(port) < 65536:
+        raise Unreachable(f"{address}: not an address; give the first part of the line, e.g. raman-pc.mit.edu:8643")
+    return h, int(port)
+
+
+def _pin_key(address: str) -> str:
+    """The pins' key: host:port, lower case, whatever scheme or path was typed (audit, 3 Dec)."""
+    try:
+        h, p = _split(address)
+    except Unreachable:
+        return str(address or "").strip().lower()
+    return f"{h.lower()}:{p}"
 
 
 class Unreachable(Exception):
@@ -208,7 +226,7 @@ class Client:
             sent = False
         except Unreachable as exc:
             return {"ok": False, "error": str(exc)}
-        pinned = self.pins.get(address.lower())
+        pinned = self.pins.get(_pin_key(address)) or self.pins.get(address.lower())
         return {"ok": not sent, "address": address, "fingerprint": _fmt_fp(fp),
                 "compare": "the same 16 digits as the third part of the line in the session window",
                 "wrong_fingerprint_tried": _fmt_fp(wrong),
@@ -220,7 +238,7 @@ class Client:
         c, fp = self._connect(address)
         host, port = _split(address)
         try:
-            pinned = self.pins.get(address.lower())
+            pinned = self.pins.get(_pin_key(address)) or self.pins.get(address.lower())
             if expect_fp is not None:
                 if not fp.startswith(_hex(expect_fp)) or len(_hex(expect_fp)) < 16:
                     raise Mismatch(f"the certificate of {address} does not match the fingerprint digits "
@@ -242,8 +260,10 @@ class Client:
             except ValueError:
                 body = {"error": {"message": raw[:300].decode("utf-8", "replace")}}
             if expect_fp is not None and r.status == 200:
-                self.pins[address.lower()] = fp
-                _save("pins.json", self.pins)
+                with self._lk:
+                    self.pins.pop(address.lower(), None)
+                    self.pins[_pin_key(address)] = fp
+                    _save("pins.json", dict(self.pins))
             return r.status, body
         except (OSError, http.client.HTTPException) as exc:
             raise Unreachable(f"cannot reach the Raman PC at {address}: on campus or VPN? ({exc})") from exc
@@ -281,8 +301,9 @@ class Client:
         return list(LOCAL_TOOLS) + (remote or known_tools())
 
     def _drop(self):
-        self.state = {}
-        _save("session.json", self.state)
+        with self._lk:
+            self.state = {}
+            _save("session.json", {})
 
     def pair(self, address: str, code: str, fingerprint: str) -> dict:
         if len(_hex(fingerprint)) < 16:
@@ -297,8 +318,9 @@ class Client:
         except (KeyError, IndexError, TypeError, ValueError):
             return {"ok": False, "error": _refusal(address, st, body)}
         if out.get("ok") and out.get("token"):
-            self.state = {"address": address.lower(), "token": out.pop("token"), "user": out.get("user")}
-            _save("session.json", self.state)
+            with self._lk:
+                self.state = {"address": address.lower(), "token": out.pop("token"), "user": out.get("user")}
+                _save("session.json", dict(self.state))
             out["paired_with"] = address
         return out
 

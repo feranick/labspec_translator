@@ -6,8 +6,8 @@
 | LS6T_HOME | profile, bridge folder, instrument lock | ~/ls6t |
 | LS6T_ACCESS | "user": on a facility PC, this process is a user whatever its rights (only lowers them) | unset |
 | LS6T_FACILITY | the shared folder of a facility PC (user mode): it replaces LS6T_HOME once `ls6t admin init` made it; "" turns it off | Windows: %ProgramData%\ls6t |
-| LS6T_BRIDGE_DIR | the folder the LabSpec bridge script watches | $LS6T_HOME/bridge |
-| LS6T_PROFILE | the machine profile (a person edits its limits) | $LS6T_HOME/profile.json |
+| LS6T_BRIDGE_DIR | the folder the LabSpec bridge script watches (ignored on a facility PC) | $LS6T_HOME/bridge |
+| LS6T_PROFILE | the machine profile (a person edits its limits; ignored on a facility PC) | $LS6T_HOME/profile.json |
 | LS6T_MODE | labspec (the instrument) or sim (the built-in simulator) | labspec |
 | LS6T_CONFIRM | ask the operator before the first laser exposure: request, study or never | request |
 | LS6T_HEARTBEAT_S | the bridge counts as gone when its heartbeat is older than this | 20 |
@@ -57,12 +57,29 @@ def out_dir() -> Path:
     return _path("LS6T_OUT", Path.home() / "ls6t_runs")
 
 
+FACILITY_IGNORED = ("LS6T_HOME", "LS6T_BRIDGE_DIR", "LS6T_PROFILE")
+
+
 def bridge_dir() -> Path:
+    """The folder the bridge watches. On a facility PC always the facility folder's (LS6T_BRIDGE_DIR ignored, as
+    LS6T_HOME: an LLM app's entry, or an older per-user one, must not point one account's ls6t at another folder
+    than the bridge's; audit of 2026-12-03)."""
+    if facility_active():
+        return facility_dir() / "bridge"
     return _path("LS6T_BRIDGE_DIR", home() / "bridge")
 
 
 def profile_path() -> Path:
+    if facility_active():
+        return facility_dir() / "profile.json"
     return _path("LS6T_PROFILE", home() / "profile.json")
+
+
+def ignored_settings() -> list:
+    """The folder variables set in this process but ignored on a facility PC (said in `ls6t status`)."""
+    if not facility_active():
+        return []
+    return [v for v in FACILITY_IGNORED if os.environ.get(v, "").strip()]
 
 
 def mode() -> str:
@@ -140,4 +157,5 @@ def settings() -> dict:
     return {"LS6T_MODE": mode(), "LS6T_OUT": str(out_dir()), "LS6T_HOME": str(home()),
             "LS6T_BRIDGE_DIR": str(active_bridge_dir()), "LS6T_PROFILE": str(profile_path()),
             "LS6T_CONFIRM": confirm_policy(), "LS6T_HEARTBEAT_S": heartbeat_s(),
-            "LS6T_MAX_MINUTES": max_minutes_env(), "LS6T_FACILITY": str(facility_dir()) if facility_active() else None}
+            "LS6T_MAX_MINUTES": max_minutes_env(), "LS6T_FACILITY": str(facility_dir()) if facility_active() else None,
+            **({"ignored_on_this_facility_pc": ignored_settings()} if ignored_settings() else {})}

@@ -236,6 +236,7 @@ def test_the_installer_is_per_machine():
         on_init.rindex("SetShellVarContext all")
     end = (root / "installer" / "ls6t-end.ps1").read_text(encoding="utf-8")
     assert "[string]$FacilityDir" in end and "end_requested" in end and "UTF8Encoding $false" in end
+    assert "Join-Path $FacilityDir 'session_end.json'" in end and "pid = [int]$sess.pid" in end
     assert "(Join-Path $FacilityDir 'instrument.lock')" in end
     yml = (root / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
     assert "tools\\ci_session_check.py" in yml and (root / "tools" / "ci_session_check.py").exists()

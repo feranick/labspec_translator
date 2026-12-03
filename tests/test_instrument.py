@@ -1442,43 +1442,29 @@ def test_installer_ends_ls6t_processes_before_replacing_files():
     assert "ExecutablePath" in txt and "Stop-Process" in txt and "LabSpec" in txt
     for sec in ('Section "ls6t (required)" SecCore', 'Section "Uninstall"'):
         body = nsi.split(sec)[1].split("SectionEnd")[0]
-        assert body.index("!insertmacro EndLs6t") < body.index("!insertmacro WaitUnlocked"), sec
+        # per machine (2026.12.03.10): the macro takes the folder (${EndLs6t} = this install's)
+        assert body.index("${EndLs6t}") < body.index("!insertmacro WaitUnlocked"), sec
     assert 'File "/oname=$PLUGINSDIR\\ls6t-end.ps1" "ls6t-end.ps1"' in nsi and "nsExec::ExecToLog" in nsi
     wf = (root / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
     assert "time.sleep(600)" in wf and "was not ended by the installer" in wf
 
 
 def test_start_menu_has_the_status_panel_not_at_login():
-    """Nicola, 2026-12-01: a Start menu shortcut for `ls6t ui` (pythonw: no console), not started at login."""
+    """Nicola, 2026-12-01: a Start menu shortcut for `ls6t ui` (pythonw: no console), not started at login. Per
+    machine (2026.12.03.10): every account's Start menu; ls6t admin and Uninstall for Administrators only; nothing at
+    login (the network panel and a session share port 8643), and the Startup shortcuts of older installs removed."""
     from pathlib import Path as _P
     nsi = (_P(__file__).resolve().parents[1] / "installer" / "ls6t.nsi").read_text(encoding="utf-8")
-    menu = nsi.split('Section "Start menu shortcuts" SecMenu')[1].split("SectionEnd")[0]
+    menu = nsi.split('Section "Start menu for every account" SecMenu')[1].split("SectionEnd")[0]
     assert "ls6t status panel.lnk" in menu and "pythonw.exe" in menu and "labspec_translator.cli ui" in menu
     assert "ls6t session.lnk" in menu and "labspec_translator.cli session" in menu     # user-mode step 2
-    assert "CurrentVersion\\Run" not in nsi
-    # at login only the browser panel, and only when ticked (unticked by default; /WEBPANEL; removed on every update
-    # before it is re-added, and by the uninstaller) (Nicola, 2026-12-01)
-    assert 'Section /o "Start the browser panel when you log in" SecWebPanel' in nsi
-    web = nsi.split('SecWebPanel\n')[1].split("SectionEnd")[0] if 'SecWebPanel\n' in nsi else \
-        nsi.split('SecWebPanel\r\n')[1].split("SectionEnd")[0]
-    assert "$SMSTARTUP\\ls6t browser panel.lnk" in web and "panel --web" in web and "SW_SHOWMINIMIZED" in web
+    assert '!insertmacro AdminsOnly "$SMPROGRAMS\\ls6t\\ls6t admin.lnk"' in menu and "-Verb RunAs" in menu
+    assert "CurrentVersion\\Run" not in nsi and "SecWebPanel" not in nsi and "/WEBPANEL" not in nsi
     core = nsi.split('Section "ls6t (required)" SecCore')[1].split("SectionEnd")[0]
     unin = nsi.split('Section "Uninstall"')[1].split("SectionEnd")[0]
-    assert 'Delete "$SMSTARTUP\\ls6t browser panel.lnk"' in core and 'Delete "$SMSTARTUP\\ls6t browser panel.lnk"' in unin
-    assert '"/WEBPANEL"' in nsi and "ls6t browser panel.lnk" in menu
-    # created in its section, deleted in core and uninstall, found in .onInit; the network one's section also deletes
-    # the plain one (it includes the local panel)
-    assert nsi.count("$SMSTARTUP\\ls6t browser panel.lnk") == 5
-    assert nsi.count("$SMSTARTUP\\ls6t panel (network).lnk") == 4
-    assert nsi.count("$SMSTARTUP") == 9
-    # the browser panel for other computers (Nicola, 2026-12-01): Start menu, and at login only when ticked (/NETPANEL)
-    assert "ls6t panel (network).lnk" in menu and "panel --web --network" in menu
-    net = nsi.split('SecNetPanel\n')[1].split("SectionEnd")[0] if 'SecNetPanel\n' in nsi else \
-        nsi.split('SecNetPanel\r\n')[1].split("SectionEnd")[0]
-    assert 'Section /o "Start the browser panel, also for other computers, when you log in" SecNetPanel' in nsi
-    assert "$SMSTARTUP\\ls6t panel (network).lnk" in net and "panel --web --network" in net
-    assert "netsh advfirewall firewall add rule" in net and '"/NETPANEL"' in nsi
-    assert 'Delete "$SMSTARTUP\\ls6t panel (network).lnk"' in core and 'Delete "$SMSTARTUP\\ls6t panel (network).lnk"' in unin
+    for body in (core, unin):
+        assert 'Delete "$SMSTARTUP\\ls6t browser panel.lnk"' in body and \
+            'Delete "$SMSTARTUP\\ls6t panel (network).lnk"' in body
 
 
 def test_a_bridge_frozen_in_a_question_after_labspec_closed_is_not_alive(tmp_path):

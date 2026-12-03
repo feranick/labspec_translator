@@ -369,3 +369,60 @@ def test_the_per_machine_installers_facility_step(tmp_path, monkeypatch):
     monkeypatch.setattr(FA, "is_windows_admin", lambda: False)
     log = W.Log(None)
     assert not W.facility_setup([], log) and "needs a Windows Administrator" in log.warnings[0]
+
+
+def test_one_bridge_folder_for_every_account(fac, monkeypatch, tmp_path):
+    """Audit, 3 Dec: on a facility PC an LLM app's entry (or an older per-user one) setting LS6T_BRIDGE_DIR or
+    LS6T_PROFILE pointed that ls6t at another folder than the bridge's; and the bridge script, started by another
+    account with an old %USERPROFILE%\\ls6t, watched that account's folder. Both now use the facility folder."""
+    monkeypatch.setenv("LS6T_BRIDGE_DIR", str(tmp_path / "elsewhere" / "bridge"))
+    monkeypatch.setenv("LS6T_PROFILE", str(tmp_path / "elsewhere" / "profile.json"))
+    assert config.bridge_dir() == fac / "bridge" and config.profile_path() == fac / "profile.json"
+    s = config.settings()
+    assert set(s["ignored_on_this_facility_pc"]) >= {"LS6T_BRIDGE_DIR", "LS6T_PROFILE", "LS6T_HOME"}, s
+    vbs = api.compose_vbs(config.bridge_dir(), config.home())["ls6t_bridge.vbs"]
+    assert "Const LS6T_FACILITY_INSTALLED = True" in vbs
+    head = vbs[:vbs.index("On Error GoTo 0")]
+    # the facility test comes first; the per-account folder only in the ElseIf branch
+    assert head.index("If LS6T_FACILITY_INSTALLED Or") < head.index("ElseIf LCase(LS6T_ACCOUNT)")
+    assert '"\\facility.json"' in head and all(ord(ch) < 128 for ch in vbs)
+    # without a facility folder: as before
+    monkeypatch.setenv("LS6T_FACILITY", "")
+    assert config.bridge_dir() == tmp_path / "elsewhere" / "bridge" and "ignored_on_this_facility_pc" not in \
+        config.settings()
+    assert "Const LS6T_FACILITY_INSTALLED = False" in api.compose_vbs(tmp_path / "b", tmp_path / "h")["ls6t_bridge.vbs"]
+
+
+def test_the_usage_csv_name_has_only_dates(fac, monkeypatch):
+    """Audit, 3 Dec: the dates from the address went into Content-Disposition as given (a CR/LF could add headers)."""
+    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    srv = AP.AdminServer(AP.LocalAdmin(), 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        r, _ = _http(srv, "GET", f"/{srv.key}/usage.csv?since=2026-12-01%0d%0aX-Evil:%201&until=2026-12-02")
+        cd = r.getheader("Content-Disposition")
+        assert r.status == 200 and cd == 'attachment; filename="ls6t_usage_2026-12-01_to_2026-12-02.csv"', cd
+        assert r.getheader("X-Evil") is None
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_reanalyse_runs_in_a_process_of_its_own(monkeypatch):
+    """Audit, 3 Dec: reanalyse swaps module functions (the sandboxed home, the corrections as used) while it works;
+    in a session's process the panel thread polls the folders every second. api.reanalyse now runs it in a child
+    process: this process's functions are never swapped (here: made to fail, and the re-analysis still works)."""
+    from labspec_translator import reanalysis as R
+    st = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+          "acquire": {"center_cm1": 520.7, "exposure_s": 1}, "process": {"peaks": [{"name": "Si", "near_cm1": 520.7}]}}
+    folder = run_inline({"s": st})["request"]
+
+    def boom(*a, **k):
+        raise AssertionError("swapped in the server's own process")
+    monkeypatch.setattr(R, "_sandboxed_home", boom)
+    home_before = config.home
+    r = api.reanalyse(str(folder))
+    assert r.get("ok"), r
+    assert config.home is home_before
+    bad = R.reanalyse_isolated(Path(folder), correction="nope")
+    assert not bad["ok"] and "correction" in bad["error"]

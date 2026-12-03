@@ -62,6 +62,7 @@ COOKIE = "ls6t_session"
 CERT_DAYS = 820
 CERT_RENEW_DAYS = 30
 FIREWALL_RULE = "ls6t panel (network)"
+SESSION_FIREWALL_RULE = "ls6t session"          # the per-machine installer's rule (2026.12.03.10)
 START_HINT = ("On the Raman PC: Start menu > ls6t > 'ls6t panel (network)', or in a console: ls6t panel --web "
               "--network")
 
@@ -157,15 +158,21 @@ def firewall_rule_present(port: int) -> bool | None:
     """Windows: whether an inbound rule of ours allows the port (None: cannot tell, or not Windows)."""
     if os.name != "nt":
         return None
-    try:
-        r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={FIREWALL_RULE}"],
-                           capture_output=True, text=True, timeout=10,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if r.returncode != 0:
-        return False
-    return str(int(port)) in r.stdout
+    import re
+    found = False
+    # the per-machine installer's rule, then the one the guides used before it
+    for name in (SESSION_FIREWALL_RULE, FIREWALL_RULE):
+        try:
+            r = subprocess.run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}"],
+                               capture_output=True, text=True, timeout=10,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except (OSError, subprocess.SubprocessError):
+            return None
+        # the port as a number of its own (audit, 3 Dec: '8643' in '18643' counted)
+        if r.returncode == 0 and re.search(rf"(?<!\d){int(port)}(?!\d)", r.stdout or ""):
+            found = True
+            break
+    return found
 
 
 # ---------------------------------------------------------------- certificate
@@ -231,7 +238,9 @@ def make_cert(cert_path: Path, key_path: Path, dns: list, ips: list, days: int =
     with os.fdopen(fd, "wb") as f:
         f.write(key_bytes)
     os.replace(tmp, key_path)
-    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    tmp_c = cert_path.with_name(cert_path.name + ".tmp")       # atomic, as the key (audit, 3 Dec)
+    tmp_c.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    os.replace(tmp_c, cert_path)
 
 
 def ensure_cert(nm: dict | None = None, extra: list | None = None) -> dict:
@@ -647,6 +656,9 @@ class _NetHandler(BaseHTTPRequestHandler):
         limit = 4 * 1024 * 1024 if p == "/mcp" else 65536
         try:
             n = int(self.headers.get("Content-Length") or 0)
+            if n < 0:
+                # a negative length would read until the connection closes (audit, 3 Dec)
+                raise ValueError("negative Content-Length")
             if n > limit:
                 self.close_connection = True
                 return self._json(413, {"ok": False, "error": "too large"})

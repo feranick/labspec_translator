@@ -1,7 +1,7 @@
 # ls6t: from one user to admin + user mode. What was built, how, and what we learned
 
 For the developer of **phnt** (phenom-translator, the Thermo Phenom XL SEM), to build the same user mode the same
-way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.12, after
+way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.13, after
 the user-mode brief of 2026-12-01 (*ls6t user mode for a shared facility: design and implementation brief*, which
 follows phnt's own *Phase 2c: user mode for the facility* in phnt's `planning.md`).
 
@@ -137,8 +137,10 @@ Step 5, the U0–U7 acceptance tests with a second account and a second computer
 `config.facility_dir()` is `LS6T_FACILITY`, else `%ProgramData%\ls6t` on Windows (`None` elsewhere unless set; an
 empty `LS6T_FACILITY` turns it off). `config.facility_active()` checks that `facility.json` exists in it.
 
-**When it is active, `config.home()` is the facility folder for every account**, and `LS6T_HOME` is ignored, so that
-every account works on one instrument state:
+**When it is active, `config.home()` is the facility folder for every account.** `LS6T_HOME`, `LS6T_BRIDGE_DIR` and
+`LS6T_PROFILE` are all ignored, so every account works on one instrument state. Ignoring only `LS6T_HOME` was not
+enough (fixed in 2026.12.03.13): an LLM app's entry, or an older per-user one, that set `LS6T_BRIDGE_DIR` would point
+that account's ls6t at another bridge folder. `ls6t status` lists such variables under `ignored_on_this_facility_pc`.
 
 | Shared (facility folder) | Per account |
 |---|---|
@@ -158,6 +160,13 @@ every account works on one instrument state:
 
 The per-machine installer runs `init` itself (section 14). Before it existed, admins ran `init` by hand and then
 granted the folder with `icacls`.
+
+**Anything that runs inside the instrument's own software must also use the facility folder for every account.**
+ls6t's LabSpec script used to switch to the starting account's own `%USERPROFILE%\ls6t` when that folder existed (a
+fix from single-user days, when two accounts each had their own install). On a facility PC this would have made a
+second account with an old folder run a bridge that ls6t never sees. The script now carries
+`LS6T_FACILITY_INSTALLED`, and also checks for `facility.json` at run time. For phnt the question is where PyPhenom's
+side keeps its files.
 
 **The instrument lock records its account** (`lock["user"]`), so another account's request is named by its account,
 and a session cannot start while another account's request holds the instrument.
@@ -382,9 +391,11 @@ PC. An SSH login counts as Administrator (it is elevated).
 | For users | this PC's address and names, the port, whether the panel runs, the certificate's fingerprint, and the client's links (Claude extension, the script for other apps, the Python client) | — |
 | Changes | `policy_log.jsonl`: who changed what, when | — |
 
-- **Ending a session from the page**: it writes `end_requested {by, time, stop_request}` into `session.json`. The
-  session sees it within a second or two, revokes its token and writes its usage line. The page logs the end in
-  `policy_log.jsonl`.
+- **Ending a session from the page**: it writes `session_end.json` `{by, time, stop_request, pid}`, a file of its
+  own that only the session reads and removes. The session sees it within a second or two, revokes its token and
+  writes its usage line. The page logs the end in `policy_log.jsonl`. Until 2026.12.03.13 the request went into
+  `session.json` as `end_requested`, but the session rewrites that file every 10 s, so a request written between the
+  session's read and its write was lost. **Never let two processes read-modify-write one file.**
 - Every change is validated, written atomically and logged. A refused change shows its reason.
 - Policy changes apply at once, with no restart: each call reads the policy.
 
@@ -430,7 +441,8 @@ embeds the same source.
   - a new code replaces the previous one;
   - only the SHA-256 is kept (`panel/pairing.json`, under a lock file, shared by the MCP server and the panel
     process);
-  - a wrong code waits 0.5–1 s before answering.
+  - a wrong code waits 0.5–1 s before answering, **outside any lock** (until 2026.12.03.13 the session slept while
+    holding its lock, so every token check stalled behind a mistyped code).
 - **The panel's own login**: `GET /?code=` sets a cookie (`Secure, HttpOnly, SameSite=Lax`; Strict was dropped on
   the redirect from a link opened in the chat app; `Path=/`; 12 h) and redirects 303 to `/`, so the code leaves the
   address bar. Without the cookie, `/` says "Open the panel with the link from the chat" (401), and so does every
@@ -563,6 +575,8 @@ the MCP SDK's server, and was checked against the SDK 2.3 client.
 | an `Origin` other than `https://<Host>` | 403 |
 | a Host that is not the PC's | 403 (the server's check) |
 | not one JSON-RPC 2.0 object | 400 |
+| `params` or `arguments` that are not objects | 200 with JSON-RPC -32602. Check `params` with `isinstance(..., dict)` and treat only `None` as `{}`: with `params or {}`, an empty list `[]` passes as `{}`. Before 2026.12.03.13 a non-object dropped the connection, and `/mcp` is reachable before any token |
+| a negative `Content-Length` | 400 (all three HTTP servers): `rfile.read(-1)` would read until the connection closes |
 | a notification (no `id`) | 202, empty |
 | a Bearer token that is not valid | **401**, `WWW-Authenticate: Bearer`, error -32001 "this session token is not valid any more (<why>): pair again with a new line from the session window" |
 
@@ -609,8 +623,10 @@ session process is the logged-in user's, the runner is too.
 
 ### 11.7 Life: `tick()` every second
 
-1. **The admin's end**: `end_requested` in `session.json` ends the session ("ended by the admin <by>"). With
-   `stop_request`, it also cancels the account's running request.
+1. **The admin's end**: `session_end.json` ends the session ("ended by the admin <by>") when its `pid` is this
+   session's or absent. One left for another session is ignored, and a new session clears it at start. With
+   `stop_request`, it also cancels the account's running request. The older `end_requested` in `session.json` is
+   still read.
 2. **A running request holds the session open.** While the account's request runs (`own_running()`, from the
    lock), the longest session does not end it. When the request ends, a grace period of 30 minutes starts, to fetch
    the results. After that, past the longest time, the session ends: "the longest session for this account ended".
@@ -750,6 +766,12 @@ mode 0700, files 0600):
     new PC tool appears even when an older cache exists (T9.55: `reanalyse` was missing).
   - Unpaired, they answer "pair first: start 'ls6t session' at the Raman PC and give me the line it shows".
 - **Timeouts**: 10 s to connect (`CONNECT_S`), 70 s per call (`TIMEOUT_S`; the PC's tools answer within 40 s).
+- **Pins are keyed by `host:port`**, lower case, whatever scheme or path was typed (2026.12.03.13; before, `https://pc:8643/`
+  and `pc:8643` were two pins).
+- **A bad address** (a port that is not a number) gets "<address>: not an address; give the first part of the line,
+  e.g. raman-pc.mit.edu:8643" in both clients.
+- **The Python client answers each request in a thread**, so its state and file writes are under a lock, and each
+  write uses a temporary file of its own (pid and thread).
 - **Messages** (never a stack trace):
   - **unreachable while unpaired**: "cannot reach the Raman PC at <address>: on campus or VPN? Is 'ls6t session'
     running there? (<error>)";
@@ -966,8 +988,9 @@ It is shipped inside the installer and run from `$PLUGINSDIR`, so it works when 
 It runs elevated, so it reaches every account's processes.
 
 0. **A facility session** (`<FacilityDir>\session.json`, its pid alive) is asked to end the way the admin page does:
-   `end_requested {by "(the ls6t installer, for an update)", time, stop_request false}`. The script waits up to
-   15 s for the file to go, so the session records its own end (U7).
+   `session_end.json` `{by "(the ls6t installer, for an update)", time, stop_request false, pid}`, plus
+   `end_requested` in `session.json` for a session of an older version. The script waits up to 15 s for the file to
+   go, so the session records its own end (U7).
    - Write the JSON as **UTF-8 without a BOM**: `[IO.File]::WriteAllText($tmp, $json, (New-Object
      System.Text.UTF8Encoding $false))`. Windows PowerShell's `-Encoding UTF8` writes a BOM, which Python's
      `json.loads` refuses.
@@ -1123,9 +1146,20 @@ In the order found. The ones marked ★ should be built into phnt from the start
     - the uninstaller self-copy defeats `-Wait`;
     - the pwsh step's exit code is the last native command's;
     - commit the installer and its CI test together.
-20. **"ls6t admin did not ask for a password"**: for an administrator, elevation is a Yes/No consent (none at all
+20. ★ **Code that swaps module functions while it works** (ls6t's `reanalyse`, which points the folders and the
+    calibration lookups at a sandbox) **must not run inside a long-lived threaded server** such as the session process,
+    whose panel polls the folders every second. → `reanalyse` runs in a child process (2026.12.03.13). The same holds
+    for any phnt tool that re-processes saved data.
+21. ★ **Inside the instrument's own software, use the facility folder for every account.** A per-account folder
+    switch left from single-user days would make a second account's bridge invisible (section 4).
+22. ★ **Never let two processes read-modify-write one file**: the admin's end request moved to `session_end.json`
+    (section 9).
+23. **The three HTTP servers had drifted**: a negative Content-Length was read without limit in all three; the admin
+    page put the CSV dates in a header unchecked (CR/LF); the local panel lacked the custom header and the body type
+    check. → Fixed in 2026.12.03.13. One shared helper for the three is the next step; phnt should start with one.
+24. **"ls6t admin did not ask for a password"**: for an administrator, elevation is a Yes/No consent (none at all
     with UAC at *Never notify*). Expected; the guide says so.
-21. **Field habit**: users run several chat apps. `.mcpb` is Claude Desktop only, so ship the same client as one
+25. **Field habit**: users run several chat apps. `.mcpb` is Claude Desktop only, so ship the same client as one
     script for the others, and keep the Python client for computers without Node.
 
 ---
@@ -1159,7 +1193,8 @@ panel alone with "no session runs".
 
 **Step 1, policy and admin page**:
 
-- [ ] `facility_dir()` and `facility_active()`; `home()` is the facility folder when active; results stay per account.
+- [ ] `facility_dir()` and `facility_active()`; `home()` and every folder override (bridge, profile) are the facility
+      folder's when active, including inside the instrument's own software; results stay per account.
 - [ ] `admin init` (elevated only; copies the account's data, nothing overwritten; the first policy with nobody
       allowed and the creator as admin).
 - [ ] `policy.json` schema and `check_policy` (no limit above the profile's).
@@ -1171,7 +1206,7 @@ panel alone with "no session runs".
 - [ ] Usage lines per account (`type` request/session) and the CSV; beam-on time in them.
 - [ ] Instrument lock with its account; `jobs`, `study_status`, `get_file`, `cancel`, `confirm` limited to the account.
 - [ ] The admin page: local (127.0.0.1, key, Host, `X-Phnt`, Origin), `--ssh` feed, elevated writes only, listed
-      admins read-only, the sections of section 9, ending a session with `end_requested`.
+      admins read-only, the sections of section 9, ending a session with `session_end.json` (a file of its own).
 - [ ] `save_policy`: atomic, logged, **re-protected** after each write.
 
 **Step 2, the session server**:
@@ -1182,7 +1217,7 @@ panel alone with "no session runs".
 - [ ] `pair` → token (only its hash kept; a new pairing replaces it); `/mcp` (POST JSON, 405, 415, 403 Origin/Host,
       202 notifications, 401 with WWW-Authenticate); `OPEN` = pair + study_format; "pair first".
 - [ ] The user toolset (no direct actions, no profile writes), each tool within 40 s.
-- [ ] `tick()`: `end_requested`, the longest session held by a running request plus 30 min of grace.
+- [ ] `tick()`: `session_end.json`, the longest session held by a running request plus 30 min of grace.
 - [ ] No unsupervised runs: a request past the session's end is refused at start.
 - [ ] **Decide what ending a session does to a running measurement**; record `session_ended_during_run` in results
       either way.
@@ -1223,6 +1258,8 @@ panel alone with "no session runs".
 ## 19. Still open in ls6t
 
 - **Usage CSV laser-on time** (U6): `laser_on_s` is in each result, not yet in the usage line.
+- **One shared HTTP helper** for the three servers, fewer repeated reads, narrower `except` blocks (the audit's
+  remaining items).
 - **A definite "session ended" for the client**: an ended session closes its port, so the client infers it from a
   timeout. A definite answer would need something still listening after the end (which would block the next session's
   port) or a record the client can check.
@@ -1233,8 +1270,8 @@ panel alone with "no session runs".
   client has, in the Claude app on the Mac; the `.mcpb` passed its CI tests but not yet a real pairing).
 - **U0–U7** at the Raman.
 
-Source: the labspec-translator repository at 2026.12.03.12: `labspec_translator/facility.py`, `sessions.py`,
+Source: the labspec-translator repository at 2026.12.03.13: `labspec_translator/facility.py`, `sessions.py`,
 `sessionui.py`, `adminpanel.py`, `netpanel.py`, `client.py`, `winsetup.py`, `api.py`, `runner_core.py`;
 `mcpb/server/index.js`; `installer/ls6t.nsi`, `ls6t-end.ps1`, `build_mcpb.py`; `tools/ci_session_check.py`;
-`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.12; planning_log.md; TESTING.md
+`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.13; planning_log.md; TESTING.md
 T9.45–T9.63 and U0–U7; ADMIN_GUIDE.md; USER_GUIDE.md.

@@ -260,8 +260,13 @@ def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, c
         facility_setup(admins or [], log)
     # the LabSpec scripts, with the folders an existing server entry uses (all apps and the scripts must agree)
     env = C.existing_env()
+    from . import config as _cfg
     for k in ("LS6T_HOME", "LS6T_BRIDGE_DIR"):
         if env.get(k):
+            if machine or _cfg.facility_active():
+                # one folder for every account: an older per-user entry's folders are not used (audit, 3 Dec)
+                log(f"not using {k}={env[k]} from an existing ls6t entry: the facility folder serves every account")
+                continue
             os.environ[k] = env[k]
             log(f"using {k}={env[k]} from an existing ls6t entry")
     end_running_bridge(log)
@@ -271,6 +276,14 @@ def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, c
         for name, f in r["files"].items():
             log(f"LabSpec script: {f}")
         log(f"bridge folder: {r['bridge_dir']}")
+        old_vbs = Path.home() / "ls6t" / "vbs"
+        if (machine or _cfg.facility_active()) and old_vbs.is_dir() and \
+                old_vbs.resolve() != (_cfg.home() / "vbs").resolve():
+            # LabSpec's script list may still name this account's old per-user copy: rewritten to the facility's
+            # folders, so starting it works the same (audit, 3 Dec)
+            api.install_bridge(old_vbs)
+            log(f"LabSpec scripts also rewritten in {old_vbs} (they now use the facility folder; prefer "
+                f"{_cfg.home() / 'vbs'} in LabSpec's script list)")
         from . import profile as P
         prof = P.load()               # makes the profile from the bridge's last inventory, if there is one
         if prof.get("auto"):

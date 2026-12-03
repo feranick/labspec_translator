@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import re
 import secrets
 import sys
 import threading
@@ -101,16 +102,15 @@ def _session() -> dict | None:
 
 
 def _end_session(stop_request: bool) -> dict:
-    """Asks the running session to end (it sees end_requested within a second or two and revokes its token)."""
+    """Asks the running session to end (session_end.json; it sees it within a second or two and revokes its token)."""
     from . import sessions as SS
     if not FA.is_windows_admin() or FA.forced_user():
         return {"ok": False, "error": f"only a Windows Administrator (elevated) ends a session: {FA.NOT_ADMIN}"}
     cur = SS.current()
     if not cur:
         return {"ok": False, "error": "no session is running"}
-    from .io_util import write_json
-    cur["end_requested"] = {"by": FA.current_user(), "time": time.time(), "stop_request": bool(stop_request)}
-    write_json(SS.session_path(), cur)
+    # a file of its own, not session.json, which the session rewrites (audit, 3 Dec)
+    SS.request_end(FA.current_user(), bool(stop_request), cur.get("pid"))
     try:
         with open(FA.policy_path().with_name("policy_log.jsonl"), "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "by": FA.current_user(),
@@ -153,9 +153,9 @@ def act(cmd: dict) -> dict:
     if op == "data":
         return data(cmd.get("since"), cmd.get("until"), cmd.get("user"))
     if op == "csv":
-        d = data(cmd.get("since"), cmd.get("until"), cmd.get("user"))
-        if not d.get("ok"):
-            return d
+        ok, why = _can_view()                       # not the whole page's data again (audit, 3 Dec)
+        if not ok:
+            return {"ok": False, "error": why}
         return {"ok": True, "csv": FA.usage_csv(FA.read_usage(cmd.get("since") or None, cmd.get("until") or None,
                                                               cmd.get("user") or None))}
     ok, why = _can_view()
@@ -514,8 +514,9 @@ class _Handler(BaseHTTPRequestHandler):
             res = self.server.source.act(dict(op="csv", **f))
             if not res.get("ok"):
                 return self._json(403, res)
-            name = "ls6t_usage" + (f"_{f['since']}" if f.get("since") else "") + \
-                   (f"_to_{f['until']}" if f.get("until") else "") + ".csv"
+            # the dates from the address, only digits and dashes in the header (audit, 3 Dec: CR/LF injection)
+            d1, d2 = (re.sub(r"[^0-9-]", "", str(f.get(k) or ""))[:10] for k in ("since", "until"))
+            name = "ls6t_usage" + (f"_{d1}" if d1 else "") + (f"_to_{d2}" if d2 else "") + ".csv"
             self._send(200, res["csv"].encode("utf-8-sig"), "text/csv; charset=utf-8",
                        {"Content-Disposition": f'attachment; filename="{name}"'})
         else:
@@ -527,7 +528,10 @@ class _Handler(BaseHTTPRequestHandler):
             return
         path, _ = r
         try:
-            n = min(int(self.headers.get("Content-Length") or 0), 262144)
+            n = int(self.headers.get("Content-Length") or 0)
+            if n < 0:
+                raise ValueError("negative Content-Length")           # it would read until the connection closes
+            n = min(n, 262144)
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
             if not isinstance(body, dict):
                 raise ValueError
