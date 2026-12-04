@@ -1,7 +1,7 @@
 # ls6t: from one user to admin + user mode. What was built, how, and what we learned
 
 For the developer of **phnt** (phenom-translator, the Thermo Phenom XL SEM), to build the same user mode the same
-way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.14, after
+way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.15, after
 the user-mode brief of 2026-12-01 (*ls6t user mode for a shared facility: design and implementation brief*, which
 follows phnt's own *Phase 2c: user mode for the facility* in phnt's `planning.md`).
 
@@ -1182,7 +1182,13 @@ In the order found. The ones marked ★ should be built into phnt from the start
     start with one such base for all its servers.
 24. **"ls6t admin did not ask for a password"**: for an administrator, elevation is a Yes/No consent (none at all
     with UAC at *Never notify*). Expected; the guide says so.
-25. **Field habit**: users run several chat apps. `.mcpb` is Claude Desktop only, so ship the same client as one
+25. ★ **Claude desktop runs an extension in its own Node (Electron's UtilityProcess)**, where `require.main` is Claude's
+    wrapper: a `require.main === module` guard alone never starts the server (it loads and never answers, "Unable to
+    connect to extension"). Also start when `process.argv[1]` names the file. Found on phnt's extension and fixed in
+    ls6t's in 2026.12.03.15. Its stderr goes to the Claude app's main log (`~/Library/Logs/Claude/main.log`, as
+    `[UtilityProcess stderr]`), not to the extension's own log. A test runs the file through a wrapper that requires it
+    with `argv[1]` set, as Claude does.
+26. **Field habit**: users run several chat apps. `.mcpb` is Claude Desktop only, so ship the same client as one
     script for the others, and keep the Python client for computers without Node.
 
 ---
@@ -1294,8 +1300,8 @@ panel alone with "no session runs".
   client has, in the Claude app on the Mac; the `.mcpb` passed its CI tests but not yet a real pairing).
 - **U0–U7** at the Raman.
 
-Source: the labspec-translator repository at 2026.12.03.14: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
+Source: the labspec-translator repository at 2026.12.03.15: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
 `sessionui.py`, `adminpanel.py`, `netpanel.py`, `client.py`, `winsetup.py`, `api.py`, `runner_core.py`;
 `mcpb/server/index.js`; `installer/ls6t.nsi`, `ls6t-end.ps1`, `build_mcpb.py`; `tools/ci_session_check.py`;
-`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.14; planning_log.md; TESTING.md
+`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.15; planning_log.md; TESTING.md
 T9.45–T9.63 and U0–U7; ADMIN_GUIDE.md; USER_GUIDE.md.

@@ -462,7 +462,17 @@ async function main(argv) {
   return null;
 }
 
-if (require.main === module) {
+// Started as a program: by `node index.js` (require.main is this module), or by Claude desktop's built-in Node
+// (Electron's UtilityProcess), where require.main is Claude's own wrapper and only argv[1] names this file (found on
+// phnt's extension, 3 Dec: it loaded and never answered). Not when another module only requires it.
+function startedAsProgram() {
+  if (require.main === module) return true;
+  if (!process.argv[1]) return false;
+  const real = (p) => { try { return fs.realpathSync(path.resolve(p)); } catch (e) { return path.resolve(p); } };
+  return real(process.argv[1]) === real(__filename);
+}
+
+if (startedAsProgram()) {
   main(process.argv.slice(2)).then((rc) => { if (rc !== null) process.exitCode = rc; });
 }
 

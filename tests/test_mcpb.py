@@ -235,3 +235,22 @@ def test_the_mcpb(tmp_path):
             assert "reanalyse" in x.tools() and x.call("jobs")["error"].startswith("pair first")
         finally:
             x.close()
+
+
+def test_started_as_claude_desktop_starts_it(tmp_path):
+    """Found on phnt's extension (3 Dec): under Claude desktop's built-in Node (Electron's UtilityProcess)
+    require.main is Claude's wrapper, so a `require.main === module` guard alone never started the server: it loaded
+    and never answered. It also starts when argv[1] names this file; only requiring it (no argv[1]) still does not."""
+    env = dict(os.environ, LS6T_CLIENT_DIR=str(tmp_path / "c"))
+    msg = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n"
+    # a wrapper module that requires the file, with argv[1] naming it (as the UtilityProcess runs it)
+    p = subprocess.run([NODE, "-e", "require(process.argv[1])", str(INDEX)], input=msg, capture_output=True,
+                       text=True, env=env, timeout=20)
+    first = json.loads(p.stdout.splitlines()[0])
+    assert first["id"] == 1 and first["result"]["serverInfo"]["name"] == "ls6t-client", p.stdout + p.stderr
+    # only required (argv[1] is not the file): nothing starts, nothing is read from stdin
+    p = subprocess.run([NODE, "-e", f"require({json.dumps(str(INDEX))})"], input=msg, capture_output=True, text=True,
+                       env=env, timeout=20)
+    assert p.stdout == "" and p.returncode == 0, p.stdout + p.stderr
+    src = INDEX.read_text(encoding="utf-8")
+    assert "real(process.argv[1]) === real(__filename)" in src

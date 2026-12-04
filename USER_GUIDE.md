@@ -196,6 +196,7 @@ they are not, the path is the usual cause: the full path of `node` (or Python) a
 | "no ls6t session runs on this PC" | The network panel is running instead of a session: tell the admin. |
 | "... not allowed ... ask the instrument's admin" | That's beyond your limits (power, kind of measurement, time). Ask for less, or ask the admin. |
 | The tools don't appear in the chat | Quit the chat app completely and reopen it. Claude desktop: check that *ls6t: XploRA Raman* is installed and switched on in *Settings > Extensions*. Other apps: check the full paths of `node` and `ls6t-client.js` (Python client: `PYTHONPATH` is the `labspec_translator-main` folder) and the commas. |
+| Claude desktop: the extension is installed but *Unable to connect to extension* (or it never answers) | Update to the extension from 2026.12.03.15 or later (earlier ones never started under Claude desktop's own Node). Its error messages go to the Claude app's main log as `[UtilityProcess stderr]`, not to the extension's own log: on a Mac `~/Library/Logs/Claude/main.log`, on Windows the Claude app's `logs` folder (`%APPDATA%\Claude\logs`). |
 | After updating the client, nothing changed | Quit the chat app completely and reopen it: the client loads its code when the app starts. |
 | "not reliable" results | Read the reason. Most often: calibrate the zero on Si again, refocus, or use a lower filter if saturated. |
 
