@@ -482,8 +482,12 @@ pip install --no-index --find-links wheels -e ".[mcp,render,test,windows]"
 
 ## The status window (`ls6t ui`)
 
-`ls6t ui` opens a read-only window with the Raman's state (the bridge, who holds the instrument, the set-up, the latest
-spectrum). It needs tkinter. The installer's Python is python.org's embeddable build, and installers from 2026.12.01.3
+`ls6t ui` opens a window with the Raman's state (the bridge, who holds the instrument, the set-up, the latest
+spectrum) and, from 2026.12.03.17, the request's question with **No, do not run** / **Yes, go ahead** and **STOP**,
+as the browser panel and the session window have. STOP acts at once (as `ls6t cancel`). While the window is open, a
+request asks its go-ahead in LabSpec's non-blocking window (which then has No only), and the window's Yes or No
+answers it; a question asked before the window was opened is answered in LabSpec's own dialog. Long values wrap in
+their box. It needs tkinter. The installer's Python is python.org's embeddable build, and installers from 2026.12.01.3
 add Tcl/Tk to it (2026.12.01.4 and later also check, while building, that the installed Python imports tkinter and opens a Tk window). `ls6t ui --check` runs the same check on the instrument PC. With an older install, or a build made with `--no-tkinter`, either update ls6t, or install Python 3.12
 from python.org (tkinter included), `py -3.12 -m pip install labspec-translator`, and run `py -3.12 -m
 labspec_translator.cli ui`. On Linux: `apt install python3-tk`.

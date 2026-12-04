@@ -3158,6 +3158,8 @@ Sub VAskRemote(cmd, res, yesWord, noWord)
                 res("answered_in") = "the chat"
             ElseIf gAnswerBy = "session" Then
                 res("answered_in") = "the ls6t session window"
+            ElseIf gAnswerBy = "ui" Then
+                res("answered_in") = "the ls6t status window"
             Else
                 res("answered_in") = "the ls6t panel"
             End If

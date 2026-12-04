@@ -243,3 +243,95 @@ def test_a_chatty_ssh_does_not_block_the_remote_panel():
         assert (src.get().get("connection") or {}).get("ok"), src.get()
     finally:
         src.close()
+
+
+class _Var:
+    def __init__(self, value=None):
+        self.v = value
+
+    def set(self, v):
+        self.v = v
+
+    def get(self):
+        return self.v
+
+
+class _W:
+    """A stand-in tkinter widget: remembers its state (configure) for the buttons."""
+    def __init__(self, *a, **k):
+        self.state = k.get("state", "normal")
+        self.text = k.get("text")
+
+    def configure(self, **k):
+        self.state = k.get("state", self.state)
+        self.text = k.get("text", self.text)
+
+    def __getattr__(self, name):
+        return lambda *a, **k: None
+
+    def winfo_width(self):
+        return 800
+
+    def winfo_height(self):
+        return 300
+
+    def winfo_reqwidth(self):
+        return 100
+
+
+def _status_window():
+    import types
+    from labspec_translator import status_ui as SU
+    tk = types.SimpleNamespace(Tk=_W, StringVar=_Var, BooleanVar=_Var, Canvas=_W, Button=_W)
+    ttk = types.SimpleNamespace(Frame=_W, LabelFrame=_W, Label=_W, Button=_W, Checkbutton=_W)
+    return SU, SU.StatusWindow(tk, ttk, interval=2)
+
+
+def test_the_status_window_answers_and_stops():
+    """Nicola, 4 Dec (as phnt's window): `ls6t ui` has No / Yes and STOP. While it is open (status_window.json), a
+    request asks in LabSpec's non-blocking window even with panel answers off, and its Yes lets the request run
+    (answered in 'the ls6t status window'); STOP stops a running request at once."""
+    from helpers import SETUP, run_inline
+    import labspec_translator.runner_core as RC
+    assert api.profile_set("operator.panel_answers", "false")["ok"]
+    S.ensure(config.active_bridge_dir())
+    (config.active_bridge_dir() / "sim_remote_wait").write_text("1")      # the sim operator is away from LabSpec
+    SU, win = _status_window()
+    win._tick()                                           # the window says it is open
+    assert RC._status_window_open()
+    res = {}
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+          "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}
+    th = threading.Thread(target=lambda: res.update(run_inline({"s": sp})), daemon=True)
+    th.start()
+    snap = None
+    for _ in range(200):
+        snap = SU.collect(read_status=False)
+        if (snap.get("question") or {}).get("seq"):
+            break
+        time.sleep(0.1)
+    q = snap["question"]
+    assert q and q["remote"] and "status window" in q["answer_in"] and not q["panel_answers"], q
+    win._show(snap)
+    assert win.b_yes.state == "normal" and win.b_no.state == "normal" and win.b_stop.state == "normal"
+    assert win.answer("yes")["ok"]
+    th.join(90)
+    s = res["studies"]["s"]
+    ga = (s.get("checks") or {}).get("go_ahead") or {}
+    assert s["reliable"] and ga.get("answered_in") == "the ls6t status window", ga
+    win._show(SU.collect(read_status=False))
+    assert win.b_yes.state == "disabled" and win.b_stop.state == "disabled"
+    # a question asked in LabSpec's own dialog: the window shows it, its buttons stay off, an answer is refused
+    f = _fake_request({"for": "operator", "verb": "confirm", "text": "Go?", "since": time.time(),
+                       "answer_in": "LabSpec"})
+    snap = SU.collect(read_status=False)
+    win._show(snap)
+    assert win.b_yes.state == "disabled" and win.b_stop.state == "normal" and "LabSpec's dialog" in win.v_question.get()
+    assert not PN.act({"op": "answer", "answer": "yes", "seq": "1", "by": "ui"})["ok"]
+    r = win.stop()
+    assert r["ok"] and json.loads((f / "cancel").read_text())["by"] == "STOP in the ls6t status window"
+    (f / "state.json").write_text(json.dumps({"state": "cancelled"}))
+    # closed: no longer a place to answer
+    win._mark_closed()
+    assert not RC._status_window_open()
+    (config.active_bridge_dir() / "sim_remote_wait").unlink()

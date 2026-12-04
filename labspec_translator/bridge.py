@@ -113,11 +113,21 @@ def session_context() -> dict:
         hb = Bridge().heartbeat() or {}
     except Exception:  # noqa: BLE001
         hb = {}
+    # a heartbeat that stopped (the bridge or LabSpec ended) tells what was, not what is (Nicola, 4 Dec: a bridge
+    # silent for 8 h gave LabSpec's start of the afternoon, and a LabSpec seen started later counted as "restarted"
+    # back to it)
+    live = hb_alive(hb) if hb else False
+    if hb:
+        out["bridge_live"] = live
     if hb.get("bridge_started"):
         out["bridge_started"] = hb["bridge_started"]
     if not out.get("labspec_started") and hb.get("labspec_started"):
         out["labspec_started"] = hb["labspec_started"]
-        out["labspec_started_from"] = "the bridge (inside LabSpec)"
+        out["labspec_started_from"] = ("the bridge (inside LabSpec)" if live else
+                                       f"the bridge's last heartbeat, {hb.get('age_s', '?')} s ago (the bridge is not "
+                                       "running now: LabSpec may have closed or started again since)")
+        if not live:
+            out["labspec_started_stale"] = True
         try:
             t0 = time.mktime(time.strptime(str(hb["labspec_started"])[:19], "%Y-%m-%d %H:%M:%S"))
             out["labspec_running_min"] = round((time.time() - t0) / 60, 1)
@@ -182,6 +192,24 @@ def other_accounts(folder) -> list:
         except OSError:
             continue
     return out
+
+
+def hb_alive(hb: dict | None) -> bool:
+    """A heartbeat from a bridge that is running now: fresh, or silent for a reason (an operator question in LabSpec,
+    a blocking move or acquisition) within its allowance."""
+    if not hb or hb.get("state") == "stopped":
+        return False
+    if hb.get("state") == "busy" and hb.get("verb") in MODAL_VERBS:
+        # a modal question in LabSpec, or LabSpec's own script running: no beats meanwhile. Unless LabSpec itself
+        # is gone (its process, from the bridge's heartbeat), or longer than any operator question can last
+        # (2026-12-01: LabSpec closed during a confirm; the frozen 'busy in confirm' heartbeat made every setup
+        # wait 30 s for a bridge that no longer existed and call it working)
+        return not modal_dead(hb)
+    if hb.get("state") == "busy" and hb.get("blocking"):
+        # a blocking move (the grating), or LabSpec's Acq holding the script (an extended range: blocking_s is
+        # how long the bridge allows it, 2026-11-23): no beats until it returns
+        return hb["age_s"] <= blocking_allowance(hb)
+    return hb["age_s"] <= config.heartbeat_s()
 
 
 def blocking_allowance(hb: dict) -> float:
@@ -340,20 +368,7 @@ class Bridge:
         return d
 
     def alive(self) -> bool:
-        hb = self.heartbeat()
-        if not hb or hb.get("state") == "stopped":
-            return False
-        if hb.get("state") == "busy" and hb.get("verb") in MODAL_VERBS:
-            # a modal question in LabSpec, or LabSpec's own script running: no beats meanwhile. Unless LabSpec itself
-            # is gone (its process, from the bridge's heartbeat), or longer than any operator question can last
-            # (2026-12-01: LabSpec closed during a confirm; the frozen 'busy in confirm' heartbeat made every setup
-            # wait 30 s for a bridge that no longer existed and call it working)
-            return not modal_dead(hb)
-        if hb.get("state") == "busy" and hb.get("blocking"):
-            # a blocking move (the grating), or LabSpec's Acq holding the script (an extended range: blocking_s is
-            # how long the bridge allows it, 2026-11-23): no beats until it returns
-            return hb["age_s"] <= blocking_allowance(hb)
-        return hb["age_s"] <= config.heartbeat_s()
+        return hb_alive(self.heartbeat())
 
     def stuck_note(self) -> str | None:
         """Why a frozen heartbeat is frozen, in words: LabSpec gone, or a question waiting at the PC since when."""

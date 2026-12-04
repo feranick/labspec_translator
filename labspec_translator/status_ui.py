@@ -1,4 +1,4 @@
-"""status_ui.py — a small window showing the Raman's state (`ls6t ui`), read only.
+"""status_ui.py — a small window showing the Raman's state (`ls6t ui`), with STOP and the operator's Yes / No.
 
 What it shows, refreshed every few seconds:
 - the bridge inside LabSpec: running or not, idle / busy / halted, the command it is in, the heartbeat's age, the
@@ -9,14 +9,20 @@ What it shows, refreshed every few seconds:
   the coordinate frame, detector temperature, laser shutter): read from the bridge only while nothing holds the
   instrument (a status read between a request's spectra is more bridge traffic), or with the button;
 - the latest spectrum of the running (or last) request, drawn on a canvas;
-- the last laser check and the last held shutter found closed.
+- the last laser check and the last held shutter found closed;
+- the operator's question a request waits for, with "No, do not run" and "Yes, go ahead" (far apart), and STOP
+  (Nicola, 4 Dec: as phnt's window). STOP acts at once, as `ls6t cancel` (panel.act). While the window is open it
+  says so in `<home>/panel/status_window.json`, so a request asks its questions in LabSpec's non-blocking window and
+  these buttons answer them (LabSpec's own window then has No only); a question asked in LabSpec's blocking dialog
+  (the window opened after it was asked) is answered there.
 
-Nothing here moves, fires or changes anything: the only bridge command it sends is the quick `status` read.
-`collect()` gathers everything without tkinter (tested); the window is a thin layer over it.
+Apart from STOP and the answers, nothing here moves, fires or changes anything: the only bridge command it sends is
+the quick `status` read. `collect()` gathers everything without tkinter (tested); the window is a thin layer over it.
 """
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -83,14 +89,15 @@ def _spectrum_xy(path: str, laser_nm) -> dict | None:
 def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
     """Everything the window shows, read only. read_status: read the instrument's set-up from the bridge (only when
     nothing holds the instrument); otherwise last_status is shown again, marked as such."""
-    from .bridge import Bridge, session_context
+    from .bridge import Bridge, hb_alive, session_context
     out: dict = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "translator": __version__, "mode": config.mode()}
     hb = None
     try:
         hb = Bridge().heartbeat()
     except Exception:  # noqa: BLE001
         hb = None
-    out["bridge"] = ({"running": hb.get("age_s", 999) < 15, **{k: hb.get(k) for k in (
+    # running: as everywhere else (a blocking move or a question in LabSpec is silent for a while, not stopped)
+    out["bridge"] = ({"running": hb_alive(hb), **{k: hb.get(k) for k in (
         "state", "verb", "age_s", "version", "shutter_held", "blocking", "labspec_started", "bridge_started")}}
         if hb else {"running": False})
     try:
@@ -143,6 +150,11 @@ def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
     laser_nm = (status or {}).get("laser_nm")
     if out["request"] and out["request"].get("latest_spectrum"):
         out["spectrum"] = _spectrum_xy(out["request"]["latest_spectrum"], laser_nm)
+    try:
+        from . import panel as PN
+        out["question"] = PN.question(PN._active_request(lock), hb)
+    except Exception:  # noqa: BLE001 - the buttons stay off
+        out["question"] = None
     out["laser_check"] = (_tail_jsonl(config.home() / "laser_log.jsonl") or [None])[0]
     out["shutter_found_closed"] = (_tail_jsonl(config.home() / "shutter_found_closed.jsonl") or [None])[0]
     return out
@@ -169,7 +181,7 @@ class StatusWindow:
         self.interval = max(1.0, float(interval))
         self.root = tk.Tk()
         self.root.title(f"ls6t — Raman status ({__version__})")
-        self.root.geometry("980x700")
+        self.root.geometry("980x800")
         self.read_status = tk.BooleanVar(value=read_status)
         self.last_status = None
         self.snapshot = None
@@ -183,12 +195,29 @@ class StatusWindow:
         tk, ttk = self.tk, self.ttk
         f = ttk.LabelFrame(parent, text=title, padding=6)
         f.grid(row=row, column=col, sticky="nsew", padx=4, pady=4)
-        vals = {}
+        f.columnconfigure(1, weight=1)
+        vals, labels, values = {}, [], []
         for i, (key, label) in enumerate(rows):
-            ttk.Label(f, text=label).grid(row=i, column=0, sticky="w", padx=(0, 8))
+            lb = ttk.Label(f, text=label)
+            lb.grid(row=i, column=0, sticky="nw", padx=(0, 8))
             v = tk.StringVar(value="—")
-            ttk.Label(f, textvariable=v, font=("TkDefaultFont", 10, "bold")).grid(row=i, column=1, sticky="w")
+            val = ttk.Label(f, textvariable=v, font=("TkDefaultFont", 10, "bold"), wraplength=260, justify="left")
+            val.grid(row=i, column=1, sticky="nw")
             vals[key] = v
+            labels.append(lb)
+            values.append(val)
+
+        # long values wrap inside the box instead of being cut off (Nicola, 4 Dec: "NO: start ls6t_bridge.vbs in
+        # La", "(507.1 min", "hol"): the wrap width follows the box's width
+        def rewrap(event=None, f=f, labels=labels, values=values):
+            try:
+                lw = max(lb.winfo_reqwidth() for lb in labels) if labels else 0
+                w = max(120, int(f.winfo_width()) - int(lw) - 30)
+            except (TypeError, ValueError):
+                return
+            for val in values:
+                val.configure(wraplength=w)
+        f.bind("<Configure>", rewrap)
         return vals
 
     def _build(self):
@@ -222,9 +251,32 @@ class StatusWindow:
         self.v_note = tk.StringVar(value="")
         note = ttk.Label(top, textvariable=self.v_note, foreground="#b00020", wraplength=940, justify="left")
         note.grid(row=2, column=0, columnspan=3, sticky="w", padx=6)
+        top.bind("<Configure>", lambda e: note.configure(wraplength=max(300, int(top.winfo_width()) - 20)))
+        # the request's question and the buttons (Nicola, 4 Dec: as phnt's window): No and Yes far apart, STOP apart
+        qf = ttk.LabelFrame(top, text="Request", padding=6)
+        qf.grid(row=3, column=0, columnspan=3, sticky="nsew", padx=4, pady=4)
+        qf.columnconfigure(1, weight=1)
+        self.v_question = tk.StringVar(value="No question waiting")
+        ql = ttk.Label(qf, textvariable=self.v_question, wraplength=900, justify="left")
+        ql.grid(row=0, column=0, columnspan=4, sticky="w")
+        qf.bind("<Configure>", lambda e: ql.configure(wraplength=max(300, int(qf.winfo_width()) - 20)))
+        self.b_no = ttk.Button(qf, text="No, do not run", command=lambda: self.answer("no"))
+        self.b_no.grid(row=1, column=0, sticky="w", pady=(6, 0))
+        self.b_yes = ttk.Button(qf, text="Yes, go ahead", command=lambda: self.answer("yes"))
+        self.b_yes.grid(row=1, column=1, sticky="w", padx=(80, 0), pady=(6, 0))
+        self.b_stop = tk.Button(qf, text="STOP", command=self.stop, bg="#b00020", fg="white",
+                                activebackground="#7a0016", activeforeground="white", disabledforeground="#e8a0aa",
+                                font=("TkDefaultFont", 12, "bold"), width=12)
+        self.b_stop.grid(row=1, column=3, sticky="e", pady=(6, 0))
+        self.v_msg = tk.StringVar(value="")
+        ttk.Label(qf, textvariable=self.v_msg).grid(row=2, column=0, columnspan=4, sticky="w")
+        self._msg_t = 0.0
+        self._enable(self.b_no, False)
+        self._enable(self.b_yes, False)
+        self._enable(self.b_stop, False)
         sp = ttk.LabelFrame(top, text="Latest spectrum", padding=4)
-        sp.grid(row=3, column=0, columnspan=3, sticky="nsew", padx=4, pady=4)
-        top.rowconfigure(3, weight=1)
+        sp.grid(row=4, column=0, columnspan=3, sticky="nsew", padx=4, pady=4)
+        top.rowconfigure(4, weight=1)
         self.canvas = tk.Canvas(sp, background="white", height=280, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", lambda e: self._draw_spectrum())
@@ -234,7 +286,29 @@ class StatusWindow:
         self._force_status = True               # taken by the next refresh (now, unless one is running)
         self._tick(reschedule=False)
 
+    def _mark_open(self) -> None:
+        """`<home>/panel/status_window.json`: this window is open (a request then asks in LabSpec's non-blocking
+        window, so the Yes / No here answer it)."""
+        try:
+            from .io_util import write_json
+            p = config.home() / "panel" / runner.STATUS_WINDOW_FILE
+            p.parent.mkdir(parents=True, exist_ok=True)
+            write_json(p, {"pid": os.getpid(), "time": time.time(), "version": __version__})
+        except Exception:  # noqa: BLE001 - only where questions are answered
+            pass
+
+    def _mark_closed(self) -> None:
+        try:
+            p = config.home() / "panel" / runner.STATUS_WINDOW_FILE
+            d = runner.read_json(p, None) or {}
+            if d.get("pid") == os.getpid():
+                p.unlink()
+        except Exception:  # noqa: BLE001
+            pass
+
     def _tick(self, reschedule: bool = True):
+        if reschedule:
+            self._mark_open()
         if not self._busy:
             self._busy = True
             rs = bool(self.read_status.get()) or self._force_status
@@ -265,8 +339,13 @@ class StatusWindow:
         self.v_bridge["age"].set(_fmt(b.get("age_s"), "s ago", 1))
         self.v_bridge["held"].set("YES" if str(b.get("shutter_held")) == "1" else "no")
         se = s.get("session") or {}
-        self.v_bridge["labspec"].set(_fmt(se.get("labspec_started"))
-                                     + (f"  ({se['labspec_running_min']:g} min)" if se.get("labspec_running_min") else ""))
+        if se.get("labspec_started_stale"):
+            # from a bridge that stopped: what was, not what is (Nicola, 4 Dec)
+            self.v_bridge["labspec"].set(_fmt(se.get("labspec_started")) + "  (at the bridge's last heartbeat)")
+        else:
+            self.v_bridge["labspec"].set(_fmt(se.get("labspec_started"))
+                                         + (f"  ({se['labspec_running_min']:g} min)"
+                                            if se.get("labspec_running_min") else ""))
         self.v_bridge["bstart"].set(_fmt(b.get("bridge_started") or se.get("bridge_started")))
         self.v_bridge["version"].set(_fmt(b.get("version")))
         h = s.get("holder")
@@ -318,7 +397,64 @@ class StatusWindow:
             notes.append(f"request: {r['reason']}")
         self.v_note.set("\n".join(notes))
         self.v_updated.set(f"updated {s.get('time', '')[11:]}  ·  ls6t {s.get('translator')} ({s.get('mode')})")
+        self._show_request(s, r, h)
         self._draw_spectrum()
+
+    # the buttons -------------------------------------------------------------------------------------------
+    @staticmethod
+    def _enable(button, on: bool) -> None:
+        try:
+            button.configure(state=("normal" if on else "disabled"))
+        except Exception:  # noqa: BLE001 - a stand-in in the tests
+            pass
+
+    def _show_request(self, s: dict, r: dict, h: dict | None) -> None:
+        q = s.get("question") or {}
+        running = bool(r and r.get("state") not in FINAL) or bool(h and h.get("request") and h.get("alive"))
+        self._enable(self.b_stop, running)
+        can = bool(q and q.get("remote") and q.get("seq"))
+        self._enable(self.b_no, can)
+        self._enable(self.b_yes, can)
+        notice = q.get("verb") == "notice"
+        try:
+            self.b_yes.configure(text="OK, go ahead" if notice else "Yes, go ahead")
+            self.b_no.configure(text="Cancel" if notice else "No, do not run")
+        except Exception:  # noqa: BLE001
+            pass
+        if q:
+            where = ("" if can else
+                     "  —  answer it in LabSpec's dialog (it was asked there: the bridge waits inside it)"
+                     if not q.get("remote") else "  —  waiting for the bridge to show it")
+            self.v_question.set(f"{r.get('request', '')}: {q.get('text') or q.get('verb')}{where}")
+        elif running:
+            self.v_question.set(f"{r.get('request', '')}: running, no question waiting")
+        else:
+            self.v_question.set("No request running")
+        if self._msg_t and time.time() - self._msg_t > 20:
+            self.v_msg.set("")
+            self._msg_t = 0.0
+
+    def stop(self) -> dict:
+        """STOP at once, no question first (T9.53, 2 Dec: a STOP behind a confirmation acted 15-25 s late)."""
+        from . import panel as PN
+        r = PN.act({"op": "stop", "by": "ui"})
+        self.v_msg.set("STOP sent: the current command stops and the shutter closes" if r.get("ok")
+                       else (r.get("error") or "not sent"))
+        self._msg_t = time.time()
+        return r
+
+    def answer(self, a: str) -> dict:
+        from . import panel as PN
+        q = (self.snapshot or {}).get("question") or {}
+        if q.get("verb") == "notice":
+            a = "ok" if a == "yes" else "cancel"
+        r = PN.act({"op": "answer", "answer": a, "seq": q.get("seq"), "by": "ui"})
+        self.v_msg.set(f"answered {a}" if r.get("ok") else (r.get("error") or "not sent"))
+        self._msg_t = time.time()
+        if r.get("ok"):
+            self._enable(self.b_no, False)          # until the next refresh shows the next question
+            self._enable(self.b_yes, False)
+        return r
 
     def _draw_spectrum(self):
         c = self.canvas
@@ -352,7 +488,10 @@ class StatusWindow:
         c.create_text(L + (x[iy] - x0) * sx, h - B - (y[iy] - y0) * sy - 10, text=f"{x[iy]:.1f}", fill="#b00020")
 
     def run(self):
-        self.root.mainloop()
+        try:
+            self.root.mainloop()
+        finally:
+            self._mark_closed()
 
 
 def _tcl_env() -> None:

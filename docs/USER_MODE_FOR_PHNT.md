@@ -1,7 +1,7 @@
 # ls6t: from one user to admin + user mode. What was built, how, and what we learned
 
 For the developer of **phnt** (phenom-translator, the Thermo Phenom XL SEM), to build the same user mode the same
-way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.16, after
+way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.17, after
 the user-mode brief of 2026-12-01 (*ls6t user mode for a shared facility: design and implementation brief*, which
 follows phnt's own *Phase 2c: user mode for the facility* in phnt's `planning.md`).
 
@@ -99,6 +99,7 @@ Each step was tested on the simulator, then at the instrument (TESTING rows T9.4
 | 2026.12.03.14 | **The audit's follow-up**: `http_util.py`, one base for the three web servers (headers with CSP, a bounded JSON body reader, the local checks); the status loads the profile once; narrower catches. |
 | 2026.12.03.15 | The extension starts under Claude desktop's own Node (`startedAsProgram`: `argv[1]` resolved against `__filename`), found on phnt's. |
 | 2026.12.03.16 | **The client installer** (phnt's design, section 13.4): `ls6t-client install/uninstall/status`, one executable per computer, `ls6t-client-setup.exe` and the one-line `install-ls6t-client.sh`. |
+| 2026.12.03.17 | `ls6t ui` gets phnt's buttons (No / Yes far apart, STOP; while it is open a request asks in LabSpec's non-blocking window so they answer it) and wraps long values; a stopped bridge's old LabSpec start no longer counts as a restart (and an earlier start never does). For phnt: its window already has the buttons; the lesson is the second one, if phnt keeps anything from a heartbeat that stopped. |
 
 Step 5, the U0–U7 acceptance tests with a second account and a second computer, is still to come.
 
@@ -1314,8 +1315,8 @@ panel alone with "no session runs".
   client has, in the Claude app on the Mac; the `.mcpb` passed its CI tests but not yet a real pairing).
 - **U0–U7** at the Raman.
 
-Source: the labspec-translator repository at 2026.12.03.16: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
+Source: the labspec-translator repository at 2026.12.03.17: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
 `sessionui.py`, `adminpanel.py`, `netpanel.py`, `client.py`, `winsetup.py`, `api.py`, `runner_core.py`;
 `mcpb/server/index.js`; `installer/ls6t.nsi`, `ls6t-end.ps1`, `build_mcpb.py`; `tools/ci_session_check.py`;
-`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.16; planning_log.md; TESTING.md
+`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.17; planning_log.md; TESTING.md
 T9.45–T9.63 and U0–U7; ADMIN_GUIDE.md; USER_GUIDE.md.

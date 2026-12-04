@@ -229,6 +229,18 @@ def _session_running() -> bool:
         return False
 
 
+STATUS_WINDOW_FILE = "status_window.json"         # <home>/panel/: `ls6t ui` is open (rewritten every few seconds)
+
+
+def _status_window_open() -> bool:
+    """`ls6t ui` is open on this PC (its Yes / No answer the operator's questions, Nicola, 4 Dec)."""
+    try:
+        d = read_json(config.home() / "panel" / STATUS_WINDOW_FILE, None) or {}
+        return bool(d) and time.time() - float(d.get("time") or 0) < 20 and pid_alive(d.get("pid")) is not False
+    except Exception:  # noqa: BLE001 - only where a question is answered
+        return False
+
+
 def hold_open_reason(prof: dict, laser, kind, seconds: float) -> str:
     """Why the shutter, opened afresh, was held this long before the first spectrum (plan.hold_open_s)."""
     lk = plan.laser_key(prof, laser) if laser is not None else None
@@ -481,7 +493,8 @@ class Ctx:
             panel_, chat_ = bool(op_.get("panel_answers")), bool(op_.get("chat_answers"))
             sess_on_ = _session_running()
             where_ = " or ".join(w_ for w_, on_ in (("the ls6t panel", panel_), ("the chat", chat_),
-                                                    ("the ls6t session window", sess_on_)) if on_)
+                                                    ("the ls6t session window", sess_on_),
+                                                    ("the ls6t status window", _status_window_open())) if on_)
             if where_:
                 params["remote"] = 1
                 params["answer_where"] = where_
@@ -1798,16 +1811,30 @@ def labspec_restart_note() -> str | None:
     except Exception:  # noqa: BLE001
         sc = {}
     started, bs = sc.get("labspec_started"), sc.get("bridge_started")
+    # a bridge that is not running tells what was (Nicola, 4 Dec: its 8 h old heartbeat gave LabSpec's start of the
+    # afternoon, read as a "restart" back from the evening's start, and written over it): neither its LabSpec start
+    # nor its own start counts, and nothing is stored from it
+    if sc.get("bridge_live") is False:
+        bs = None
+        if sc.get("labspec_started_stale"):
+            started = None
     if not started and not bs:
         return None                             # no bridge running: nothing measures now
     d = store.read(LABSPEC_SESSION) or {}
-    same = bool((started and d.get("started") == started)
+    # a start earlier than the one stored is an old reading, not a restart: the stored session stands, unchanged
+    older = bool((started and d.get("started") and _parse_ts(started) and _parse_ts(d["started"])
+                  and _parse_ts(started) < _parse_ts(d["started"]))
+                 or (not started and bs and d.get("bridge_started") and _parse_ts(bs)
+                     and _parse_ts(d["bridge_started"]) and _parse_ts(bs) < _parse_ts(d["bridge_started"])))
+    same = older or bool((started and d.get("started") == started)
                 or (not started and bs and d.get("bridge_started") == bs)
                 or (started and not d.get("started") and bs and d.get("bridge_started") == bs)
                 # a record from before the bridge's start was kept (LabSpec's start only): taken as this session, the
                 # bridge's start added (once, after updating)
                 or (not started and bs and d.get("started") and not d.get("bridge_started")))
-    if same:
+    if older:
+        pass
+    elif same:
         upd = dict(d)
         if started and not d.get("started"):
             upd.update(started=started, uncertain=False)

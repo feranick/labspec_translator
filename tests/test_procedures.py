@@ -3879,6 +3879,48 @@ def test_landing_threshold_capped_and_calibration_relative_to_the_laser_line():
     xcal.clear()
 
 
+def test_restart_note_ignores_a_stopped_bridge_and_an_earlier_start(monkeypatch):
+    """Nicola, 4 Dec (ls6t ui at 01:13): "LabSpec was restarted (16:46:16; before: 23:24:15)": the bridge had been
+    silent for 8 h, its last heartbeat gave LabSpec's start of the afternoon, and that was taken as a restart back
+    from the evening's start, and stored over it. A stopped bridge's values do not count; an earlier start is an old
+    reading, never a restart, and never replaces the stored one."""
+    import labspec_translator.runner as R
+    from labspec_translator import bridge as B
+    rec = {"started": "2026-12-03 23:24:15", "previous": "2026-12-03 16:46:16", "focus_found": True}
+    R.store.write(R.LABSPEC_SESSION, dict(rec))
+    stale = {"labspec_started": "2026-12-03 16:46:16", "bridge_started": "2026-12-03 16:46:35", "bridge_live": False,
+             "labspec_started_stale": True}
+    monkeypatch.setattr(B, "session_context", lambda: dict(stale))
+    assert R.labspec_restart_note() is None and R.store.read(R.LABSPEC_SESSION) == rec
+    # a live reading of an earlier start (a clock or a source that lags): not a restart, nothing stored
+    monkeypatch.setattr(B, "session_context", lambda: {"labspec_started": "2026-12-03 16:46:16", "bridge_live": True})
+    assert R.labspec_restart_note() is None and R.store.read(R.LABSPEC_SESSION) == rec
+    # a restart still pending (no focus yet): an earlier reading keeps the stored note, unchanged
+    R.store.write(R.LABSPEC_SESSION, dict(rec, focus_found=False))
+    n = R.labspec_restart_note()
+    assert n and "23:24:15" in n and "16:46:16" in n and R.store.read(R.LABSPEC_SESSION)["started"] == rec["started"]
+    # a later start, from LabSpec's windows while the bridge is stopped: a real restart
+    R.store.write(R.LABSPEC_SESSION, dict(rec))
+    monkeypatch.setattr(B, "session_context", lambda: {"labspec_started": "2026-12-04 08:00:00", "bridge_live": False,
+                                                       "bridge_started": "2026-12-03 16:46:35"})
+    n = R.labspec_restart_note()
+    assert n and "2026-12-04 08:00:00" in n and "before: 2026-12-03 23:24:15" in n
+    R.store.write(R.LABSPEC_SESSION, {})
+    # session_context marks a stopped bridge's LabSpec start
+    monkeypatch.undo()
+    monkeypatch.setattr(B, "labspec_windows", lambda: None)
+    hb = {"state": "idle", "age_s": 30157.7, "labspec_started": "2026-12-03 16:46:16",
+          "bridge_started": "2026-12-03 16:46:35"}
+    monkeypatch.setattr(B.Bridge, "heartbeat", lambda self: dict(hb))
+    sc = B.session_context()
+    assert sc["bridge_live"] is False and sc["labspec_started_stale"] and "last heartbeat" in sc["labspec_started_from"]
+    hb["age_s"] = 1.0
+    sc = B.session_context()
+    assert sc["bridge_live"] is True and "labspec_started_stale" not in sc
+    assert B.hb_alive({"state": "busy", "blocking": 1, "blocking_s": 100, "age_s": 60})
+    assert not B.hb_alive({"state": "stopped", "age_s": 0}) and not B.hb_alive(None)
+
+
 def test_z_offsets_refused_after_a_labspec_restart_until_a_focus(monkeypatch):
     """Nicola, 2026-11-30: after a LabSpec restart Z reads from a new zero. Z offsets wait for a focus found in the new
     session; a focus study (or autofocus) clears it."""
@@ -4136,7 +4178,7 @@ def test_status_ui_collect_and_window_without_a_display():
         def winfo_height(self):
             return 300
 
-    tk = types.SimpleNamespace(Tk=W, StringVar=Var, BooleanVar=Var, Canvas=W)
+    tk = types.SimpleNamespace(Tk=W, StringVar=Var, BooleanVar=Var, Canvas=W, Button=W)
     ttk = types.SimpleNamespace(Frame=W, LabelFrame=W, Label=W, Button=W, Checkbutton=W)
     win = U.StatusWindow(tk, ttk, interval=2)
     win._show(c)

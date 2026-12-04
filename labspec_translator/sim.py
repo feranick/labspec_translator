@@ -979,7 +979,7 @@ class SimLabSpec:
                     kv = {}
                 if str(kv.get("seq", "")) == str(self.seq):
                     a = str(kv.get("answer", "")).lower()
-                    by = {"chat": "the chat", "session": "the ls6t session window"}.get(
+                    by = {"chat": "the chat", "session": "the ls6t session window", "ui": "the ls6t status window"}.get(
                         str(kv.get("by", "")).lower(), "the ls6t panel")
                     return {"answer": yes if a in ("yes", "ok") else no, "answered_in": by,
                             "answer_after_s": round(time.monotonic() - t0, 2)}

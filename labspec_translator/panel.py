@@ -57,7 +57,9 @@ def question(req: Path | None, hb: dict | None) -> dict | None:
          "waiting_s": round(time.time() - float(w.get("since") or time.time()), 1),
          "choices": w.get("choices") or (["yes", "no"] if w.get("verb") == "confirm" else ["ok", "cancel"]),
          "answer_in": w.get("answer_in") or "LabSpec", "panel_answers": prof_ok and "panel" in str(w.get("answer_in")),
-         "chat_answers": chat_ok and "the chat" in str(w.get("answer_in"))}
+         "chat_answers": chat_ok and "the chat" in str(w.get("answer_in")),
+         # asked in LabSpec's non-blocking window (an answer file is read): the windows at the PC answer it too
+         "remote": str(w.get("answer_in") or "LabSpec") != "LabSpec"}
     if hb and hb.get("verb") == w.get("verb") and hb.get("seq"):
         q["seq"] = str(hb["seq"])
     if not q["chat_answers"]:
@@ -147,9 +149,14 @@ def act(cmd: dict) -> dict:
         if req is None:
             return {"ok": False, "error": "no request is running"}
         from . import api
-        src_ = {"session": "STOP in the ls6t session window", "chat": "the chat"}.get(
-            str((cmd or {}).get("by") or ""), "STOP in the ls6t panel")
-        r = api.cancel(str(req), by=src_)
+        src_ = {"session": "STOP in the ls6t session window", "chat": "the chat",
+                "ui": "STOP in the ls6t status window"}.get(str((cmd or {}).get("by") or ""), "STOP in the ls6t panel")
+        try:
+            r = api.cancel(str(req), by=src_)
+        except OSError as exc:
+            # another account's request on a facility PC: its folder is that account's (Nicola, 4 Dec, ls6t ui)
+            return {"ok": False, "error": f"could not stop {req.name} from this account ({type(exc).__name__}): "
+                                          "stop it in LabSpec, or in the session window of the account running it"}
         return {"ok": True, "stopped": req.name, **{k: r.get(k) for k in ("state", "note", "lock_released")
                                                        if r.get(k) is not None}}
     if op == "answer":
@@ -160,9 +167,11 @@ def act(cmd: dict) -> dict:
         if not q:
             return {"ok": False, "error": "no question is waiting"}
         by = str(cmd.get("by") or "panel")
-        by = by if by in ("chat", "session") else "panel"
-        if by == "session" and ("panel" not in str(q.get("answer_in")) and "chat" not in str(q.get("answer_in"))):
-            # the facility session's window, at the PC: any question asked remotely (panel or chat answers on)
+        by = by if by in ("chat", "session", "ui") else "panel"
+        if by in ("session", "ui") and not q.get("remote"):
+            # at the PC (the facility session's window, `ls6t ui`): any question asked remotely (panel or chat answers
+            # on: LabSpec then shows it in a window that does not block the bridge, which reads the answer file); one
+            # asked in LabSpec's own dialog is answered there (the bridge waits inside that dialog)
             return {"ok": False, "error": "answer it in LabSpec (this question was not asked remotely)"}
         if by == "panel" and not q.get("panel_answers"):
             return {"ok": False, "error": q.get("why_not_here") or "answer it in LabSpec"}
