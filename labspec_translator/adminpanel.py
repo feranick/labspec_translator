@@ -52,7 +52,8 @@ def _policy_raw() -> dict:
 
 def _for_users() -> dict:
     from . import client as CL
-    out = {"client_link": CL.MCPB_LINK, "client_script": CL.SCRIPT_LINK, "client_python": CL.ZIP_LINK,
+    out = {"client_link": CL.MCPB_LINK, "client_setup": CL.SETUP_LINK, "client_sh": f"curl -fsSL {CL.SH_LINK} | sh",
+           "client_script": CL.SCRIPT_LINK, "client_python": CL.ZIP_LINK,
            "client_note": "USER_GUIDE.md, section 1"}
     try:
         from . import netpanel as NP
@@ -410,7 +411,7 @@ function show(d){
   $("forusers").innerHTML = [["Address", f.address], ["Names", [f.hostname, f.fqdn].filter(Boolean).join(", ")],
     ["Network panel port", f.port], ["Panel running", f.panel_running ? "yes" : "no"],
     ["Certificate SHA-256", f.fingerprint || "none yet (made when the network panel first starts)"],
-    ["Client: Claude desktop (extension)", f.client_link], ["Client: ChatGPT / Gemini / Bionic (node)", f.client_script],
+    ["Client: Claude desktop (extension)", f.client_link], ["Client: other chat apps, Windows (setup)", f.client_setup], ["Client: other chat apps, Mac / Linux (Terminal)", f.client_sh], ["Client by hand, with Node", f.client_script],
     ["Client: without Node (Python)", f.client_python], ["Setting up a user's computer", f.client_note]].map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
   $("log").innerHTML = "<tr><th>When</th><th>Who</th><th>Change</th></tr>" + (d.log || []).map(r =>
     `<tr><td>${esc(r.time)}</td><td>${esc(r.by)}</td><td><code>${esc(r.change)}</code></td></tr>`).join("");

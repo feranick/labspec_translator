@@ -13,16 +13,16 @@ from the admin; ls6t refuses anything beyond them and says why.
 ## 1. One-time set-up on your own computer
 
 You need a chat app that runs MCP tools and the **ls6t client**, which connects your chat to a session at the Raman
-PC. The client comes in three forms; use the first that fits your app.
+PC. Use the first row that fits your app; none of them needs Node.js or Python.
 
-| Your app | Client | You install |
+| Your app | Client | How |
 |---|---|---|
-| Claude desktop app | **ls6t-client.mcpb**, the one-click extension (1a) | nothing else |
-| ChatGPT desktop app / Codex, Gemini CLI, LM Studio Bionic | **ls6t-client.js**, the same client as one script (1b) | Node.js (Gemini CLI and Codex CLI already need it) |
-| Any of them, without Node.js | the Python client (1c) | Python 3.8 or newer |
+| Claude desktop app | **ls6t-client.mcpb**, the one-click extension | 1a |
+| ChatGPT desktop app / Codex, Gemini CLI, LM Studio and LM Studio Bionic, Claude Code, Cursor | the client installer: **ls6t-client-setup.exe** (Windows) or one line in Terminal (Mac, Linux) | 1b |
+| Any MCP app, set up by hand | the client alone (one executable), or `ls6t-client.js` with Node.js, or the Python client | 1c |
 
-All three are the same client and keep their data (the session's token, each PC's fingerprint) in the same folder,
-`~/.ls6t-client` (Windows: `C:\Users\you\.ls6t-client`). Use the name `ls6t-raman` in your app.
+All of them are the same client and keep their data (the session's token, each PC's fingerprint) in the same folder,
+`~/.ls6t-client` (Windows: `C:\Users\you\.ls6t-client`). The entry is named `ls6t-raman` in every app.
 
 ### 1a. Claude desktop app: the extension
 
@@ -31,101 +31,134 @@ All three are the same client and keep their data (the session's token, each PC'
    It asks for nothing: the PC's address and the code come later, through the chat.
 3. It shows as **ls6t: XploRA Raman**. Claude runs it with its own Node.js: nothing else to install.
 
-To update: download the file again and open it. If you had added the Python client to `claude_desktop_config.json`
-before, remove that entry so the tools are not listed twice.
+To update: download the file again and open it. If you had added the client to `claude_desktop_config.json` by hand
+before, remove that `ls6t-raman` entry so the tools are not listed twice.
 
-### 1b. ChatGPT / Codex, Gemini CLI, LM Studio Bionic: the client script
+### 1b. The other chat apps: the client installer
 
-These apps don't install `.mcpb` files; they run the same client as one script with Node.js.
+The installer puts the client on your computer as one program (no Node.js, no Python) and adds the `ls6t-raman` entry
+to every chat app it finds: ChatGPT desktop / Codex (`~/.codex/config.toml`), Gemini CLI (`~/.gemini/settings.json`),
+LM Studio (`~/.lmstudio/mcp.json`), LM Studio Bionic (`~/.lmstudio/apps/bionic/.internal/ng-mcp.json`), Claude Code
+(`~/.claude.json`) and Cursor (`~/.cursor/mcp.json`). It changes only its own entry, keeps a copy of each file as it
+was before the first change (`<file>.ls6t-backup`, never overwritten), and leaves a file it cannot read safely (JSON
+with comments, say) exactly as it is and tells you. The Claude desktop app is left alone: it has the extension (1a).
 
-1. **Node.js** (version 18 or newer). Gemini CLI and Codex CLI need it already; otherwise install the LTS version
-   from <https://nodejs.org>. Its full path: on a Mac `which node` in Terminal (e.g. `/opt/homebrew/bin/node` or
-   `/usr/local/bin/node`); on Windows `where.exe node` in PowerShell (e.g. `C:\Program Files\nodejs\node.exe`).
-   Use the full path in the entries below: apps started from the Dock or Start menu may not find a bare `node`.
-2. Download **<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client.js>** and keep it
-   somewhere permanent, e.g. `~/Software/ls6t-client.js` (Windows: `C:\Users\you\Software\ls6t-client.js`). To
-   update, download it again over the same file and restart the app.
-3. Add it to your app. Quit the app before editing its file, and start it again after.
+**Quit the chat apps first** (some write their settings again when they quit), and open them again after.
 
-**ChatGPT desktop app (and Codex CLI / IDE)**: they share `~/.codex/config.toml` (Windows:
-`%USERPROFILE%\.codex\config.toml`). Add:
+- **Windows**: download and run **<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client-setup.exe>**. It installs for your account only (no
+  administrator) in `C:\Users\you\AppData\Local\Programs\ls6t-client\ls6t-client.exe` and lists each app it changed.
+  To remove it: *Settings > Apps > ls6t client*, which also takes the entries out of the apps.
+- **Mac or Linux**: in Terminal,
+
+  ```sh
+  curl -fsSL https://github.com/feranick/labspec_translator/releases/latest/download/install-ls6t-client.sh | sh
+  ```
+
+  It picks the program for your computer (Apple Silicon, Intel Mac or Linux x64), checks its SHA-256 against the
+  release, puts it in **`~/.ls6t-client/bin/ls6t-client`** and adds the entries. To choose apps:
+  `... | sh -s -- --apps codex,gemini`.
+
+An app installed later, or an update: run the installer again (it replaces the program and leaves correct entries as
+they are). From a terminal, the program itself does the same and more:
+
+```sh
+~/.ls6t-client/bin/ls6t-client status                  # each app: found, entry, the program it points to
+~/.ls6t-client/bin/ls6t-client install --apps cursor   # apps: codex, gemini, lmstudio, bionic, claude-code, cursor, claude, all
+~/.ls6t-client/bin/ls6t-client uninstall               # the ls6t-raman entries out of every app
+```
+
+(Windows: `& "$env:LOCALAPPDATA\Programs\ls6t-client\ls6t-client.exe" status` in PowerShell.) `--apps claude` adds
+the entry to the Claude desktop app's own file too, for a computer that cannot use the extension; with the extension
+installed as well, the tools would be listed twice.
+
+### 1c. By hand
+
+**The client alone (one executable, nothing else needed).** The release has it built for each computer:
+`ls6t-client-windows-x64.exe`, `ls6t-client-macos-arm64.gz` (Apple Silicon), `ls6t-client-macos-x64.gz` (Intel Mac),
+`ls6t-client-linux-x64.gz`, each with its `.sha256`. Save it **where the installers put it**, so that running an
+installer later replaces it in place and `status` finds it:
+
+| Computer | Save it as |
+|---|---|
+| Windows | `C:\Users\you\AppData\Local\Programs\ls6t-client\ls6t-client.exe` (`%LOCALAPPDATA%\Programs\ls6t-client\ls6t-client.exe`) |
+| Mac, Linux | `/Users/you/.ls6t-client/bin/ls6t-client` (Linux: `/home/you/.ls6t-client/bin/ls6t-client`) |
+
+On a Mac or Linux, unzip it there and make it runnable (Mac, Apple Silicon shown):
+
+```sh
+mkdir -p ~/.ls6t-client/bin && cd ~/.ls6t-client/bin
+curl -fsSLO https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client-macos-arm64.gz
+curl -fsSLO https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client-macos-arm64.sha256
+gunzip -f ls6t-client-macos-arm64.gz && shasum -a 256 -c ls6t-client-macos-arm64.sha256
+mv ls6t-client-macos-arm64 ls6t-client && chmod 755 ls6t-client && xattr -d com.apple.quarantine ls6t-client 2>/dev/null
+rm -f ls6t-client-macos-arm64.sha256
+```
+
+Then either run `~/.ls6t-client/bin/ls6t-client install` (1b), or write the entries yourself with the program's
+**full path** as the `command` and **no `args`** (apps started from the Dock or Start menu do not expand `~` or
+`%LOCALAPPDATA%`: write the path out).
+
+**ChatGPT desktop app (and Codex CLI / IDE)**: `~/.codex/config.toml` (Windows: `%USERPROFILE%\.codex\config.toml`):
 
 ```toml
 [mcp_servers.ls6t-raman]
-command = "/opt/homebrew/bin/node"
-args = ["/Users/you/Software/ls6t-client.js"]
+command = "/Users/you/.ls6t-client/bin/ls6t-client"
+args = []
 tool_timeout_sec = 120
 ```
 
-On Windows use single quotes for paths, which keep backslashes as they are:
-`command = 'C:\Program Files\nodejs\node.exe'`, `args = ['C:\Users\you\Software\ls6t-client.js']`.
+On Windows use single quotes, which keep backslashes as they are:
+`command = 'C:\Users\you\AppData\Local\Programs\ls6t-client\ls6t-client.exe'`.
 
-**Gemini CLI**: `~/.gemini/settings.json` (Windows: `%USERPROFILE%\.gemini\settings.json`), inside
-`"mcpServers": { ... }`:
+**Gemini CLI** (`~/.gemini/settings.json`), **Cursor** (`~/.cursor/mcp.json`), **LM Studio** (`~/.lmstudio/mcp.json`),
+**Claude Code** (`~/.claude.json`, add `"type": "stdio"`), inside `"mcpServers": { ... }`:
 
 ```json
 "ls6t-raman": {
-  "command": "/opt/homebrew/bin/node",
-  "args": ["/Users/you/Software/ls6t-client.js"]
+  "command": "/Users/you/.ls6t-client/bin/ls6t-client",
+  "args": []
 }
 ```
 
-On Windows, double the backslashes in JSON: `"command": "C:\\Program Files\\nodejs\\node.exe"`,
-`"args": ["C:\\Users\\you\\Software\\ls6t-client.js"]`. Mind the commas between entries, and none after the last.
+On Windows, double the backslashes in JSON:
+`"command": "C:\\Users\\you\\AppData\\Local\\Programs\\ls6t-client\\ls6t-client.exe"`. Mind the commas between
+entries, and none after the last.
 
-**LM Studio Bionic** (LM Studio's agent app; its own list, not LM Studio's `mcp.json`): quit Bionic, then edit
-`~/.lmstudio/apps/bionic/.internal/ng-mcp.json` (Windows: `%USERPROFILE%\.lmstudio\apps\bionic\.internal\ng-mcp.json`),
-adding to its `"servers": [ ... ]` list:
+**LM Studio Bionic** (its own list, not LM Studio's `mcp.json`): quit Bionic, then add to the `"servers": [ ... ]`
+list of `~/.lmstudio/apps/bionic/.internal/ng-mcp.json`:
 
 ```json
 {
   "id": "3f2b8c1e-7a4d-4e9b-9c55-2d6f1a0b7e42",
   "name": "ls6t-raman",
   "enabled": true,
-  "connection": {
-    "type": "stdio",
-    "command": "/opt/homebrew/bin/node",
-    "args": ["/Users/you/Software/ls6t-client.js"]
-  }
+  "connection": {"type": "stdio", "command": "/Users/you/.ls6t-client/bin/ls6t-client", "args": []}
 }
 ```
 
 The `id` must be unique in that list: any new UUID will do (`uuidgen` on a Mac, `[guid]::NewGuid()` in PowerShell).
-If the file does not exist yet, start Bionic once, quit it, and look again. Check that `ls6t-raman` is switched on in
-Bionic's Settings > MCP.
+If the file does not exist yet, start Bionic once, quit it, and look again.
 
-### 1c. Without Node.js: the Python client
+**With Node.js instead**: `ls6t-client.js` (<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client.js>) is the same client as one script. Keep it at
+`~/.ls6t-client/bin/ls6t-client.js` (Windows: `C:\Users\you\.ls6t-client\bin\ls6t-client.js`, where
+`node ls6t-client.js install` copies itself); the `command` is node's full path (`which node` on a Mac, e.g.
+`/opt/homebrew/bin/node`; `where.exe node` on Windows, e.g. `C:\Program Files\nodejs\node.exe`) and the `args` the
+script's full path, e.g. `["/Users/you/.ls6t-client/bin/ls6t-client.js"]`.
 
-The same client as a small Python program that needs no extra packages: Python 3.8 or newer (macOS has
-`/usr/bin/python3`; on Windows, install Python 3 from python.org).
-
-1. Download ls6t: **<https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip>** and unzip it. It
-   makes a folder named **`labspec_translator-main`** (note the `-main`), with a `labspec_translator` folder inside.
-   Move it somewhere permanent, e.g. `~/Software/labspec_translator-main`.
-2. In each entry of 1b, replace the command and arguments: the command is your Python's full path (Mac
-   `/usr/bin/python3`; Windows, in PowerShell, `py -3 -c "import sys; print(sys.executable)"`), the arguments
-   `["-m", "labspec_translator.client"]`, and add an environment variable **`PYTHONPATH` set to the outer folder,
-   `…/labspec_translator-main`** (not the inner `labspec_translator` folder). For Claude desktop, the entry goes in
-   `claude_desktop_config.json` (Mac `~/Library/Application Support/Claude/`, Windows `%APPDATA%\Claude\`):
-
-   ```json
-   "ls6t-raman": {
-     "command": "/usr/bin/python3",
-     "args": ["-m", "labspec_translator.client"],
-     "env": {"PYTHONPATH": "/Users/you/Software/labspec_translator-main"}
-   }
-   ```
-
-   Codex: `args = ["-m", "labspec_translator.client"]` and a `[mcp_servers.ls6t-raman.env]` table with `PYTHONPATH`;
-   Bionic: `"env": {"PYTHONPATH": "..."}` inside `"connection"`.
-3. To update, download and unzip again over the same folder, then restart your chat app.
+**The Python client** (Python 3.8 or newer, no packages): download
+<https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip> and unzip it somewhere permanent, e.g.
+`~/Software/labspec_translator-main` (the outer folder, with a `labspec_translator` folder inside). The `command` is
+Python's full path (Mac `/usr/bin/python3`; Windows `py -3 -c "import sys; print(sys.executable)"`), the `args`
+`["-m", "labspec_translator.client"]`, and an environment variable **`PYTHONPATH` set to the outer folder**:
+`"env": {"PYTHONPATH": "/Users/you/Software/labspec_translator-main"}` (Codex: a `[mcp_servers.ls6t-raman.env]`
+table; Bionic: `"env"` inside `"connection"`).
 
 ### 1d. Check
 
-Start the app, open a new chat: the `ls6t-raman` tools (pair, check_connection and the Raman's tools) are listed. If
-they are not, the path is the usual cause: the full path of `node` (or Python) and of `ls6t-client.js` (or
-`PYTHONPATH`, the `labspec_translator-main` folder itself). From a terminal, `node ~/Software/ls6t-client.js
---version` prints the client's version.
+Open the app again, start a new chat: the `ls6t-raman` tools (pair, check_connection and the Raman's tools) are
+listed. If they are not, `ls6t-client status` (1b) shows each app's entry and says MISSING when the program it points
+to is not there; by hand, the full paths are the usual cause. `~/.ls6t-client/bin/ls6t-client --version` prints the
+client's version.
 
 ---
 
@@ -195,7 +228,7 @@ they are not, the path is the usual cause: the full path of `node` (or Python) a
 | "this session token is not valid any more ... pair again" | Another chat paired with your session (only one at a time). Connect again with a new code. |
 | "no ls6t session runs on this PC" | The network panel is running instead of a session: tell the admin. |
 | "... not allowed ... ask the instrument's admin" | That's beyond your limits (power, kind of measurement, time). Ask for less, or ask the admin. |
-| The tools don't appear in the chat | Quit the chat app completely and reopen it. Claude desktop: check that *ls6t: XploRA Raman* is installed and switched on in *Settings > Extensions*. Other apps: check the full paths of `node` and `ls6t-client.js` (Python client: `PYTHONPATH` is the `labspec_translator-main` folder) and the commas. |
+| The tools don't appear in the chat | Quit the chat app completely and reopen it. Claude desktop: check that *ls6t: XploRA Raman* is installed and switched on in *Settings > Extensions*. Other apps: run `ls6t-client status` (section 1b): it shows each app's entry and the program it points to; by hand, check the full paths and the commas (Python client: `PYTHONPATH` is the `labspec_translator-main` folder). |
 | Claude desktop: the extension is installed but *Unable to connect to extension* (or it never answers) | Update to the extension from 2026.12.03.15 or later (earlier ones never started under Claude desktop's own Node). Its error messages go to the Claude app's main log as `[UtilityProcess stderr]`, not to the extension's own log: on a Mac `~/Library/Logs/Claude/main.log`, on Windows the Claude app's `logs` folder (`%APPDATA%\Claude\logs`). |
 | After updating the client, nothing changed | Quit the chat app completely and reopen it: the client loads its code when the app starts. |
 | "not reliable" results | Read the reason. Most often: calibrate the zero on Si again, refocus, or use a lower filter if saturated. |

@@ -39,7 +39,9 @@ from . import __version__
 REPO = "https://github.com/feranick/labspec_translator"
 RELEASE = f"{REPO}/releases/latest"                          # the page with both files below
 MCPB_LINK = f"{RELEASE}/download/ls6t-client.mcpb"         # Claude desktop: the extension (step 3)
-SCRIPT_LINK = f"{RELEASE}/download/ls6t-client.js"         # the other chat apps: `node ls6t-client.js`
+SCRIPT_LINK = f"{RELEASE}/download/ls6t-client.js"         # the other chat apps with Node.js, by hand
+SETUP_LINK = f"{RELEASE}/download/ls6t-client-setup.exe"   # the other chat apps, Windows: the client installer
+SH_LINK = f"{RELEASE}/download/install-ls6t-client.sh"     # the other chat apps, Mac / Linux: `curl -fsSL ... | sh`
 ZIP_LINK = f"{REPO}/archive/refs/heads/main.zip"           # this Python client (unzips to labspec_translator-main)
 
 PROTOCOL = "2025-06-18"

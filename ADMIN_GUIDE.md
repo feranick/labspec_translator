@@ -98,11 +98,15 @@ computer. Send them [USER_GUIDE.md](USER_GUIDE.md) (section 1); the client comes
 - **Claude desktop app:** `ls6t-client.mcpb`, a one-click extension
   (<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client.mcpb>). Claude runs it with
   its own Node.js; it asks nothing at install, and the same file serves every PC and every user.
-- **ChatGPT / Codex, Gemini CLI, LM Studio Bionic:** these apps don't install `.mcpb` files; they run
-  `ls6t-client.js` (<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client.js>) with
-  Node.js (`node ls6t-client.js` in their MCP settings).
-- **Without Node.js:** the Python client from <https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip>
-  (it unzips to `labspec_translator-main`, which is their `PYTHONPATH`).
+- **ChatGPT / Codex, Gemini CLI, LM Studio and Bionic, Claude Code, Cursor:** the client installer, which puts the
+  client on their computer as one program (no Node.js, no Python) and adds the `ls6t-raman` entry to each app it
+  finds: on Windows `ls6t-client-setup.exe`
+  (<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client-setup.exe>, per user, no
+  administrator); on a Mac or Linux one line in Terminal,
+  `curl -fsSL https://github.com/feranick/labspec_translator/releases/latest/download/install-ls6t-client.sh | sh`.
+- **By hand:** the same program alone (`ls6t-client-<computer>`, saved where the installers put it), `ls6t-client.js`
+  with Node.js, or the Python client from <https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip>
+  (USER_GUIDE.md, section 1c).
 
 The session window and the admin page (*For users*) show the links too. The CI workflow builds the `.mcpb` and the
 `.js` for each version tag and attaches them to the release.

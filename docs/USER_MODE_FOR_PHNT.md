@@ -1,7 +1,7 @@
 # ls6t: from one user to admin + user mode. What was built, how, and what we learned
 
 For the developer of **phnt** (phenom-translator, the Thermo Phenom XL SEM), to build the same user mode the same
-way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.15, after
+way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.16, after
 the user-mode brief of 2026-12-01 (*ls6t user mode for a shared facility: design and implementation brief*, which
 follows phnt's own *Phase 2c: user mode for the facility* in phnt's `planning.md`).
 
@@ -97,6 +97,8 @@ Each step was tested on the simulator, then at the instrument (TESTING rows T9.4
 | 2026.12.03.10–12 | **Step 4: the per-machine installer**, with its CI test (install, session, pair, a spectrum, update over a running session, a second account, uninstall). .11 and .12 only fixed the CI test. |
 | 2026.12.03.13 | **An external audit's fixes**: one bridge folder for every account on a facility PC; `reanalyse` in a child process; `session_end.json`; `/mcp` params checked; negative Content-Length refused; the CSV file name sanitized; the pairing pause outside the lock; client parity (bad address, pins by host:port, safe writes); the SSH panel's stderr drained. |
 | 2026.12.03.14 | **The audit's follow-up**: `http_util.py`, one base for the three web servers (headers with CSP, a bounded JSON body reader, the local checks); the status loads the profile once; narrower catches. |
+| 2026.12.03.15 | The extension starts under Claude desktop's own Node (`startedAsProgram`: `argv[1]` resolved against `__filename`), found on phnt's. |
+| 2026.12.03.16 | **The client installer** (phnt's design, section 13.4): `ls6t-client install/uninstall/status`, one executable per computer, `ls6t-client-setup.exe` and the one-line `install-ls6t-client.sh`. |
 
 Step 5, the U0–U7 acceptance tests with a second account and a second computer, is still to come.
 
@@ -880,6 +882,18 @@ mode 0700, files 0600):
 - **The user never edits code or a line by hand.** Nicola rejected "ask someone to give you the code" and any step
   that needs a manual edit: everything comes from the release links.
 
+### 13.4 The client installer (2026.12.03.16, from phnt's own spec)
+
+ls6t took this from phnt (phnt 2026.12.03.16, its CLIENT_INSTALLER_FOR_LS6T.md), with the names changed: the same
+design, app table, formats, executable build, installers, CI and tests. In ls6t:
+`ls6t-client install / uninstall / status` in `mcpb/server/index.js`; `installer/build_client_exe.py`;
+`installer/ls6t-client.nsi` (`ls6t-client-setup.exe`); `installer/install-ls6t-client.sh`; the `client`,
+`client-macos` and `windows` jobs of `installer.yml`; `tests/test_client_install.py`. One change to phnt's user guide
+(Nicola, 3 Dec): where it says to keep the executable alone "somewhere permanent", ls6t's USER_GUIDE 1c names the
+place, the one the installers use (Windows `%LOCALAPPDATA%\Programs\ls6t-client\ls6t-client.exe`, Mac / Linux
+`~/.ls6t-client/bin/ls6t-client`), so a later installer run replaces it in place and `status` finds it. phnt's guide
+could say the same with its own names.
+
 ---
 
 ## 14. The per-machine installer
@@ -1300,8 +1314,8 @@ panel alone with "no session runs".
   client has, in the Claude app on the Mac; the `.mcpb` passed its CI tests but not yet a real pairing).
 - **U0–U7** at the Raman.
 
-Source: the labspec-translator repository at 2026.12.03.15: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
+Source: the labspec-translator repository at 2026.12.03.16: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
 `sessionui.py`, `adminpanel.py`, `netpanel.py`, `client.py`, `winsetup.py`, `api.py`, `runner_core.py`;
 `mcpb/server/index.js`; `installer/ls6t.nsi`, `ls6t-end.ps1`, `build_mcpb.py`; `tools/ci_session_check.py`;
-`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.15; planning_log.md; TESTING.md
+`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.16; planning_log.md; TESTING.md
 T9.45–T9.63 and U0–U7; ADMIN_GUIDE.md; USER_GUIDE.md.

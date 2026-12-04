@@ -240,4 +240,5 @@ def test_the_installer_is_per_machine():
     assert "(Join-Path $FacilityDir 'instrument.lock')" in end
     yml = (root / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
     assert "tools\\ci_session_check.py" in yml and (root / "tools" / "ci_session_check.py").exists()
-    assert '$dir = "$env:ProgramFiles\\ls6t"' in yml and "LOCALAPPDATA\\Programs\\ls6t" not in yml
+    # the old per-user path is gone (the users' client, ls6t-client, installs per user on purpose)
+    assert '$dir = "$env:ProgramFiles\\ls6t"' in yml and not re.search(r"LOCALAPPDATA\\Programs\\ls6t(?!-client)", yml)

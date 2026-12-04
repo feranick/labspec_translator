@@ -26,6 +26,7 @@ const readline = require('readline');
 const tls = require('tls');
 
 const PROTOCOL = '2025-06-18';
+const RELEASE = 'https://github.com/feranick/labspec_translator/releases/latest';
 const TIMEOUT_S = 70;          // a call, once connected (the PC's tools wait up to 40 s)
 const CONNECT_S = 10;          // the connection itself (an ended session's port is silent: the firewall drops it)
 const VERSION = (() => {
@@ -440,6 +441,318 @@ function serve() {
   });
 }
 
+// ---------------------------------------------------------------- install / uninstall / status
+// The client installs itself into the other chat apps' settings (as phnt's client does, phnt 2026.12.03.16): the
+// Windows setup and the one-line shell script only put the file in place and run `install`. Written once, the same in
+// the single executable and in the plain .js.
+//   ls6t-client install [--apps codex,gemini,bionic,lmstudio,claude-code,cursor,claude | all] [--no-copy] [--json]
+//   ls6t-client uninstall [--apps ...] [--json]
+//   ls6t-client status [--json]
+// (--home DIR points everything at another home folder: for the tests.)
+const ENTRY = 'ls6t-raman';
+const APP_ORDER = ['codex', 'gemini', 'bionic', 'lmstudio', 'claude-code', 'cursor', 'claude'];
+
+function isSea() {
+  try { return require('node:sea').isSea(); } catch (e) { return false; }
+}
+
+function claudeDir(home, env) {
+  if (process.platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'Claude');
+  if (process.platform === 'win32') return path.join(env.appdata, 'Claude');
+  return path.join(home, '.config', 'Claude');
+}
+
+function appTable(home, env) {
+  const j = (...p) => path.join(home, ...p);
+  return {
+    codex: { label: 'ChatGPT desktop / Codex', file: j('.codex', 'config.toml'), marker: j('.codex'), kind: 'toml' },
+    gemini: { label: 'Gemini CLI', file: j('.gemini', 'settings.json'), marker: j('.gemini'), kind: 'json' },
+    bionic: { label: 'LM Studio Bionic', file: j('.lmstudio', 'apps', 'bionic', '.internal', 'ng-mcp.json'),
+      marker: j('.lmstudio', 'apps', 'bionic'), kind: 'bionic' },
+    lmstudio: { label: 'LM Studio', file: j('.lmstudio', 'mcp.json'), marker: j('.lmstudio'), kind: 'json' },
+    'claude-code': { label: 'Claude Code', file: j('.claude.json'), marker: j('.claude.json'), alt: j('.claude'),
+      kind: 'json', extra: { type: 'stdio' }, env: true },
+    cursor: { label: 'Cursor', file: j('.cursor', 'mcp.json'), marker: j('.cursor'), kind: 'json' },
+    claude: { label: 'Claude desktop', file: path.join(claudeDir(home, env), 'claude_desktop_config.json'),
+      marker: claudeDir(home, env), kind: 'json', optIn: true },
+  };
+}
+
+function exists(p) { try { fs.statSync(p); return true; } catch (e) { return false; } }
+
+function writeWhole(file, text, mode) {
+  // written whole or not at all: a temporary file, then a rename; the file's mode kept
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.ls6t-tmp`;
+  fs.writeFileSync(tmp, text, { encoding: 'utf8', mode: mode || 0o644 });
+  if (mode) { try { fs.chmodSync(tmp, mode); } catch (e) { /* Windows */ } }
+  fs.renameSync(tmp, file);
+}
+
+function backupOnce(file) {
+  // one backup, of the file as it was before the client first changed it; never overwritten (a backup per run could
+  // replace the user's original with the client's own version: phnt, 3 Dec)
+  const b = `${file}.ls6t-backup`;
+  if (exists(file) && !exists(b)) fs.copyFileSync(file, b);
+  return exists(b) ? b : null;
+}
+
+function tomlHeader(line) {
+  const m = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$/.exec(line);
+  return m ? m[1] : null;
+}
+
+function tomlOurs(name) {
+  // [mcp_servers.ls6t-raman], [mcp_servers."ls6t-raman"], and their sub-tables ([mcp_servers.ls6t-raman.env])
+  const n = name.replace(/\s*\.\s*/g, '.');
+  return n === `mcp_servers.${ENTRY}` || n === `mcp_servers."${ENTRY}"` ||
+    n.startsWith(`mcp_servers.${ENTRY}.`) || n.startsWith(`mcp_servers."${ENTRY}".`);
+}
+
+function tomlWithout(text) {
+  // our table and its sub-tables removed as text, from their header to the next header; everything else as it was
+  const out = []; let ours = false;
+  for (const line of text.split(/\r?\n/)) {
+    const h = tomlHeader(line);
+    if (h !== null) ours = tomlOurs(h);
+    if (!ours) out.push(line);
+  }
+  return out.join('\n').replace(/\s+$/, '');
+}
+
+function tomlBlock(prog) {
+  // strings as JSON writes them: valid TOML basic strings, Windows backslashes included
+  return [`[mcp_servers.${ENTRY}]`, `command = ${JSON.stringify(prog.command)}`,
+    `args = [${prog.args.map((a) => JSON.stringify(a)).join(', ')}]`, 'tool_timeout_sec = 120'].join('\n');
+}
+
+function editApp(name, app, prog, remove) {
+  const res = { app: name, label: app.label, file: app.file };
+  const had = exists(app.file);
+  let mode = null;
+  let raw = '';
+  if (had) {
+    raw = fs.readFileSync(app.file, 'utf8');
+    try { mode = fs.statSync(app.file).mode & 0o777; } catch (e) { mode = null; }
+  }
+  let next;
+  if (app.kind === 'toml') {
+    const hasOurs = raw.split(/\r?\n/).some((l) => { const h = tomlHeader(l); return h !== null && tomlOurs(h); });
+    if (remove && !hasOurs) return Object.assign(res, { result: 'nothing to remove' });
+    const nl = raw.includes('\r\n') ? '\r\n' : '\n';            // the file's own line ends kept
+    const base = tomlWithout(raw);
+    next = remove ? (base ? base + '\n' : '') : (base ? base + '\n\n' : '') + tomlBlock(prog) + '\n';
+    next = next.replace(/\r?\n/g, nl);
+  } else {
+    let data = {};
+    if (had && raw.trim()) {
+      try { data = JSON.parse(raw); } catch (e) {
+        return Object.assign(res, { result: 'refused', why: `not plain JSON (comments?): left exactly as it is (${e.message})` });
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        return Object.assign(res, { result: 'refused', why: 'not a JSON object: left exactly as it is' });
+      }
+    } else if (app.kind === 'bionic' && !remove) {
+      return Object.assign(res, { result: 'refused', why: 'no ng-mcp.json yet: start Bionic once, quit it, and install again' });
+    } else if (remove) {
+      return Object.assign(res, { result: 'nothing to remove' });
+    }
+    const before = JSON.stringify(data);
+    if (app.kind === 'bionic') {
+      const servers = Array.isArray(data.servers) ? data.servers : [];
+      const i = servers.findIndex((s) => s && s.name === ENTRY);
+      if (remove) {
+        if (i >= 0) servers.splice(i, 1);
+      } else {
+        const want = { id: i >= 0 && servers[i].id ? servers[i].id : crypto.randomUUID(), name: ENTRY, enabled: true,
+          connection: { type: 'stdio', command: prog.command, args: prog.args } };
+        if (i >= 0) servers[i] = want; else servers.push(want);
+      }
+      data.servers = servers;
+    } else {
+      const ms = data.mcpServers && typeof data.mcpServers === 'object' && !Array.isArray(data.mcpServers)
+        ? data.mcpServers : {};
+      if (remove) {
+        delete ms[ENTRY];
+      } else {
+        ms[ENTRY] = Object.assign({}, app.extra || {}, { command: prog.command, args: prog.args },
+          app.env ? { env: {} } : {});
+      }
+      data.mcpServers = ms;
+    }
+    if (JSON.stringify(data) === before && had) {
+      return Object.assign(res, { result: remove ? 'nothing to remove' : 'already there' });
+    }
+    next = JSON.stringify(data, null, 2) + '\n';
+  }
+  if (had && next === raw) return Object.assign(res, { result: remove ? 'nothing to remove' : 'already there' });
+  const backup = backupOnce(app.file);
+  writeWhole(app.file, next, mode);
+  return Object.assign(res, { result: remove ? 'removed' : (had ? 'added' : 'added (a new file)'),
+    ...(backup ? { backup } : {}) });
+}
+
+function readEntry(name, app) {
+  // the entry as the app's file has it now (status)
+  if (!exists(app.file)) return null;
+  const raw = fs.readFileSync(app.file, 'utf8');
+  if (app.kind === 'toml') {
+    let ours = false; let cmd = null;
+    for (const line of raw.split(/\r?\n/)) {
+      const h = tomlHeader(line);
+      if (h !== null) ours = tomlOurs(h);
+      const m = ours && /^\s*command\s*=\s*(".*")\s*$/.exec(line);
+      if (m) { try { cmd = JSON.parse(m[1]); } catch (e) { cmd = m[1]; } }
+    }
+    return cmd === null ? null : { command: cmd };
+  }
+  let data;
+  try { data = JSON.parse(raw); } catch (e) { return { unreadable: true }; }
+  if (app.kind === 'bionic') {
+    const s = (data.servers || []).find((x) => x && x.name === ENTRY);
+    return s ? { command: (s.connection || {}).command, args: (s.connection || {}).args } : null;
+  }
+  const e = (data.mcpServers || {})[ENTRY];
+  return e ? { command: e.command, args: e.args } : null;
+}
+
+function placeProgram(home, noCopy) {
+  // the program the entries run: the single executable itself, or node with this script; copied to
+  // ~/.ls6t-client/bin unless it is already there (or --no-copy: the Windows setup keeps it in its own folder)
+  const sea = isSea();
+  const src = sea ? process.execPath : __filename;
+  const binDir = path.join(home, '.ls6t-client', 'bin');
+  const target = path.join(binDir, sea ? (process.platform === 'win32' ? 'ls6t-client.exe' : 'ls6t-client')
+    : 'ls6t-client.js');
+  let where = src;
+  let copied = false;
+  const real = (p) => { try { return fs.realpathSync(p); } catch (e) { return path.resolve(p); } };
+  if (!noCopy && real(src) !== real(target)) {
+    fs.mkdirSync(binDir, { recursive: true });
+    const tmp = `${target}.ls6t-tmp`;
+    fs.copyFileSync(src, tmp);
+    try { fs.chmodSync(tmp, 0o755); } catch (e) { /* Windows */ }
+    fs.renameSync(tmp, target);
+    where = target;
+    copied = true;
+  } else if (!noCopy) {
+    where = target;
+  }
+  return { sea, copied, command: sea ? where : process.execPath, args: sea ? [] : [where], program: where };
+}
+
+function parseInstallArgs(argv) {
+  const o = { apps: null, noCopy: false, json: false, home: null };
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--no-copy') o.noCopy = true;
+    else if (a === '--json') o.json = true;
+    else if (a === '--apps') o.apps = String(argv[++i] || '');
+    else if (a.startsWith('--apps=')) o.apps = a.slice(7);
+    else if (a === '--home') o.home = argv[++i];
+    else if (a.startsWith('--home=')) o.home = a.slice(7);
+    else return { error: `unknown option ${a}` };
+  }
+  return o;
+}
+
+function installCmd(argv) {
+  const action = argv[0];
+  const o = parseInstallArgs(argv);
+  if (o.error) {
+    console.log(`${o.error}\nusage: ls6t-client ${action} [--apps ${APP_ORDER.join(',')} | all] [--no-copy] [--json]`);
+    return 2;
+  }
+  const home = o.home ? path.resolve(o.home) : os.homedir();
+  const env = { appdata: o.home ? path.join(home, 'AppData', 'Roaming')
+    : (process.env.APPDATA || path.join(home, 'AppData', 'Roaming')) };
+  const table = appTable(home, env);
+  const found = (n) => exists(table[n].marker) || (table[n].alt ? exists(table[n].alt) : false);
+  const out = { action, version: VERSION, home, apps: [] };
+  if (action === 'status') {
+    for (const n of APP_ORDER) {
+      const e = found(n) ? readEntry(n, table[n]) : null;
+      const prog = e && e.command ? (e.args && e.args.length ? e.args[e.args.length - 1] : e.command) : null;
+      out.apps.push({ app: n, label: table[n].label, found: found(n), file: table[n].file, entry: e,
+        ...(prog && !exists(prog) ? { missing: `MISSING: ${prog}: install again` } : {}) });
+    }
+    return say(out, o.json, 0);
+  }
+  let chosen;
+  if (o.apps === null) {
+    chosen = APP_ORDER.filter((n) => !table[n].optIn && found(n));
+  } else if (o.apps.trim() === 'all') {
+    chosen = APP_ORDER.filter(found);
+  } else {
+    chosen = o.apps.split(',').map((s) => s.trim()).filter(Boolean);
+    const bad = chosen.filter((n) => !table[n]);
+    if (bad.length) {
+      console.log(`unknown app ${bad.join(', ')} (apps: ${APP_ORDER.join(', ')}, or all)`);
+      return 2;
+    }
+  }
+  if (action === 'install') {
+    const prog = placeProgram(home, o.noCopy);
+    out.program = { command: prog.command, args: prog.args, copied: prog.copied, sea: prog.sea };
+    if (chosen.includes('claude')) {
+      const ext = path.join(claudeDir(home, env), 'Claude Extensions');
+      let names = [];
+      try { names = fs.readdirSync(ext); } catch (e) { names = []; }
+      if (names.some((d) => /ls6t/i.test(d))) {
+        out.warning = ('Claude desktop also has the ls6t extension (.mcpb): its tools would be listed twice; remove '
+          + 'one of the two');
+      }
+    }
+    for (const n of chosen) {
+      try { out.apps.push(editApp(n, table[n], prog, false)); } catch (e) {
+        out.apps.push({ app: n, label: table[n].label, file: table[n].file, result: 'failed', why: e.message });
+      }
+    }
+  } else {
+    for (const n of chosen) {
+      try { out.apps.push(editApp(n, table[n], null, true)); } catch (e) {
+        out.apps.push({ app: n, label: table[n].label, file: table[n].file, result: 'failed', why: e.message });
+      }
+    }
+  }
+  if (!chosen.length) {
+    out.note = ('no chat app found here (ChatGPT / Codex, Gemini CLI, LM Studio, Bionic, Claude Code, Cursor). For the '
+      + 'Claude desktop app, install the extension instead: ' + RELEASE + '/download/ls6t-client.mcpb');
+  }
+  const bad = out.apps.some((a) => a.result === 'refused' || a.result === 'failed');
+  return say(out, o.json, bad ? 1 : 0);
+}
+
+function say(out, json, rc) {
+  if (json) {
+    console.log(JSON.stringify(out, null, 1));
+    return rc;
+  }
+  const lines = [`ls6t client ${out.version}: ${out.action}`];
+  if (out.program) {
+    lines.push(`program: ${[out.program.command].concat(out.program.args).join(' ')}`
+      + (out.program.copied ? ' (copied there)' : ''));
+  }
+  for (const a of out.apps) {
+    if (out.action === 'status') {
+      lines.push(`  ${a.label}: ${a.found ? (a.entry ? (a.entry.unreadable ? 'its file is not plain JSON'
+        : `entry '${ENTRY}': ${[a.entry.command].concat(a.entry.args || []).join(' ')}`) : 'found, no entry')
+        : 'not found'}`
+        + (a.missing ? `  ${a.missing}` : ''));
+    } else {
+      lines.push(`  ${a.label}: ${a.result}${a.why ? ` (${a.why})` : ''}  [${a.file}]`);
+    }
+  }
+  if (out.warning) lines.push(`WARNING: ${out.warning}`);
+  if (out.note) lines.push(out.note);
+  if (out.action !== 'status' && out.apps.some((a) => /added|removed/.test(a.result))) {
+    lines.push('Quit those apps completely and open them again: the ls6t tools '
+      + (out.action === 'install' ? 'appear in a new chat.' : 'are gone.'));
+  }
+  console.log(lines.join('\n'));
+  return rc;
+}
+
 async function main(argv) {
   if (argv[0] === 'check') {
     if (argv.length !== 2) {
@@ -454,8 +767,9 @@ async function main(argv) {
     console.log(VERSION);
     return 0;
   }
+  if (['install', 'uninstall', 'status'].includes(argv[0])) return installCmd(argv);
   if (argv.length) {
-    console.log('usage: node index.js [check ADDRESS | --version]');
+    console.log('usage: ls6t-client [check ADDRESS | --version | install | uninstall | status]');
     return 2;
   }
   serve();
@@ -466,7 +780,7 @@ async function main(argv) {
 // (Electron's UtilityProcess), where require.main is Claude's own wrapper and only argv[1] names this file (found on
 // phnt's extension, 3 Dec: it loaded and never answered). Not when another module only requires it.
 function startedAsProgram() {
-  if (require.main === module) return true;
+  if (require.main === module || isSea()) return true;           // the single executable: always the program
   if (!process.argv[1]) return false;
   const real = (p) => { try { return fs.realpathSync(path.resolve(p)); } catch (e) { return path.resolve(p); } };
   return real(process.argv[1]) === real(__filename);

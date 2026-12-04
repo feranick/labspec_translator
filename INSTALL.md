@@ -595,10 +595,14 @@ guardrails on what an LLM does through ls6t, not a security boundary: anyone wit
 
 A person at the Raman starts a session for their Windows account; their chat then drives the Raman through it, with
 the policy's limits, from their own computer. The client on users' computers (step 3) comes with each release:
-`ls6t-client.mcpb`, a one-click Claude desktop extension; `ls6t-client.js`, the same client as one Node script for
-ChatGPT / Codex, Gemini CLI and LM Studio Bionic (`node ls6t-client.js`); and `ls6t client` (Python) for computers
-without Node. USER_GUIDE.md, section 1, has the entries; `python installer/build_mcpb.py` builds the first two in
-`dist/`.
+`ls6t-client.mcpb`, a one-click Claude desktop extension; for the other chat apps (ChatGPT / Codex, Gemini CLI,
+LM Studio and Bionic, Claude Code, Cursor) the client installer, `ls6t-client-setup.exe` on Windows and
+`install-ls6t-client.sh` (one line in Terminal) on a Mac or Linux, which installs the client as one executable
+(`ls6t-client-<computer>`, a Node single executable application: no Node.js or Python needed) and writes each app's
+entry; and, by hand, `ls6t-client.js` (Node) or `ls6t client` (Python). USER_GUIDE.md, section 1, has the details.
+`python installer/build_mcpb.py` builds the `.mcpb` and `.js` in `dist/`; `python installer/build_client_exe.py
+--target linux-x64|macos-arm64|macos-x64|windows-x64 [--setup MAKENSIS]` the executables and the Windows setup (CI
+does all of them for each release).
 
 **At the Raman PC**
 1. Close the network panel if it runs (`ls6t panel --web --network`; a *network panel* shortcut in the Startup folder,
@@ -613,8 +617,8 @@ without Node. USER_GUIDE.md, section 1, has the entries; `python installer/build
    Keep the window open (minimized is fine) while the session lasts. Leaving the Raman: lock the screen, do not log
    off (that ends the session and stops the measurements).
 
-**On your computer**: the Claude desktop extension (open `ls6t-client.mcpb`, *Install*), or `node ls6t-client.js`
-in another app's MCP settings, or the Python client: an entry in the Claude app's config
+**On your computer**: the Claude desktop extension (open `ls6t-client.mcpb`, *Install*), or the client installer for
+the other apps (USER_GUIDE.md, section 1b), or the Python client: an entry in the Claude app's config
 (`~/Library/Application Support/Claude/claude_desktop_config.json` on a Mac); it needs only Python 3.8+ and no
 packages (macOS's own `/usr/bin/python3` is fine), with the ls6t folder on `PYTHONPATH`:
 

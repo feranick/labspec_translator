@@ -26,15 +26,28 @@ jobs:
 
       - uses: actions/setup-node@v5
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Test the client
         run: |
           pip install -e ".[test]"
-          python -m pytest -q tests/test_mcpb.py tests/test_session.py
+          python -m pytest -q tests/test_mcpb.py tests/test_session.py tests/test_client_install.py
 
-      - name: Build ls6t-client.mcpb and ls6t-client.js
-        run: python installer/build_mcpb.py
+      - name: Build ls6t-client.mcpb, ls6t-client.js and the Linux executable
+        run: |
+          python installer/build_mcpb.py
+          python installer/build_client_exe.py --target linux-x64
+          cp installer/install-ls6t-client.sh dist/
+
+      - name: The executable answers, and the one-line script installs it
+        run: |
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | dist/ls6t-client-linux-x64 | head -1 | grep -q '"name":"ls6t-client"'
+          H=$(mktemp -d); mkdir -p "$H/.gemini"
+          HOME="$H" LS6T_CLIENT_BASE="file://$PWD/dist" sh installer/install-ls6t-client.sh
+          grep -q '"ls6t-raman"' "$H/.gemini/settings.json"
+          HOME="$H" "$H/.ls6t-client/bin/ls6t-client" status
+          HOME="$H" "$H/.ls6t-client/bin/ls6t-client" uninstall
+          if grep -q '"ls6t-raman"' "$H/.gemini/settings.json"; then echo "uninstall left the entry"; exit 1; fi
 
       - uses: actions/upload-artifact@v6
         with:
@@ -42,6 +55,9 @@ jobs:
           path: |
             dist/ls6t-client.mcpb
             dist/ls6t-client.js
+            dist/ls6t-client-linux-x64.gz
+            dist/ls6t-client-linux-x64.sha256
+            dist/install-ls6t-client.sh
 
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/')
@@ -49,8 +65,60 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ github.ref_name }}"
-          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Users' client: ls6t-client.mcpb for the Claude desktop app, ls6t-client.js for the other chat apps (USER_GUIDE.md)." || true
-          gh release upload "$tag" dist/ls6t-client.mcpb dist/ls6t-client.js --clobber
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Users' client (USER_GUIDE.md): ls6t-client.mcpb for the Claude desktop app; for the other chat apps ls6t-client-setup.exe on Windows, install-ls6t-client.sh on a Mac or Linux (one line in Terminal), or ls6t-client.js with Node.js." || true
+          gh release upload "$tag" dist/ls6t-client.mcpb dist/ls6t-client.js dist/ls6t-client-linux-x64.gz dist/ls6t-client-linux-x64.sha256 dist/install-ls6t-client.sh --clobber
+
+  # the client as one executable for Macs (Apple Silicon and Intel, the Intel one with the official x64 node of the
+  # same version), ad-hoc signed; the one-line script installs it
+  client-macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Build the Mac executables
+        run: |
+          python installer/build_client_exe.py --target macos-arm64
+          v=$(node -v)
+          curl -fsSL "https://nodejs.org/dist/$v/node-$v-darwin-x64.tar.gz" -o node-x64.tgz
+          mkdir node-x64 && tar -xzf node-x64.tgz -C node-x64 --strip-components 1
+          python installer/build_client_exe.py --target macos-x64 --node node-x64/bin/node
+          codesign --verify dist/ls6t-client-macos-arm64
+          codesign --verify dist/ls6t-client-macos-x64
+
+      - name: The executable answers, and the one-line script installs it (Claude desktop left alone)
+        run: |
+          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | dist/ls6t-client-macos-arm64 | head -1 | grep -q '"name":"ls6t-client"'
+          H=$(mktemp -d); mkdir -p "$H/.codex" "$H/Library/Application Support/Claude"
+          HOME="$H" LS6T_CLIENT_BASE="file://$PWD/dist" sh installer/install-ls6t-client.sh
+          grep -q 'mcp_servers.ls6t-raman' "$H/.codex/config.toml"
+          test ! -f "$H/Library/Application Support/Claude/claude_desktop_config.json"
+          HOME="$H" "$H/.ls6t-client/bin/ls6t-client" install --apps claude
+          grep -q '"ls6t-raman"' "$H/Library/Application Support/Claude/claude_desktop_config.json"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ls6t-client-macos
+          path: |
+            dist/ls6t-client-macos-*.gz
+            dist/ls6t-client-macos-*.sha256
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Users' client (USER_GUIDE.md): ls6t-client.mcpb for the Claude desktop app; for the other chat apps ls6t-client-setup.exe on Windows, install-ls6t-client.sh on a Mac or Linux (one line in Terminal), or ls6t-client.js with Node.js." || true
+          gh release upload "$tag" dist/ls6t-client-macos-arm64.gz dist/ls6t-client-macos-arm64.sha256 dist/ls6t-client-macos-x64.gz dist/ls6t-client-macos-x64.sha256 --clobber
 
   windows:
     runs-on: windows-latest
@@ -61,6 +129,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
 
       - name: NSIS
         shell: pwsh
@@ -295,12 +367,37 @@ jobs:
           # `exit $LASTEXITCODE` (2026.12.03.11: every check passed and the step failed)
           exit 0
 
+      - name: The client for users' Windows computers (executable and setup)
+        shell: pwsh
+        run: |
+          $mk = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          foreach ($p in @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "${env:ProgramFiles}\NSIS\makensis.exe", "C:\nsis\nsis-3.10\makensis.exe")) {
+            if (-not $mk -and (Test-Path $p)) { $mk = $p }
+          }
+          python installer/build_client_exe.py --target windows-x64 --setup $mk
+          if ($LASTEXITCODE -ne 0) { throw "the client build failed" }
+          $g = "$env:USERPROFILE\.gemini"
+          New-Item -ItemType Directory -Force $g | Out-Null
+          $p = Start-Process dist\ls6t-client-setup.exe -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "the client setup failed: $($p.ExitCode)" }
+          $dir = "$env:LOCALAPPDATA\Programs\ls6t-client"
+          if (-not (Get-Content "$g\settings.json" -Raw | ConvertFrom-Json).mcpServers."ls6t-raman") { throw "no ls6t-raman entry for Gemini CLI" }
+          $init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | & "$dir\ls6t-client.exe" | Select-Object -First 1
+          if ($init -notmatch '"name":"ls6t-client"') { throw "the installed client does not answer: $init" }
+          & "$dir\ls6t-client.exe" status
+          $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait -PassThru
+          if ((Get-Content "$g\settings.json" -Raw | ConvertFrom-Json).mcpServers."ls6t-raman") { throw "the client's uninstaller left the Gemini entry" }
+          exit 0
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: ls6t-setup
           path: |
             dist/ls6t-setup-*
+            dist/ls6t-client-windows-x64.exe
+            dist/ls6t-client-windows-x64.exe.sha256
+            dist/ls6t-client-setup.exe
             bench.json
           if-no-files-found: ignore
 
@@ -313,6 +410,6 @@ jobs:
           $tag = "${{ github.ref_name }}"
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title $tag --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Users' client: ls6t-client.mcpb for the Claude desktop app, ls6t-client.js for the other chat apps (USER_GUIDE.md)."
+            gh release create $tag --title $tag --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Users' client (USER_GUIDE.md): ls6t-client.mcpb for the Claude desktop app; for the other chat apps ls6t-client-setup.exe on Windows, install-ls6t-client.sh on a Mac or Linux (one line in Terminal), or ls6t-client.js with Node.js."
           }
-          gh release upload $tag (Get-ChildItem dist\ls6t-setup-*).FullName --clobber
+          gh release upload $tag (Get-ChildItem dist\ls6t-setup-*).FullName dist\ls6t-client-setup.exe dist\ls6t-client-windows-x64.exe dist\ls6t-client-windows-x64.exe.sha256 --clobber
