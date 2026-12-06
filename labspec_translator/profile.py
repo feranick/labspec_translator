@@ -380,6 +380,21 @@ def _ini_facts(prof: dict) -> None:
 _LOAD_CACHE: dict = {}
 
 
+def _read_profile_text(p: Path, tries: int = 5) -> str:
+    """profile.json's text, tried again for a moment when Windows holds the file (a `profile set` replacing it, an
+    antivirus scan). Still failing: the error is raised and nothing is cached (review after phnt's cache check, 5 Dec:
+    a load must never fall back to the defaults, or cache them, because the file could not be read this once)."""
+    import time as _t
+    for i in range(tries):
+        try:
+            return p.read_text(encoding="utf-8")
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            _t.sleep(0.05)
+    return p.read_text(encoding="utf-8")
+
+
 def _file_sig(p: Path | None):
     if p is None:
         return None
@@ -410,7 +425,7 @@ def load(path: Path | None = None) -> dict:
         except (OSError, ValueError, KeyError):
             pass
     if p.is_file():
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(_read_profile_text(p))
         if isinstance(data, dict):
             data.pop("problems", None)      # written by .25.10's profile set: found at load time, never stored
         problems: list = []

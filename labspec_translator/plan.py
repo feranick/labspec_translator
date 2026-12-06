@@ -7,6 +7,7 @@ operator's focus), the order of the points and how long it should take. The runn
 from __future__ import annotations
 
 import math
+import os
 import numpy as np
 
 from . import shutter as SH
@@ -309,10 +310,22 @@ def ics_files(prof: dict) -> set | None:
     d = ini.parent / "Responses"
     if not d.is_dir():
         return None
-    key = (str(d), d.stat().st_mtime)
+    try:
+        key = (str(d), d.stat().st_mtime_ns)
+    except OSError:
+        return None
     if key not in _ICS_CACHE:
+        # listed with scandir, not glob: glob returns [] when the folder cannot be read (a PermissionError is
+        # swallowed), and that empty set was kept until the folder changed: no ICS anywhere, so ICS turned off for
+        # every laser and grating (review after phnt's cache check, 5 Dec). A failed listing is not cached: unknown.
+        try:
+            with os.scandir(d) as it:
+                names = {e.name.lower() for e in it
+                         if e.name.lower().startswith("response_") and e.name.lower().endswith(".l6s")}
+        except OSError:
+            return None
         _ICS_CACHE.clear()
-        _ICS_CACHE[key] = {f.name.lower() for f in d.glob("Response_*.l6s")}
+        _ICS_CACHE[key] = names
     return _ICS_CACHE[key]
 
 
