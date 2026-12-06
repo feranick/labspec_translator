@@ -135,6 +135,55 @@ def write_json(path, data, *, indent: int = 1, default=str) -> None:
     replace_retry(tmp, p)
 
 
+def tail_lines(path, n: int, *, chunk_size: int = 16384, skip_blank: bool = True) -> list[str]:
+    """Read the last `n` lines from a UTF-8 text file by seeking backwards in bounded chunks."""
+    if n <= 0:
+        return []
+    step_size = max(1, int(chunk_size))
+    try:
+        fh = open(Path(path), "rb")
+    except OSError:
+        return []
+    with fh:
+        fh.seek(0, os.SEEK_END)
+        size = fh.tell()
+        if size == 0:
+            return []
+        pos = size
+        chunks: list[bytes] = []
+        nl_count = 0
+        while pos > 0:
+            step = min(step_size, pos)
+            pos -= step
+            fh.seek(pos)
+            chunk = fh.read(step)
+            chunks.append(chunk)
+            nl_count += chunk.count(b"\n")
+            if pos == 0 or nl_count > n:
+                raw = b"".join(reversed(chunks))
+                if pos > 0:
+                    nl = raw.find(b"\n")
+                    raw = raw[nl + 1:] if nl != -1 else b""
+                text = raw.decode("utf-8-sig" if pos == 0 else "utf-8", errors="replace")
+                lines = text.splitlines()
+                if skip_blank:
+                    lines = [ln for ln in lines if ln.strip()]
+                if pos == 0 or len(lines) >= n:
+                    return lines[-n:]
+    return []
+
+
+def tail_jsonl(path, n: int, *, chunk_size: int = 16384) -> list[dict]:
+    """Read and JSON-decode the last `n` non-blank lines of a JSONL file (oldest first), skipping malformed lines."""
+    out: list[dict] = []
+    for ln in tail_lines(path, n, chunk_size=chunk_size, skip_blank=True):
+        try:
+            out.append(json.loads(ln))
+        except ValueError:
+            pass
+    return out
+
+
 def to_float(v, *, finite: bool = True, comma: bool = False) -> float | None:
     try:
         x = float(str(v).replace(",", ".")) if comma else float(v)
@@ -186,8 +235,7 @@ def num_val(v):
         if not math.isfinite(f):
             return v
         return int(f) if f.is_integer() else f
-    import re as _re
-    m = _re.match(r"\s*([-+]?\d+(?:[.,]\d+)?)", str(v))
+    m = re.match(r"\s*([-+]?\d+(?:[.,]\d+)?)", str(v))
     if not m:
         return v
     x = float(m.group(1).replace(",", "."))

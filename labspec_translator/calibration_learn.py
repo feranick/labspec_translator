@@ -9,7 +9,7 @@ import time
 
 import numpy as np
 
-from . import plan, spectra, store
+from . import spectra, store
 from .io_util import to_float
 
 

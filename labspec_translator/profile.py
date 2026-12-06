@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -209,6 +210,43 @@ REVIEW_STEPS = ("ls6t profile propose (writes profile.proposed.json from the bri
                 "marks it reviewed)")
 
 
+_DUMP_CACHE: dict[str, tuple[tuple, str, dict]] = {}
+_DUMP_LOCK = threading.Lock()
+
+
+def clear_dump_cache() -> None:
+    """Drop cached discovery_latest.txt reads."""
+    with _DUMP_LOCK:
+        _DUMP_CACHE.clear()
+
+
+def _read_dump_cached(dump: Path) -> tuple[str, dict]:
+    """Read and parse a discovery dump cached by (path, st_ino, st_mtime_ns, st_size)."""
+    sig = _file_sig(dump)
+    if sig is None:
+        raise OSError(f"cannot stat {dump}")
+    key = str(dump)
+    with _DUMP_LOCK:
+        hit = _DUMP_CACHE.get(key)
+        if hit is not None and hit[0] == sig:
+            return hit[1], hit[2]
+    text = read_text(dump)
+    kv = parse_kv(text)
+    with _DUMP_LOCK:
+        if len(_DUMP_CACHE) > 8:
+            _DUMP_CACHE.clear()
+        _DUMP_CACHE[key] = (sig, text, kv)
+    return text, kv
+
+
+def _read_dump_text(dump: Path) -> str:
+    return _read_dump_cached(dump)[0]
+
+
+def _read_dump_kv(dump: Path) -> dict:
+    return dict(_read_dump_cached(dump)[1])
+
+
 def latest_dump() -> Path | None:
     """The inventory the bridge writes each time it starts (LS6T_HOME/discovery_latest.txt)."""
     p = config.home() / "discovery_latest.txt"
@@ -220,7 +258,7 @@ def auto_profile(dump: Path) -> dict:
     gratings, filters, objectives, holes, slits, motors) with the default limits, every laser capped at
     AUTO_MAX_FILTER_PCT % and no laser shutter (snapshots with the laser stay off) until a person reviews it
     (`ls6t profile import` or `ls6t profile set`, which end the automatic state)."""
-    prof, notes = import_discovery(read_text(dump), base=copy.deepcopy(DEFAULT_PROFILE))
+    prof, notes = import_discovery(_read_dump_text(dump), base=copy.deepcopy(DEFAULT_PROFILE))
     for v in prof.get("lasers", {}).values():
         v["max_filter_pct"] = min(float(v.get("max_filter_pct") or 100), AUTO_MAX_FILTER_PCT)
     if prof["motors"].get("laser_shutter"):
@@ -241,7 +279,7 @@ def drift(prof: dict) -> list[str]:
     if dump is None or prof.get("auto") or not prof.get("measured"):
         return []
     try:
-        inv, _ = import_discovery(read_text(dump), base=copy.deepcopy(DEFAULT_PROFILE))
+        inv, _ = import_discovery(_read_dump_text(dump), base=copy.deepcopy(DEFAULT_PROFILE))
     except (OSError, ValueError):
         return []
     out = []
@@ -282,7 +320,7 @@ def _inventory_facts(prof: dict) -> None:
     if dump is None or prof.get("auto"):
         return
     try:
-        ranges = spectro_ranges(parse_kv(read_text(dump)), prof["motors"].get("grating", "Grating"))
+        ranges = spectro_ranges(_read_dump_kv(dump), prof["motors"].get("grating", "Grating"))
     except (OSError, ValueError, KeyError):
         return
     added = []
@@ -366,7 +404,7 @@ def load(path: Path | None = None) -> dict:
         try:
             cur = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
             stale = cur is not None and isinstance(cur.get("auto"), dict) and \
-                cur["auto"].get("dump_time") != parse_kv(read_text(dump)).get("time")
+                cur["auto"].get("dump_time") != _read_dump_kv(dump).get("time")
             if cur is None or stale:
                 save(auto_profile(dump), p)
         except (OSError, ValueError, KeyError):
@@ -757,7 +795,6 @@ def set_key(prof: dict, dotted: str, value) -> dict:
     a key can be quoted ('lasers."637.75".power_mw', 'lasers["637.75"].power_mw'); and under 'lasers' a laser is
     also found by its wavelength ('lasers.637.75…' finds the laser stored as '638' with nm 637.75: 2026-11-23,
     `profile set lasers.637.75.power_mw 40` answered "no '637' in the profile")."""
-    import re
     # a bracketed or quoted key is one part, dots and all
     parts = [m.group(1) or m.group(2) or m.group(3) for m in
              re.finditer(r"\[[\"']?([^\"'\]]+)[\"']?\]|[\"']([^\"']+)[\"']|([^.\[\]\"']+)", dotted)]

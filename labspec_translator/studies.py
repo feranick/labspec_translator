@@ -27,7 +27,7 @@ from .runner_core import (
     shutter_report, study_envelope, timing, travel_xy, warmup_s, write_json,
 )
 from .analysis import (
-    HEALTH_MOVE_MIN_CM1, SPECTRO_NM_PLAUSIBLE, analyse, combo, evaluate_expect, laser_health,
+    HEALTH_MOVE_MIN_CM1, SPECTRO_NM_PLAUSIBLE, combo, evaluate_expect, laser_health,
     store_pending,
 )
 from .calibration_learn import _learn_first_landing

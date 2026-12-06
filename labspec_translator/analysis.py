@@ -13,19 +13,14 @@ import numpy as np
 
 from . import config, plan, spectra, store
 from . import profile as P
-from .io_util import to_float
+from .io_util import tail_jsonl, to_float
 from .calibration_learn import (
-    BROAD_LANDING_MIN_CM1, COARSE_CM1_PER_PX, CREEP_CAP_CM1, CREEP_T, CREEP_VERSION,
-    DRIFT_MIN_PAIRS, DRIFT_RAMAN_FRACTION, DRIFT_VERSION, FIRST_LANDING_MIN_N,
-    JUMP_AGE_CAP_CM1, JUMP_AGE_CM1_PER_H, JUMP_CONFIRM_MIN_CM1, LANDING_K,
-    LANDING_MIN_CM1, LL_SD_DEFAULT_CM1, LL_SD_VERSION, OUTLIER_K, RELATIVE_GAIN, STEP_T, TREND_T,
-    UNFOLLOWED_MIN_CM1, WIDTH_CHANGE_FRAC, WINDOW_PAIR_MAX_H, WINDOW_PAIR_MIN_NM, WINDOW_SAME_NM,
-    WINDOW_TERM_CAP_CM1, _anchor_repeats, _clean_rep_entry, _cm1_per_px, _common_creep,
-    _landing_steps, _learn_first_landing, _repeat_offsets, _robust_sd, _tight_sd,
-    _u_total, _unfollowed_term, _followed_residual_term, landing_threshold, learn_laser_line_sd,
-    FOLLOWED_RESIDUAL_MIN_CM1,
-    learn_window_rate, learn_zero_creep, learn_zero_drift, repeat_stats,
-    spectro_repeatability, zero_creep,
+    BROAD_LANDING_MIN_CM1, COARSE_CM1_PER_PX, CREEP_CAP_CM1, FIRST_LANDING_MIN_N,
+    FOLLOWED_RESIDUAL_MIN_CM1, JUMP_AGE_CAP_CM1, JUMP_AGE_CM1_PER_H, JUMP_CONFIRM_MIN_CM1,
+    LL_SD_DEFAULT_CM1, RELATIVE_GAIN, WINDOW_SAME_NM, WINDOW_TERM_CAP_CM1,
+    _clean_rep_entry, _cm1_per_px, _followed_residual_term, _landing_steps,
+    _robust_sd, _u_total, _unfollowed_term, landing_threshold, learn_laser_line_sd,
+    learn_window_rate, learn_zero_drift, repeat_stats, spectro_repeatability, zero_creep,
 )
 
 SPECTRO_NM_PLAUSIBLE = (100.0, 2000.0)     # a spectrometer reading outside this is a bogus read-back
@@ -1292,7 +1287,7 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
                        checks, grating, request, objective, hole, kind, process, ref_lines, st, ll_st):
     """Stage 4 of analyse(): post-hop screening, peak/band/laser-line summaries, map/depth, and calibration."""
     from . import xcal
-    wc, placement, ext_range, setup_ = st["wc"], st["placement"], st["ext_range"], st["setup_"]
+    wc, placement, setup_ = st["wc"], st["placement"], st["setup_"]
     corr, fs, frac, min_snr, spike_mode = st["corr"], st["fs"], st["frac"], st["min_snr"], st["spike_mode"]
     sat_points, spike_points, cover_short = st["sat_points"], st["spike_points"], st["cover_short"]
     axes, ys = st["axes"], st["ys"]
@@ -1895,8 +1890,6 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
 def analyse(name, study, per_point, prof, laser, rng, sd: Path, warnings, unreliable, checks, grating=None,
             request=None, objective=None, hole=None) -> dict:
     """Full post-acquisition analysis: zero/background setup, laser-line tracking, per-point fits, and summaries."""
-    from . import background as BG
-    from . import xcal
     kind = study.get("kind", "spectrum")
     process = dict(study.get("process", {}))
     ref_lines = plan.calibration_lines(study, prof, rng) if kind == "calibration" else []
@@ -1998,8 +1991,7 @@ def si_width_reference(laser, grating, placement: str = "centred", objective=Non
         if best is None:
             # the laser log's healthy checks with this objective (kept before the store existed)
             try:
-                for ln in reversed((config.home() / LASER_LOG).read_text(encoding="utf-8").splitlines()[-300:]):
-                    g_ = json.loads(ln)
+                for g_ in reversed(tail_jsonl(config.home() / LASER_LOG, 300)):
                     g_nm = _f(g_.get("centre_nm"))
                     if centre_nm is not None and g_nm is not None and abs(g_nm - centre_nm) > 1.0:
                         continue
@@ -2089,11 +2081,7 @@ def drift_pair_readiness(prof: dict, out: dict, laser, grating, objective, hole,
     # the newest first: this check, then the log
     chain, broke = [], None
     entries = [out]
-    try:
-        lines_ = (config.home() / LASER_LOG).read_text(encoding="utf-8").splitlines()[-300:]
-        entries += [json.loads(l_) for l_ in reversed(lines_) if l_.strip()]
-    except (OSError, ValueError):
-        pass
+    entries += list(reversed(tail_jsonl(config.home() / LASER_LOG, 300)))
     lo_ = hi_ = None
     for e in entries:
         if not (float(e.get("laser_nm") or 0) == float(laser) and _f(e.get("grating")) == _f(grating)
@@ -2261,8 +2249,7 @@ def laser_health(prof: dict, laser, grating, file, exposure_s=None, placement: s
     last_ok = None
     last_refocused = None
     try:
-        for ln in reversed((config.home() / LASER_LOG).read_text(encoding="utf-8").splitlines()[-200:]):
-            e = json.loads(ln)
+        for e in reversed(tail_jsonl(config.home() / LASER_LOG, 200)):
             # the same objective and filter too (2026-11-27: the 01:38 baseline was taken through x10)
             if e.get("no_baseline") or e.get("counts_baseline") is False:
                 continue

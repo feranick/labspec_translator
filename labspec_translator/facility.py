@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 from . import config
-from .io_util import read_json, write_json
+from .io_util import read_json, tail_jsonl, write_json
 
 POLICY_VERSION = 1
 # policy key -> (profile path, factor from the policy's unit to the profile's)
@@ -438,17 +438,7 @@ def apply_acls(root: Path | None = None, run=None) -> dict:
 
 
 def policy_log(n: int = 50) -> list:
-    try:
-        rows = policy_path().with_name("policy_log.jsonl").read_text(encoding="utf-8").splitlines()[-n:]
-    except OSError:
-        return []
-    out = []
-    for r in reversed(rows):
-        try:
-            out.append(json.loads(r))
-        except ValueError:
-            pass
-    return out
+    return list(reversed(tail_jsonl(policy_path().with_name("policy_log.jsonl"), n)))
 
 
 # ---------------------------------------------------------------- usage

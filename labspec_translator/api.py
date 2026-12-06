@@ -20,7 +20,7 @@ from . import format as F
 from . import profile as P
 from . import shutter as SH
 from .bridge import Bridge, BridgeError
-from .io_util import to_float
+from .io_util import tail_jsonl, to_float
 import functools as _ft
 
 
@@ -322,17 +322,7 @@ def log_rejected(tool: str, args, errors) -> None:
 
 
 def rejected_log(n: int = 10) -> list:
-    try:
-        rows = (config.home() / "rejected_log.jsonl").read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return []
-    out = []
-    for line in rows[-n:]:
-        try:
-            out.append(json.loads(line))
-        except ValueError:
-            pass
-    return out
+    return tail_jsonl(config.home() / "rejected_log.jsonl", n)
 
 
 def coerce_studies(studies, tool: str = "run_studies") -> dict:
@@ -1016,13 +1006,9 @@ def log_warmup(ping: dict) -> dict | None:
     if existing is not None:
         return _live_ctx(existing)
     rec = _live_ctx(rec)
-    try:                                    # the last deploy before it (all slow warm-ups followed one, 2026-11-21)
-        deps = [json.loads(x) for x in (config.home() / "deploy_log.jsonl").read_text(encoding="utf-8").splitlines()
-                if x.strip()]
-        if deps:
-            rec["last_deploy"] = {k: deps[-1].get(k) for k in ("time", "version", "bridge_was", "ended")}
-    except (OSError, ValueError):
-        pass
+    deps = tail_jsonl(config.home() / "deploy_log.jsonl", 1)   # the last deploy before it (all slow warm-ups followed one, 2026-11-21)
+    if deps:
+        rec["last_deploy"] = {k: deps[-1].get(k) for k in ("time", "version", "bridge_was", "ended")}
     rec["logged"] = time.strftime("%Y-%m-%d %H:%M:%S")
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1058,12 +1044,7 @@ def discovery_progress() -> dict:
 
 def action_log(limit: int = 10) -> list:
     """The latest instrument actions (discover, set, laser, camera, autocal...), newest first."""
-    p = config.home() / "instrument_log.jsonl"
-    try:
-        rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
-    except (OSError, ValueError):
-        return []
-    return rows[::-1][:limit]
+    return list(reversed(tail_jsonl(config.home() / "instrument_log.jsonl", limit)))
 
 
 def instrument(action: str = "status", camera=None, setup: dict | None = None, seconds: float | None = None,

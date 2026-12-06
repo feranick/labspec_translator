@@ -21,23 +21,19 @@ the quick `status` read. `collect()` gathers everything without tkinter (tested)
 """
 from __future__ import annotations
 
-import json
 import os
 import threading
 import time
 from pathlib import Path
 
 from . import __version__, config, runner, spectra
+from .io_util import tail_jsonl
 
 FINAL = ("done", "failed", "cancelled", "stopped")
 
 
 def _tail_jsonl(p: Path, n: int = 1) -> list:
-    try:
-        lines = [ln for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()][-n:]
-        return [json.loads(ln) for ln in lines]
-    except (OSError, ValueError):
-        return []
+    return tail_jsonl(p, n)
 
 
 def _request_view(folder: Path) -> dict:

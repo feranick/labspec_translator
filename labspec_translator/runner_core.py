@@ -21,7 +21,7 @@ from . import shutter as SH
 from . import profile as P
 from .bridge import Bridge, BridgeError, BridgeGone, BridgeTimeout  # noqa: F401
 from .io_util import (
-    LASER_MAY_BE_ON, num_val, parse_kv_and_csv, pid_alive, read_json, replace_retry, to_float,  # noqa: F401
+    LASER_MAY_BE_ON, num_val, pid_alive, read_json, tail_jsonl, to_float,  # noqa: F401
     write_json as _write_json,
 )
 from .analysis import laser_line_fit, SPECTRO_NM_PLAUSIBLE
@@ -1850,14 +1850,11 @@ def labspec_restart_note() -> str | None:
         if prev is None and started:
             # first seen by this version: the start before it from the bridge starts' log (Nicola, 2026-11-27: the
             # restart at 16:34 went unsaid, the 15:18 start being in warmup_log.jsonl only)
-            try:
-                for ln in reversed((config.home() / "warmup_log.jsonl").read_text(encoding="utf-8").splitlines()):
-                    ls_ = (json.loads(ln) if ln.strip() else {}).get("labspec_started")
-                    if ls_ and ls_ != started:
-                        prev = ls_
-                        break
-            except (OSError, ValueError):
-                pass
+            for e_ in reversed(tail_jsonl(config.home() / "warmup_log.jsonl", 200)):
+                ls_ = e_.get("labspec_started")
+                if ls_ and ls_ != started:
+                    prev = ls_
+                    break
         d = {"started": started, "bridge_started": bs, "previous": prev, "uncertain": not started,
              "focus_found": prev is None}
         store.write(LABSPEC_SESSION, d)
