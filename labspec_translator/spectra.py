@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ import numpy as np
 from .profile import nm_to_shift
 
 SQRT_LN2 = math.sqrt(math.log(2.0))
+_FOUR_LN2 = 4.0 * math.log(2.0)
 
 
 # --------------------------------------------------------------------------------------------- files
@@ -22,9 +24,39 @@ SQRT_LN2 = math.sqrt(math.log(2.0))
 def read(path: Path | str) -> dict:
     """A bridge spectrum file: '# key=value' header lines, then 'x<TAB>y' rows. Returns {x, y, meta}."""
     from .io_util import read_text
+    text = read_text(path)
     meta: dict = {}
+    pos = 0
+    n = len(text)
+    while pos < n:
+        nl = text.find("\n", pos)
+        end = n if nl < 0 else nl
+        line = text[pos:end].strip()
+        if not line:
+            pos = n if nl < 0 else nl + 1
+            continue
+        if line.startswith("#"):
+            body = line[1:].strip()
+            if "=" in body:
+                k, v = body.split("=", 1)
+                meta[k.strip()] = v.strip()
+            pos = n if nl < 0 else nl + 1
+            continue
+        break
+    rest = text[pos:]
+    if not rest.strip():
+        return {"x": np.empty(0, float), "y": np.empty(0, float), "meta": meta}
+    if "#" not in rest:
+        body = rest.replace(",", ".") if "," in rest else rest
+        n_rows = sum(1 for ln in body.splitlines() if ln.strip())
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            arr = np.fromstring(body, sep=" ", dtype=np.float64)
+        if arr.size == 2 * n_rows:
+            xy = arr.reshape(n_rows, 2)
+            return {"x": xy[:, 0].copy(), "y": xy[:, 1].copy(), "meta": meta}
     xs, ys = [], []
-    for line in read_text(path).splitlines():
+    for line in rest.splitlines():
         line = line.strip()
         if not line:
             continue
@@ -69,11 +101,13 @@ def write(path: Path | str, x, y, meta: dict | None = None):
     from .io_util import replace_retry
     p = Path(path)
     tmp = p.with_suffix(p.suffix + ".tmp")
+    xa = np.asarray(x, dtype=np.float64).tolist()
+    ya = np.asarray(y, dtype=np.float64).tolist()
     with open(tmp, "w", encoding="utf-8") as fh:
-        for k, v in (meta or {}).items():
-            fh.write(f"# {k}={v}\n")
-        for a, b in zip(x, y):
-            fh.write(f"{a:.6f}\t{b:.4f}\n")
+        if meta:
+            fh.write("".join(f"# {k}={v}\n" for k, v in meta.items()))
+        if xa and ya:
+            fh.write("".join(f"{a:.6f}\t{b:.4f}\n" for a, b in zip(xa, ya)))
     replace_retry(tmp, p)
 
 
@@ -116,11 +150,11 @@ def noise_smooth(y) -> tuple[float, float | None]:
     the residual's lag-1 correlation. LabSpec's DeNoise (Lite on the XploRA, 2026-11-24) makes neighbouring points
     correlated (lag-1 r 0.85-0.88), and the point-to-point estimate (noise_sigma) then read 0.16 counts for a real
     scatter of 1.3-1.4: every SNR was ~8 x too high."""
-    from scipy.signal import medfilt
+    from scipy.ndimage import median_filter
     y = np.asarray(y, float)
     if y.size < 63:
         return float("nan"), None
-    r = y - medfilt(y, 31)               # 31 points: a 15-point median followed the correlated noise (~30 % low)
+    r = y - median_filter(y, size=31, mode="nearest")   # 31 points: 15-pt median followed correlated noise (~30% low)
     r = r[15:-15]
     s = 1.4826 * float(np.median(np.abs(r - np.median(r))))
     rc = r - r.mean()
@@ -192,7 +226,8 @@ def baseline(x, y, degree: int = 3, iterations: int = 100, tol: float = 1e-4) ->
     if span > 1e-12 and np.unique(u).size > degree:
         Q, _ = np.linalg.qr(np.vander(u, degree + 1, increasing=True), mode="reduced")
         for _ in range(iterations):
-            fit = np.sum(Q * np.sum(Q * work[:, None], axis=0), axis=1)
+            coef = np.einsum("ij,i->j", Q, work)
+            fit = np.einsum("ij,j->i", Q, coef)
             new = np.minimum(work, fit)
             if np.linalg.norm(new - work) <= tol * max(np.linalg.norm(work), 1e-12):
                 break
@@ -211,7 +246,7 @@ def baseline(x, y, degree: int = 3, iterations: int = 100, tol: float = 1e-4) ->
 # --------------------------------------------------------------------------------------------- peaks
 
 def _gauss(x, x0, w):
-    return np.exp(-4.0 * math.log(2.0) * ((x - x0) / w) ** 2)
+    return np.exp(-_FOUR_LN2 * ((x - x0) / w) ** 2)
 
 
 def _lorentz(x, x0, w):
@@ -225,6 +260,36 @@ def profile_fn(shape: str):
         return lambda x, h, x0, w, c0, c1: h * _lorentz(x, x0, w) + c0 + c1 * (x - x0)
     return lambda x, h, x0, w, eta, c0, c1: h * (eta * _lorentz(x, x0, w) + (1 - eta) * _gauss(x, x0, w)) \
         + c0 + c1 * (x - x0)
+
+
+def profile_jac(shape: str):
+    """Analytic Jacobian for profile_fn(shape), avoiding finite-difference evaluations in curve_fit."""
+    if shape == "gauss":
+        def _jac_gauss(x, h, x0, w, c0, c1):
+            dx = x - x0
+            t = dx / w
+            g = np.exp(-_FOUR_LN2 * t * t)
+            dg = (2.0 * _FOUR_LN2 * h / w) * t * g
+            return np.column_stack((g, dg - c1, dg * t, np.ones_like(x), dx))
+        return _jac_gauss
+    if shape == "lorentz":
+        def _jac_lorentz(x, h, x0, w, c0, c1):
+            dx = x - x0
+            t = dx / w
+            l = 1.0 / (1.0 + 4.0 * t * t)
+            dl = (8.0 * h / w) * t * (l * l)
+            return np.column_stack((l, dl - c1, dl * t, np.ones_like(x), dx))
+        return _jac_lorentz
+    def _jac_pv(x, h, x0, w, eta, c0, c1):
+        dx = x - x0
+        t = dx / w
+        t2 = t * t
+        g = np.exp(-_FOUR_LN2 * t2)
+        l = 1.0 / (1.0 + 4.0 * t2)
+        df_dt_neg = (h / w) * (eta * 8.0 * (l * l) + (1.0 - eta) * 2.0 * _FOUR_LN2 * g)
+        return np.column_stack((eta * l + (1.0 - eta) * g, df_dt_neg * t - c1, df_dt_neg * t2,
+                                h * (l - g), np.ones_like(x), dx))
+    return _jac_pv
 
 
 def area(h: float, w: float, shape: str, eta: float = 0.5) -> float:
@@ -266,16 +331,17 @@ def fit_peak(x, y, near: float, window: float = 40.0, shape: str = "pseudo_voigt
     if h0 <= 0:
         out["why"] = "no peak above the local background"
         return out
-    s_pre = sigma if sigma is not None else noise_sigma(y)
-    if s_pre and math.isfinite(s_pre) and h0 / s_pre < detect_snr:
+    s = sigma if sigma is not None else noise_sigma(y)
+    if s and math.isfinite(s) and h0 / s < detect_snr:
         # nothing stands out of the noise: not worth a fit (which would chase the noise)
-        out.update(detected=False, snr=round(h0 / s_pre, 2), why=f"not detected (SNR {h0 / s_pre:.2g} < {detect_snr:g})")
+        out.update(detected=False, snr=round(h0 / s, 2), why=f"not detected (SNR {h0 / s:.2g} < {detect_snr:g})")
         return out
     x0 = float(xs[i0])
     half = ys >= ys[i0] - h0 / 2
     w0 = max(2 * dx, float(np.sum(half)) * dx)
     c0 = float(np.median(ys))
     f = profile_fn(shape)
+    jac = profile_jac(shape)
     if shape == "pseudo_voigt":
         p0 = [h0, x0, w0, 0.5, c0, 0.0]
         lb = [0, xs.min(), dx, 0.0, -np.inf, -np.inf]
@@ -285,7 +351,7 @@ def fit_peak(x, y, near: float, window: float = 40.0, shape: str = "pseudo_voigt
         lb = [0, xs.min(), dx, -np.inf, -np.inf]
         ub = [np.inf, xs.max(), window, np.inf, np.inf]
     try:
-        p, cov = curve_fit(f, xs, ys, p0=p0, bounds=(lb, ub), maxfev=3000)
+        p, cov = curve_fit(f, xs, ys, p0=p0, bounds=(lb, ub), jac=jac, maxfev=3000)
     except Exception as exc:  # noqa: BLE001
         out["why"] = f"fit did not converge: {exc}"[:300]
         return out
@@ -296,7 +362,6 @@ def fit_peak(x, y, near: float, window: float = 40.0, shape: str = "pseudo_voigt
         else np.full(len(p), np.nan)
     h, pos, w = float(p[0]), float(p[1]), float(p[2])
     eta = float(p[3]) if shape == "pseudo_voigt" else (1.0 if shape == "lorentz" else 0.0)
-    s = sigma if sigma is not None else noise_sigma(y)
     edge = min(pos - xs.min(), xs.max() - pos) < max(w / 2, 2 * dx)
     out.update(ok=True, position_cm1=round(pos, 4), fwhm_cm1=round(w, 4), height=round(h, 3),
                area=round(area(h, w, shape, eta), 3), eta=round(eta, 4),
@@ -409,6 +474,7 @@ def analyze(shift, y, process: dict, min_snr: float = 10.0, detect_snr: float = 
         specs = [{"near_cm1": p, "window_cm1": float(min(200.0, max(40.0, 3.0 * w)))}
                  for p, w in (find_peaks(x[sel_], yc[sel_], int(process.get("auto_peaks", 3)), sigma, widths=True)
                               if sel_.sum() > 10 else [])]
+    dx_x = float(np.median(np.diff(x))) if (auto and x.size > 1) else 0.0
     peaks = []
     for i, ps in enumerate(specs):
         r = fit_peak(x, yc, float(ps["near_cm1"]), float(ps.get("window_cm1", 40.0)),
@@ -418,7 +484,7 @@ def analyze(shift, y, process: dict, min_snr: float = 10.0, detect_snr: float = 
         if auto and r.get("ok"):
             # an auto-found 'peak' narrower than the sampling allows, or that the line shape hardly fits, is noise
             # (2026-11-24: 'peak1' 1.88 cm-1 wide, one point, r2 0.62; 'peak2' r2 0.64 in the noise ripple)
-            dx = float(np.median(np.diff(x))) if x.size > 1 else 0.0
+            dx = dx_x
             if dx and float(r.get("fwhm_cm1") or 0) < 2.5 * dx:
                 r.update(ok=False, why=f"narrower ({r['fwhm_cm1']:g} cm-1) than 2.5 points ({2.5 * dx:.2g} cm-1): "
                                        "noise or a spike, not a Raman line")

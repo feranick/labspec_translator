@@ -5,7 +5,6 @@ peaks; map: one image per peak quantity and band (position, FWHM, height or area
 """
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import numpy as np
@@ -21,17 +20,25 @@ def _plt():
 
 
 def spectrum_png(path: Path, files: list, process: dict, laser: float | None, title: str,
-                 peaks: list | None = None) -> dict:
+                 peaks: list | None = None, curves: dict | None = None) -> dict:
     plt = _plt()
     fig, ax = plt.subplots(figsize=(8, 4.2), dpi=110)
+    want_bl = process.get("baseline", {"degree": 3}) not in (False, None) and len(files) == 1
     for f in files:
-        sp = spectra.read(f)
-        x, unit = spectra.to_shift(sp["x"], sp["meta"].get("x_unit", "nm"), laser)
-        x, y = spectra.sort_xy(x, sp["y"])
+        pre = (curves or {}).get(str(f))
+        if pre is not None:
+            x, y, bl = pre
+        else:
+            sp = spectra.read(f)
+            x, _unit = spectra.to_shift(sp["x"], sp["meta"].get("x_unit", "nm"), laser)
+            x, y = spectra.sort_xy(x, sp["y"])
+            bl = None
         ax.plot(x, y, lw=0.9, label=Path(f).stem)
-        if process.get("baseline", {"degree": 3}) not in (False, None) and len(files) == 1:
-            deg = int((process.get("baseline") or {}).get("degree", 3))
-            ax.plot(x, spectra.baseline(x, y, deg), lw=0.8, ls="--", color="0.5", label="baseline")
+        if want_bl:
+            if bl is None:
+                deg = int((process.get("baseline") or {}).get("degree", 3))
+                bl = spectra.baseline(x, y, deg)
+            ax.plot(x, bl, lw=0.8, ls="--", color="0.5", label="baseline")
     for pk in peaks or []:
         if pk.get("ok"):
             ax.axvline(pk["position_cm1"], color="C3", lw=0.6, alpha=0.6)
@@ -255,15 +262,16 @@ def study_images(name: str, study: dict, result: dict, sd: Path) -> dict:
                 continue
             out[f"{qn}_{f}"] = map_png(img / f"{qn}_{f}.png", g, xs, ys, f"{name}: {qn} {f}", UNITS.get(f, ""))
         return out
+    curves = result.pop("_render_curves", None)
     files = [s["file"] for s in result.get("spectra", []) if s.get("file")]
     if not files:
         return out
     if kind == "series" and len(files) > 1:
         out["spectra"] = spectrum_png(img / "spectra.png", [files[0], files[-1]], process, laser,
-                                      f"{name}: first and last of {len(files)}")
+                                      f"{name}: first and last of {len(files)}", curves=curves)
     else:
         for i, f in enumerate(files[:6]):
             pk = result["spectra"][i].get("peaks")
             out[f"spectrum_{i}"] = spectrum_png(img / f"spectrum_{i}.png", [f], process, laser,
-                                                f"{name}: point {i}", pk)
+                                                f"{name}: point {i}", pk, curves=curves)
     return out

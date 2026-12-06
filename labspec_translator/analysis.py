@@ -453,12 +453,12 @@ def _stats(vals) -> dict:
 def stitch_seams(x) -> list:
     """Where a LabSpec-stitched spectrum changes window: the point spacing breaks away from its smooth trend there
     (2026-11-24: 1.56 -> 1.12 -> 1.60 cm-1 at ~1945 cm-1; a persistent-change test missed this one-step dip)."""
-    from scipy.signal import medfilt
+    from scipy.ndimage import median_filter
     x = np.sort(np.asarray(x, float))
     if x.size < 60:
         return []
     dx = np.diff(x)
-    trend = medfilt(dx, 41)
+    trend = median_filter(dx, size=41, mode="nearest")
     trend[:20] = trend[20]
     trend[-20:] = trend[-21]
     off = np.abs(dx - trend) > 0.15 * np.abs(trend)
@@ -1279,6 +1279,8 @@ def _analyse_points(study, per_point, prof, laser, rng, warnings, checks, gratin
                 cover_short.append(rec["point"])
         axes.append(a["_x"])
         ys.append(a["_y"])
+        if study.get("images") and kind != "map" and rec.get("file"):
+            st.setdefault("render_curves", {})[str(rec["file"])] = (a["_x"], a["_y"], a["_baseline"])
         if kind != "map":
             spectra.write(Path(rec["file"]).with_suffix(".shift.txt"), a["_x"], a["_y"],
                           {"x_unit": "1/cm", "y_unit": sp["meta"].get("y_unit", "cnt"), "laser_nm": laser,
@@ -1807,6 +1809,8 @@ def _analyse_summaries(name, study, per_point, prof, laser, rng, sd, warnings, u
         warnings.append(f"the spectrometer moved, or a motor was busy, around the acquisition of point(s) "
                         f"{', '.join(map(str, moved[:10]))} (optics_check)")
     out: dict = {"files": {"folder": str(sd)}}
+    if st.get("render_curves"):
+        out["_render_curves"] = st["render_curves"]
     aes = [rec["auto_exposure"] for rec in per_point if rec.get("auto_exposure")]
     if aes:             # LabSpec's AutoExposure around the acquisitions (2026-11-23: a pass visible in the result)
         out["auto_exposure"] = dict(aes[0], spectra=len(aes),

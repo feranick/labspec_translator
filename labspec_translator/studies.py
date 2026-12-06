@@ -1987,7 +1987,7 @@ def run_background(name: str, study: dict, ctx: Ctx) -> dict:
     # when it recurs (within 5 cm-1) in another background with this laser: real lamp or room-light lines repeat
     narrow_info = None
     try:
-        from scipy.signal import medfilt
+        from scipy.ndimage import median_filter
         shift, _ = spectra.to_shift(sp["x"], sp["meta"].get("x_unit", "nm"), laser)
         xs, ysr = spectra.sort_xy(shift, sp["y"])
         if rng.get("crop_cm1"):
@@ -1999,7 +1999,7 @@ def run_background(name: str, study: dict, ctx: Ctx) -> dict:
         if per_s:
             ysr = ysr * ex                                      # in counts, as the detector saw them
         sig_raw = spectra.noise_sigma(ysr - spectra.baseline(xs, ysr, 3))     # the noise from the spectrum as taken
-        ysr = medfilt(ysr, 5) if len(ysr) >= 5 else ysr
+        ysr = median_filter(ysr, size=5, mode="nearest") if len(ysr) >= 5 else ysr
         yc = ysr - spectra.baseline(xs, ysr, 3)
         found = spectra.find_peaks(xs, yc, 5, sig_raw or None, 25.0)
         min_counts = float(prof["checks"].get("background_line_min_counts", 20.0))
