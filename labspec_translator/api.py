@@ -924,8 +924,8 @@ def reanalyse(request: str, study: str | None = None, correction: str = "as used
         folder = _resolve(request)
     except (ValueError, OSError) as exc:
         return {"ok": False, "error": str(exc)}
-    # in a process of its own: it swaps module functions while it works (audit, 3 Dec)
-    return reanalysis.reanalyse_isolated(folder, study, correction, tolerance_cm1)
+    # isolated in-process via thread-safe AnalysisContext (no module-global swaps or child process)
+    return reanalysis.reanalyse(folder, study, correction, tolerance_cm1)
 
 
 def jobs(limit: int = 20, active: bool = False) -> dict:

@@ -2,24 +2,25 @@
 
 Nothing touches the instrument. The saved spectra (each study's spectra/p*.txt) are read again and analysed with the
 analysis of this version, as the study ran (its kind, set-up, range, peaks). What ls6t has learned is not changed: the
-analysis runs against a temporary copy of the instrument's folder (corrections, learned scatter, performance records),
-thrown away afterwards. Each new result is written next to the original, in <study>/reanalysis/<version>_<time>/, and
-the original result is left as it was.
+analysis runs in-process inside a thread-safe AnalysisContext whose copy-on-write store overlay captures any writes
+(learned scatter, performance records) and discards them afterwards, without mutating module globals or spawning a
+child process. Each new result is written next to the original, in <study>/reanalysis/<version>_<time>/, and the
+original result is left as it was.
 
 The zero correction: by default the one the run used (checks.zero.correction_used), so that a change in the code is
-what differs; "current" uses the correction stored now. Ages ("4.8 h old") and LabSpec-restart notes are as of now.
+what differs; "current" uses the correction stored now. Ages ("4.8 h old") and LabSpec-restart notes are as at the run
+for "as used", or as of now for "current".
 Supported kinds: spectrum, series, calibration (nothing is stored), map with ls6t's own points (not LabSpec's native
 map). (Nicola, 2026-12-02: T9.51's cases were seen in recorded runs but never on demand: replaying them is the test.)
 """
 from __future__ import annotations
 
 import contextlib
-import shutil
-import tempfile
+import copy
 import time
 from pathlib import Path
 
-from . import __version__, config
+from . import __version__, store
 from .io_util import read_json, write_json
 
 SUPPORTED = ("spectrum", "series", "calibration", "map")
@@ -30,74 +31,6 @@ POINT_KEYS = ("point", "offset", "stage", "file", "native", "t", "exposure_s", "
 DERIVED = ("expected_uncertainty_cm1", "expected_uncertainty_from", "expected_uncertainty_parts", "age_min", "age_h",
            "before_labspec_restart", "labspec_started", "focus_sensitive", "window_distance_nm", "key", "hole_um",
            "objective")
-
-
-@contextlib.contextmanager
-def _sandboxed_home():
-    """config.home() (and the simulator's store) pointed at a temporary copy of the instrument's folder: reads see
-    what is stored, writes (learned values, records) go to the copy and are dropped."""
-    real_home = config.home()
-    tmp = Path(tempfile.mkdtemp(prefix="ls6t_reanalysis_"))
-    try:
-        if real_home.exists():
-            for f in real_home.iterdir():
-                if f.is_file() and f.suffix in (".json", ".jsonl", ".csv"):
-                    shutil.copy2(f, tmp / f.name)
-        orig_home, orig_out = config.home, config.out_dir
-        out_tmp = tmp / "out"
-        out_tmp.mkdir()
-        if config.mode() == "sim":                  # the simulator keeps its store under out_dir (sim_<name>)
-            for f in config.out_dir().glob("sim_*.json"):
-                shutil.copy2(f, out_tmp / f.name)
-        config.home = lambda: tmp
-        if config.mode() == "sim":
-            config.out_dir = lambda: out_tmp
-        try:
-            yield tmp
-        finally:
-            config.home, config.out_dir = orig_home, orig_out
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-
-
-@contextlib.contextmanager
-def _as_of_run(run_t: float | None, used: dict | None):
-    """The correction's age and the LabSpec restart as they were when the request ran (T9.56, 3 Dec: counted to now,
-    a re-analysis the next morning added 1.4 cm-1 of drift and turned a reliable run unreliable)."""
-    from . import runner_core, xcal
-    if not run_t:
-        yield
-        return
-    o_min, o_h, o_ls = xcal.age_min, xcal.age_h, runner_core.labspec_started_time
-
-    def _t(rec):
-        try:
-            return time.mktime(time.strptime(rec["time"], "%Y-%m-%dT%H:%M:%S"))
-        except (KeyError, TypeError, ValueError):
-            return None
-
-    def age_min(rec):
-        t = _t(rec)
-        return None if t is None else (run_t - t) / 60.0
-
-    def age_h(rec):
-        t = _t(rec)
-        return None if t is None else round((run_t - t) / 3600.0, 1)
-
-    def ls_started():
-        u = used or {}
-        if u.get("before_labspec_restart") and u.get("labspec_started"):
-            try:
-                return u["labspec_started"], time.mktime(time.strptime(str(u["labspec_started"])[:19],
-                                                                       "%Y-%m-%d %H:%M:%S"))
-            except ValueError:
-                return u["labspec_started"], None
-        return None, None                   # no restart between the correction and the run
-    xcal.age_min, xcal.age_h, runner_core.labspec_started_time = age_min, age_h, ls_started
-    try:
-        yield
-    finally:
-        xcal.age_min, xcal.age_h, runner_core.labspec_started_time = o_min, o_h, o_ls
 
 
 def _run_time(folder: Path, st: dict) -> float | None:
@@ -111,14 +44,10 @@ def _run_time(folder: Path, st: dict) -> float | None:
     return None
 
 
-@contextlib.contextmanager
-def _correction_as_used(used: dict | None, zero: dict | None = None):
-    """xcal.get returns the correction the run used (its own fields, not the derived ones), with what the result
-    keeps beside it (its reference line: T9.55, 2 Dec: KeyError 'reference' on every "as used" re-analysis)."""
+def _prepare_used_correction(used: dict, zero: dict | None = None) -> dict:
+    """Build the correction dict as the run used it (its own fields, not derived ones), with defaults for older
+    results that omitted reference, zero_mode, or lines (T9.55/T9.56)."""
     from . import xcal
-    if not isinstance(used, dict) or used.get("a") is None:
-        yield
-        return
     corr = {k: v for k, v in used.items() if k not in DERIVED}
     corr.setdefault("reference", (zero or {}).get("reference") or "si")
     if not corr.get("zero_mode"):
@@ -129,15 +58,53 @@ def _correction_as_used(used: dict | None, zero: dict | None = None):
         # a result from before 2026.12.03.2 keeps no lines: the reference's own (the Raman peaks' move is measured
         # against where they would read)
         corr["lines"] = [{"reference_cm1": v} for v in xcal.REFERENCES.get(str(corr["reference"]).lower(), [])]
-    orig = xcal.get
+    return corr
 
-    def _get(*_a, **_k):
-        return dict(corr)
-    xcal.get = _get
-    try:
+
+def _labspec_started_as_of(used: dict | None) -> tuple[str | None, float | None]:
+    u = used or {}
+    if u.get("before_labspec_restart") and u.get("labspec_started"):
+        try:
+            return (
+                u["labspec_started"],
+                time.mktime(time.strptime(str(u["labspec_started"])[:19], "%Y-%m-%d %H:%M:%S")),
+            )
+        except ValueError:
+            return u["labspec_started"], None
+    return None, None
+
+
+@contextlib.contextmanager
+def _as_of_run(run_t: float | None, used: dict | None):
+    """The correction's age and the LabSpec restart as they were when the request ran (T9.56, 3 Dec),
+    scoped to the current thread/task via AnalysisContext (no module-global swaps)."""
+    if not run_t:
         yield
-    finally:
-        xcal.get = orig
+        return
+    cur = store.current_context()
+    kw = (dict(store_overlay=cur.store_overlay, xcal_override_set=cur.xcal_override_set,
+               xcal_override=cur.xcal_override) if cur is not None else {"store_overlay": None})
+    with store.analysis_context(**kw, now_ts=run_t, labspec_started_set=True,
+                                labspec_started=_labspec_started_as_of(used)):
+        yield
+
+
+def _reanalysis_context(correction: str, used: dict | None, zero: dict | None, run_t: float | None):
+    """Per-thread / per-task AnalysisContext for one study re-analysis: in-memory copy-on-write store overlay plus
+    optional correction, clock, and LabSpec-start overrides (no global monkey-patching)."""
+    kw: dict = {"store_overlay": {}}
+    if correction == "as used":
+        if not used:
+            kw["xcal_override_set"] = True
+            kw["xcal_override"] = None
+        elif isinstance(used, dict) and used.get("a") is not None:
+            kw["xcal_override_set"] = True
+            kw["xcal_override"] = _prepare_used_correction(used, zero)
+    if run_t:
+        kw["now_ts"] = run_t
+        kw["labspec_started_set"] = True
+        kw["labspec_started"] = _labspec_started_as_of(used)
+    return store.analysis_context(**kw)
 
 
 ISOLATED_TIMEOUT_S = 900.0
@@ -145,40 +112,10 @@ ISOLATED_TIMEOUT_S = 900.0
 
 def reanalyse_isolated(folder: Path, study: str | None = None, correction: str = "as used",
                        tolerance_cm1: float | None = None, timeout_s: float = ISOLATED_TIMEOUT_S) -> dict:
-    """reanalyse() in a process of its own (audit of 2026-12-03): it swaps module functions for the run's
-    (the sandboxed home, the corrections as used, the age at the run) while it works, which must not be seen by the
-    other threads of a long-lived server (the session's panel polls the folders every second; two re-analyses at
-    once would undo each other's swaps). The child prints its result as one JSON line."""
-    import json
-    import os
-    import subprocess
-    import sys
-    py = Path(sys.executable)
-    if py.name.lower() == "pythonw.exe" and py.with_name("python.exe").exists():
-        py = py.with_name("python.exe")             # a session runs under pythonw: the child needs a stdout
-    args = json.dumps([str(folder), study, correction, tolerance_cm1])
-    code = ("import json, sys; from labspec_translator import reanalysis as R; a = json.loads(sys.argv[1]); "
-            "r = R.reanalyse(R.Path(a[0]), a[1], a[2], a[3]); "
-            "sys.stdout.write('\\n@@LS6T@@' + json.dumps(r, default=str) + '\\n')")
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join([p_ for p_ in sys.path if p_] +
-                                        ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
-    kw = {"creationflags": 0x08000000} if os.name == "nt" else {}       # CREATE_NO_WINDOW
-    try:
-        p = subprocess.run([str(py), "-c", code, args], capture_output=True, text=True, timeout=timeout_s, env=env,
-                           **kw)
-    except subprocess.TimeoutExpired:
-        return {"ok": False, "error": f"the re-analysis took more than {timeout_s / 60:.0f} min and was stopped"}
-    except OSError as exc:
-        return {"ok": False, "error": f"the re-analysis could not start ({exc})"}
-    out = (p.stdout or "").rsplit("@@LS6T@@", 1)
-    if len(out) == 2:
-        try:
-            return json.loads(out[1])
-        except ValueError:
-            pass
-    tail = ((p.stderr or "").strip().splitlines() or ["no output"])[-1]
-    return {"ok": False, "error": f"the re-analysis failed (exit code {p.returncode}): {tail[:500]}"}
+    """Backward-compatible entry point: reanalyse() is now isolated in-process via thread-safe AnalysisContext
+    (no module-global swaps, no child Python process)."""
+    del timeout_s
+    return reanalyse(folder, study, correction, tolerance_cm1)
 
 
 def reanalyse(folder: Path, study: str | None = None, correction: str = "as used",
@@ -205,7 +142,6 @@ def reanalyse(folder: Path, study: str | None = None, correction: str = "as used
                 raise ValueError
         except (TypeError, ValueError):
             return {"ok": False, "error": "tolerance_cm1: a positive number of cm-1"}
-        import copy
         prof = copy.deepcopy(prof)
         orig_ = prof["checks"].get("si_tol_cm1")
         prof["checks"]["si_tol_cm1"] = tv_
@@ -240,15 +176,19 @@ def reanalyse(folder: Path, study: str | None = None, correction: str = "as used
         laser = _f(inst.get("laser_nm")) or _f(after.get("laser_nm"))
         grating = _f(inst.get("grating")) or _f(after.get("grating"))
         rng = res.get("range") or {}
-        # a folder of its own, also for re-analyses in the same second (T9.56, 3 Dec: tolerance 3 overwrote 2)
+        # a folder of its own, also for concurrent re-analyses in the same second (T9.56, 3 Dec: tolerance 3 overwrote 2)
         tag_ = f"{__version__}_{stamp}" + (f"_tol{float(prof['checks']['si_tol_cm1']):g}" if tolerance_cm1 is not None
                                            else "") + ("_current" if correction == "current" else "")
-        sd = folder / name / "reanalysis" / tag_
-        k_ = 2
-        while sd.exists():
-            sd = folder / name / "reanalysis" / f"{tag_}_{k_}"
-            k_ += 1
-        sd.mkdir(parents=True)
+        base_re = folder / name / "reanalysis"
+        base_re.mkdir(parents=True, exist_ok=True)
+        k_ = 1
+        while True:
+            sd = base_re / (tag_ if k_ == 1 else f"{tag_}_{k_}")
+            try:
+                sd.mkdir()
+                break
+            except FileExistsError:
+                k_ += 1
         warnings: list = []
         unreliable: list = []
         checks: dict = {}
@@ -256,7 +196,7 @@ def reanalyse(folder: Path, study: str | None = None, correction: str = "as used
             checks["grating_changed"] = True
         used = ((res.get("checks") or {}).get("zero") or {}).get("correction_used")
         run_t = _run_time(folder, st) if correction == "as used" else None
-        notes = ["what ls6t has learned was not changed (the analysis ran against a temporary copy)",
+        notes = ["what ls6t has learned was not changed (the analysis ran in an isolated in-memory overlay)",
                  (f"the correction's age and the LabSpec restart as at the run "
                   f"({time.strftime('%Y-%m-%d %H:%M', time.localtime(run_t))}); drift and creep rates as learned now"
                   if run_t else "ages and LabSpec-restart notes as of now (the correction stored now)")]
@@ -270,18 +210,10 @@ def reanalyse(folder: Path, study: str | None = None, correction: str = "as used
         study_def = dict(sdef, kind=kind)
         try:
             zero_ = (res.get("checks") or {}).get("zero") or {}
-            with _sandboxed_home(), (_correction_as_used(used, zero_) if correction == "as used"
-                                     else contextlib.nullcontext()), _as_of_run(run_t, used):
-                if correction == "as used" and not used:
-                    from . import xcal
-                    with _no_correction(xcal):
-                        result = runner.analyse(name, study_def, per_point, prof, laser, rng, sd, warnings,
-                                                unreliable, checks, grating=grating, request=str(folder),
-                                                objective=after.get("objective"), hole=after.get("hole_um"))
-                else:
-                    result = runner.analyse(name, study_def, per_point, prof, laser, rng, sd, warnings, unreliable,
-                                            checks, grating=grating, request=str(folder),
-                                            objective=after.get("objective"), hole=after.get("hole_um"))
+            with _reanalysis_context(correction, used, zero_, run_t):
+                result = runner.analyse(name, study_def, per_point, prof, laser, rng, sd, warnings, unreliable,
+                                        checks, grating=grating, request=str(folder),
+                                        objective=after.get("objective"), hole=after.get("hole_um"))
         except Exception as exc:  # noqa: BLE001 - said, the original untouched
             out["studies"][name] = {"ok": False, "error": f"the analysis failed: {type(exc).__name__}: {exc}"}
             continue
@@ -295,16 +227,6 @@ def reanalyse(folder: Path, study: str | None = None, correction: str = "as used
         out["studies"][name] = {"result": str(sd / f"{name}.json"), "compare": _compare(res, result),
                                 "notes": notes}
     return out
-
-
-@contextlib.contextmanager
-def _no_correction(xcal):
-    orig = xcal.get
-    xcal.get = lambda *a, **k: None
-    try:
-        yield
-    finally:
-        xcal.get = orig
 
 
 def _summary_of(r: dict) -> dict:

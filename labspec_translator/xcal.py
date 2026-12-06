@@ -8,6 +8,7 @@ applies it to every later spectrum, saying so in each result. Corrections live i
 """
 from __future__ import annotations
 
+import copy
 import time
 from pathlib import Path
 
@@ -124,6 +125,9 @@ def get(laser_nm, grating, centre_nm=None, placement: str | None = None, range_c
     interpolated between the two around it, or the nearest (then 'centre_far': the zero differs between windows:
     1.7 cm-1 between two windows a minute apart, 2026-11-24). Without a centre, the last one measured. Only a
     correction of this set-up (objective, hole: setup_of); setup None: the most recent of any."""
+    ctx = jstore.current_context()
+    if ctx is not None and ctx.xcal_override_set:
+        return copy.deepcopy(ctx.xcal_override) if ctx.xcal_override is not None else None
     d_ = load()
     rec = d_.get(_resolve(d_, laser_nm, grating, setup))
     if not rec:
@@ -404,16 +408,21 @@ def at_centre(laser_nm, grating, centre_nm, placement: str | None = None, range_
     return dict(by[near[1]], centre_nm=float(near[1]), centre_distance_nm=round(near[0], 3))
 
 
+def _now() -> float:
+    ctx = jstore.current_context()
+    return ctx.now_ts if (ctx is not None and ctx.now_ts is not None) else time.time()
+
+
 def age_min(rec: dict) -> float | None:
     """The correction's age in minutes (unrounded: the zero creeps by the minute, 2026-11-25)."""
     try:
-        return (time.time() - time.mktime(time.strptime(rec["time"], "%Y-%m-%dT%H:%M:%S"))) / 60.0
-    except (KeyError, ValueError):
+        return (_now() - time.mktime(time.strptime(rec["time"], "%Y-%m-%dT%H:%M:%S"))) / 60.0
+    except (KeyError, TypeError, ValueError):
         return None
 
 
 def age_h(rec: dict) -> float | None:
     try:
-        return round((time.time() - time.mktime(time.strptime(rec["time"], "%Y-%m-%dT%H:%M:%S"))) / 3600, 1)
-    except (KeyError, ValueError):
+        return round((_now() - time.mktime(time.strptime(rec["time"], "%Y-%m-%dT%H:%M:%S"))) / 3600, 1)
+    except (KeyError, TypeError, ValueError):
         return None

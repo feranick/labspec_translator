@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import copy
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import config
@@ -16,6 +19,42 @@ from .io_util import read_json, write_json
 
 _CACHE: dict[str, tuple[tuple[int, int, int], dict]] = {}
 _CACHE_LOCK = threading.Lock()
+
+
+@dataclass
+class AnalysisContext:
+    """Per-thread / per-task isolated state for in-process re-analysis.
+
+    When active, store.write() records into store_overlay instead of disk,
+    store.read() checks store_overlay before disk, and xcal / runner_core honor
+    optional correction, clock, and LabSpec-start overrides without mutating any
+    module globals.
+    """
+    store_overlay: dict[str, dict] | None = field(default_factory=dict)
+    xcal_override_set: bool = False
+    xcal_override: dict | None = None
+    now_ts: float | None = None
+    labspec_started_set: bool = False
+    labspec_started: tuple[str | None, float | None] = (None, None)
+
+
+_CTX: ContextVar[AnalysisContext | None] = ContextVar("ls6t_analysis_ctx", default=None)
+
+
+def current_context() -> AnalysisContext | None:
+    """Return the active AnalysisContext for this thread/task, or None."""
+    return _CTX.get()
+
+
+@contextmanager
+def analysis_context(**kwargs):
+    """Activate an isolated AnalysisContext for the current thread/task."""
+    ctx = AnalysisContext(**kwargs)
+    tok = _CTX.set(ctx)
+    try:
+        yield ctx
+    finally:
+        _CTX.reset(tok)
 
 
 def path(name: str) -> Path:
@@ -31,6 +70,9 @@ def clear_cache() -> None:
 
 def read(name: str) -> dict:
     """Read a JSON store dict, cached by (ino, mtime_ns, size) and returned as a deep copy."""
+    ctx = _CTX.get()
+    if ctx is not None and ctx.store_overlay is not None and name in ctx.store_overlay:
+        return copy.deepcopy(ctx.store_overlay[name])
     p = path(name)
     key = str(p)
     try:
@@ -56,6 +98,10 @@ def read(name: str) -> dict:
 
 def write(name: str, data: dict) -> dict:
     """Atomic: never a half-written file for a reader (the runner, the MCP server, another app)."""
+    ctx = _CTX.get()
+    if ctx is not None and ctx.store_overlay is not None:
+        ctx.store_overlay[name] = copy.deepcopy(data)
+        return data
     p = path(name)
     write_json(p, data, indent=1, default=str)
     with _CACHE_LOCK:

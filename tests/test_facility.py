@@ -408,21 +408,17 @@ def test_the_usage_csv_name_has_only_dates(fac, monkeypatch):
         srv.server_close()
 
 
-def test_reanalyse_runs_in_a_process_of_its_own(monkeypatch):
-    """Audit, 3 Dec: reanalyse swaps module functions (the sandboxed home, the corrections as used) while it works;
-    in a session's process the panel thread polls the folders every second. api.reanalyse now runs it in a child
-    process: this process's functions are never swapped (here: made to fail, and the re-analysis still works)."""
-    from labspec_translator import reanalysis as R
+def test_reanalyse_runs_in_a_process_of_its_own():
+    """reanalyse runs in-process inside a thread-safe AnalysisContext without mutating module globals (config.home,
+    config.out_dir, xcal.get, xcal.age_min, xcal.age_h, runner_core.labspec_started_time) or spawning a child."""
+    from labspec_translator import reanalysis as R, runner_core as RC, xcal
     st = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
           "acquire": {"center_cm1": 520.7, "exposure_s": 1}, "process": {"peaks": [{"name": "Si", "near_cm1": 520.7}]}}
     folder = run_inline({"s": st})["request"]
 
-    def boom(*a, **k):
-        raise AssertionError("swapped in the server's own process")
-    monkeypatch.setattr(R, "_sandboxed_home", boom)
-    home_before = config.home
+    before = (config.home, config.out_dir, xcal.get, xcal.age_min, xcal.age_h, RC.labspec_started_time)
     r = api.reanalyse(str(folder))
     assert r.get("ok"), r
-    assert config.home is home_before
+    assert (config.home, config.out_dir, xcal.get, xcal.age_min, xcal.age_h, RC.labspec_started_time) == before
     bad = R.reanalyse_isolated(Path(folder), correction="nope")
     assert not bad["ok"] and "correction" in bad["error"]

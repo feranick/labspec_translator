@@ -1786,6 +1786,9 @@ def _parse_ts(s) -> float | None:
 
 def labspec_started_time() -> tuple[str | None, float | None]:
     """Current LabSpec session start time (string, epoch seconds) from labspec_session.json or session_context()."""
+    ctx = store.current_context()
+    if ctx is not None and ctx.labspec_started_set:
+        return ctx.labspec_started
     started = (store.read(LABSPEC_SESSION) or {}).get("started")
     if not started:
         try:
