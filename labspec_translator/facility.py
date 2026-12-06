@@ -28,6 +28,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from pathlib import Path
 
@@ -99,6 +100,44 @@ def is_windows_admin() -> bool:
         return False
 
 
+_POLICY_CACHE: dict[str, tuple[tuple[int, int, int], dict]] = {}
+_POLICY_LOCK = threading.Lock()
+
+
+def clear_policy_cache() -> None:
+    """Drop cached policy.json reads."""
+    with _POLICY_LOCK:
+        _POLICY_CACHE.clear()
+
+
+def _read_policy_cached(p: Path) -> tuple[dict | None, str | None]:
+    """Read and parse policy.json cached by (st_ino, st_mtime_ns, st_size); returns (dict_copy, error_or_None)."""
+    key = str(p)
+    try:
+        st = p.stat()
+    except OSError:
+        with _POLICY_LOCK:
+            _POLICY_CACHE.pop(key, None)
+        return None, None
+    sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+    with _POLICY_LOCK:
+        hit = _POLICY_CACHE.get(key)
+        if hit is not None and hit[0] == sig:
+            return copy.deepcopy(hit[1]), None
+    try:
+        pol = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        with _POLICY_LOCK:
+            _POLICY_CACHE.pop(key, None)
+        return None, f"{type(exc).__name__}: {exc}"
+    if isinstance(pol, dict):
+        with _POLICY_LOCK:
+            if len(_POLICY_CACHE) > 8:
+                _POLICY_CACHE.clear()
+            _POLICY_CACHE[key] = (sig, copy.deepcopy(pol))
+    return pol, None
+
+
 def policy_path() -> Path:
     return (config.facility_dir() or config.home()) / "policy.json"
 
@@ -114,7 +153,9 @@ def access(pol: dict | None = None) -> dict:
         return {"facility": False, "mode": "single", "user": user}
     if forced_user():
         return {"facility": True, "mode": "user", "user": user, "why": "LS6T_ACCESS=user (rights lowered on purpose)"}
-    pol = pol if pol is not None else (read_json(policy_path()) or {})
+    if pol is None:
+        raw, _ = _read_policy_cached(policy_path())
+        pol = raw if isinstance(raw, dict) else {}
     admins = {norm(a) for a in (pol.get("admins") or []) if isinstance(a, str)}
     if norm(user) in admins:
         return {"facility": True, "mode": "admin", "user": user, "why": "listed in the policy's admins"}
@@ -212,12 +253,11 @@ def check_policy(pol, prof: dict) -> list:
 def load_policy(prof: dict | None = None) -> tuple[dict | None, list]:
     """(policy, problems): (None, [why]) when it is missing or unreadable."""
     p = policy_path()
-    if not p.exists():
+    pol, err = _read_policy_cached(p)
+    if err is not None:
+        return None, [f"the facility policy cannot be read ({err})"]
+    if pol is None:
         return None, [f"no facility policy ({p}): the admin makes it with `ls6t admin`"]
-    try:
-        pol = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        return None, [f"the facility policy cannot be read ({type(exc).__name__}: {exc})"]
     if prof is None:
         from . import profile as P
         prof = P.load()
@@ -321,6 +361,7 @@ def save_policy(pol: dict, change: str, prof: dict | None = None) -> dict:
     if errs:
         return {"ok": False, "errors": errs}
     write_json(policy_path(), pol)
+    clear_policy_cache()
     try:
         with open(policy_path().with_name("policy_log.jsonl"), "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"time": pol["updated"], "by": pol["updated_by"], "change": change}) + "\n")

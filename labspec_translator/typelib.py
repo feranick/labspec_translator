@@ -71,7 +71,6 @@ def find_files() -> list[str]:
             if f not in found:
                 found.append(f)
     try:
-        import winreg  # noqa: F401
         found += [f for f in _from_registry() if f not in found]
     except ImportError:
         pass
@@ -137,7 +136,7 @@ def pe_resources(data, rtype="TYPELIB"):
     opt = coff + 20
     magic = u16(opt)
     dd = opt + (96 if magic == 0x10b else 112)
-    rsrc_rva, rsrc_size = u32(dd + 2 * 8), u32(dd + 2 * 8 + 4)
+    rsrc_rva = u32(dd + 2 * 8)
     secs = []
     so = opt + optsize
     for i in range(nsec):
@@ -182,7 +181,6 @@ def parse_msft(b):
     kind, return and parameter types, parameter names and flags, help string) and variables (enum values)."""
     i32 = lambda o: struct.unpack_from("<i", b, o)[0]
     u16 = lambda o: struct.unpack_from("<H", b, o)[0]
-    i16 = lambda o: struct.unpack_from("<h", b, o)[0]
     assert b[:4] == b"MSFT", "not an MSFT type library"
     posguid, lcid, lcid2, varflags, version, flags, ntypes = (i32(8 + 4 * k) for k in range(7))
     helpstring = i32(36)
@@ -190,7 +188,6 @@ def parse_msft(b):
     pos = 0x54
     if varflags & 0x100:
         pos += 4
-    tinfo_offs = [i32(pos + 4 * k) for k in range(ntypes)]
     pos += 4 * ntypes
     segs = [(i32(pos + 16 * k), i32(pos + 16 * k + 4)) for k in range(15)]
     (tinfotab, _), _, _, (reftab, _), _, (guidtab, _), _, (nametab, _), (strtab, _), (tdtab, tdlen), _, (custtab, _) = segs[:12]

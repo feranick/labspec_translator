@@ -191,13 +191,13 @@ def _brightness_store(new: dict | None = None) -> dict:
     return store.read("video_brightness.json")
 
 
-def brightness_check(dec: dict, objective, camera) -> tuple[dict, str | None]:
+def brightness_check(dec: dict, objective, camera, lum: np.ndarray | None = None) -> tuple[dict, str | None]:
     """The frame's mean grey level against the last one with the same objective and camera, and a warning when it is
     BRIGHTNESS_RATIO times darker or brighter. 2026-11-23: twice after a video restart or an objective change,
     LabSpec's indicator said bright field while the light was dark field (toggling it in LabSpec fixed it); LabSpec's
     own reading cannot catch that, the picture can."""
     import time
-    mean = float(np.mean(_lum(dec["img"])))
+    mean = float(np.mean(_lum(dec["img"]) if lum is None else lum))
     key = f"{objective}@{camera}"
     store = _brightness_store()
     last = store.get(key)
@@ -252,7 +252,7 @@ def _phase_shift(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
     """(drow, dcol): how far the content of image a moved to appear in b (phase correlation, a parabola through the
     peak for sub-pixel). On the XploRA (2026-11-23) it gave 0.05-0.9 px cross-talk over 170-260 px moves."""
     def g(i):
-        i = i.astype(float)
+        i = np.asarray(i, dtype=float)
         i = i.mean(axis=2) if i.ndim == 3 else i
         return (i - i.mean()) * np.outer(np.hanning(i.shape[0]), np.hanning(i.shape[1]))
     A, B = np.fft.fft2(g(a)), np.fft.fft2(g(b))
@@ -297,8 +297,11 @@ def image_shift(a: np.ndarray, b: np.ndarray, axis: str | None = None) -> tuple[
     g = (lambda i: (i.astype(float).mean(axis=2) if i.ndim == 3 else i.astype(float)))
     A, B = g(a), g(b)
     h, w = A.shape
-    pr, pcol = _phase_shift(a, b)
+    pr, pcol = _phase_shift(A, B)
     best = _mismatch(A, B, int(round(pr)), int(round(pcol)))
+    var_a = float(np.var(A))
+    if np.isfinite(best) and var_a > 1e-12 and best <= 0.02 * var_a:
+        return pr, pcol                     # near-exact overlap match: skip coarse brute-force fallback
     f = max(1, min(h, w) // 150)
     As, Bs = (zoom(A, 1 / f, order=1), zoom(B, 1 / f, order=1)) if f > 1 else (A, B)
     hs, ws = As.shape
@@ -439,14 +442,14 @@ def find_spot(dec: dict, dark: dict | None = None) -> dict | None:
     return {"x": x, "y": y, "pixel": [round(ci, 2), round(cj, 2)], "contrast_sigma": round(float(d[j, i] / s), 1)}
 
 
-def features(dec: dict, n: int = 5) -> list:
+def features(dec: dict, n: int = 5, lum: np.ndarray | None = None) -> list:
     """Small isolated features (dust, particles, pits: 0.5-4 µm across) the beam can be aimed at to find it by the
     Raman signal: extrema of a difference of Gaussians over a few scales, strongest first, away from the frame's
     edge. Edges respond too but weaker than a blob of the matching size."""
     from scipy.ndimage import gaussian_filter, maximum_filter
     if not dec["um"]:
         return []
-    lum = _lum(dec["img"])
+    lum = _lum(dec["img"]) if lum is None else lum
     if frame_too_dark(lum):
         return []                       # nothing to see (2026-11-22: a black x5 frame gave strengths of 1e9)
     h, w = lum.shape
@@ -494,12 +497,23 @@ def refine_feature(dec: dict, x: float, y: float, r_um: float = 3.0) -> dict | N
     h, w = lum.shape
     xs, ys = dec["xs"], dec["ys"]
     um_px = abs(xs[-1] - xs[0]) / max(w - 1, 1)
-    X, Y = np.meshgrid(xs, ys)
+    # Crop to a padded bounding box around (x, y) so the 2D median_filter runs only on the local neighbourhood
+    # while keeping every pixel inside r_um identical to a full-frame filter.
+    ksize = max(5, int(3 * r_um / um_px) | 1)
+    cx = np.nonzero(np.abs(xs - x) <= r_um)[0]
+    cy = np.nonzero(np.abs(ys - y) <= r_um)[0]
+    if cx.size == 0 or cy.size == 0:
+        return None
+    pad = max(ksize // 2, 32)
+    r0, r1 = max(0, int(cy[0]) - pad), min(h, int(cy[-1]) + 1 + pad)
+    c0, c1 = max(0, int(cx[0]) - pad), min(w, int(cx[-1]) + 1 + pad)
+    lum_c = lum[r0:r1, c0:c1]
+    X, Y = np.meshgrid(xs[c0:c1], ys[r0:r1])
     near = np.hypot(X - x, Y - y) <= r_um
     if near.sum() < 9:
         return None
-    bg = median_filter(lum, size=max(5, int(3 * r_um / um_px) | 1))
-    d = lum - bg
+    bg = median_filter(lum_c, size=ksize)
+    d = lum_c - bg
     sel = d[near]
     dark = abs(sel.min()) > abs(sel.max())
     c = np.clip(-d if dark else d, 0, None) * near
@@ -609,13 +623,14 @@ def snapshot(res: dict, prof: dict, base: Path, title: str, laser_nm=None) -> di
         out["warnings"].append(why)
     out["orientation"] = ori
     dec = apply_orientation(dec, ori)
+    lum = _lum(dec["img"])
     if res.get("illumination") or res.get("illumination_light"):
         out["illumination"] = {"illuminator": res.get("illumination"), "light": res.get("illumination_light")}
         why = illumination_mismatch(res.get("illumination"), res.get("illumination_light"))
         if why:
             out["warnings"].append(why)
     if not (float(res.get("laser_s") or 0) > 0 or float(res.get("during_acq_s") or 0) > 0):
-        out["brightness"], why = brightness_check(dec, res.get("objective"), res.get("camera"))
+        out["brightness"], why = brightness_check(dec, res.get("objective"), res.get("camera"), lum=lum)
         if why:
             out["warnings"].append(why)
     labspec_span = [float(abs(dec["xs"][-1] - dec["xs"][0])), float(abs(dec["ys"][-1] - dec["ys"][0]))] \
@@ -694,13 +709,13 @@ def snapshot(res: dict, prof: dict, base: Path, title: str, laser_nm=None) -> di
                 # what to put in the profile's video.laser_offset_um so the marker sits on the beam
                 out["measured_offset_um"] = [round(spot["x"] - x, 3), round(spot["y"] - y, 3)]
     feats = []
-    if frame_too_dark(_lum(dec["img"])) and not spot:
+    if frame_too_dark(lum) and not spot:
         out["frame_dark"] = True
         out["warnings"].append("the frame is black or without contrast (too little light, the camera's exposure, or "
                                "the video stopped): no features; turn the white light up or check LabSpec's image")
     elif dec["um"]:
         try:
-            feats = features(dec)
+            feats = features(dec, lum=lum)
         except Exception as exc:  # noqa: BLE001
             out["warnings"].append(f"feature detection failed: {exc}")
     out["features"] = feats
