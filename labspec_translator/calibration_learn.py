@@ -13,8 +13,7 @@ from . import plan, spectra, store
 from .io_util import to_float
 
 
-def _f(v):
-    return to_float(v, finite=True)
+_f = to_float
 
 
 

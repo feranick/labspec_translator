@@ -77,13 +77,17 @@ def state(read_status: bool = True, last_status: dict | None = None) -> dict:
     """What every panel shows (read only)."""
     from .status_ui import collect
     c = collect(read_status=read_status, last_status=last_status)
-    lock = runner.read_json(runner.lock_path(), None)
-    req = _active_request(lock)
-    try:
-        from .bridge import Bridge
-        hb = Bridge().heartbeat()
-    except Exception:  # noqa: BLE001
-        hb = None
+    lock = c["_lock"] if "_lock" in c else runner.read_json(runner.lock_path(), None)
+    req = c["_active_req"] if "_active_req" in c else _active_request(lock)
+    if "_hb" in c:
+        hb = c["_hb"]
+    else:
+        try:
+            from .bridge import Bridge
+            hb = Bridge().heartbeat()
+        except Exception:  # noqa: BLE001
+            hb = None
+    q = c["question"] if "question" in c else question(req, hb)
     st = c.get("status") or {}
     inst = {k: st.get(k) for k in ("laser_nm", "grating", "filter", "objective", "hole_um", "slit_um", "x_um", "y_um",
                                    "z_um", "x_abs_um", "y_abs_um", "xy_coordinates", "laser_shutter_label",
@@ -132,7 +136,7 @@ def state(read_status: bool = True, last_status: dict | None = None) -> dict:
             "bridge": {k: b.get(k) for k in ("running", "state", "verb", "age_s", "shutter_held", "version",
                                              "labspec_started", "bridge_started") if b.get(k) is not None},
             "instrument": inst, "status_from": c.get("status_from"), "holder": h, "request": request,
-            "question": question(req, hb), "warnings": warnings,
+            "question": q, "warnings": warnings,
             "laser_check": {k: (c.get("laser_check") or {}).get(k) for k in ("verdict", "laser_nm", "time")}
             if c.get("laser_check") else None,
             "shutter_found_closed": {k: sf.get(k) for k in ("time", "when", "was_label")} if sf else None,

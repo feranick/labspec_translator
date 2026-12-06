@@ -261,7 +261,9 @@ def test_the_window_logic_with_a_stand_in_tk(sess):
     w.answer("yes")                                           # no question waiting: refused, said in the window
     w.copy()
     w.root.clipboard_append.assert_called_with(sess.line())
-    assert tk.PhotoImage.called                               # the QR code (segno)
+    import importlib.util
+    if importlib.util.find_spec("segno") is not None:
+        assert tk.PhotoImage.called                               # the QR code (segno)
 
 
 def test_console_session(fac, tmp_path):

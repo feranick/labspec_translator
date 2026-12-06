@@ -433,6 +433,8 @@ class Bridge:
         # the bridge gets a slightly shorter limit, so it stops the command itself and answers before we give up
         _write_atomic(cmd, encode({"verb": verb, "seq": seq, "timeout_s": round(0.95 * timeout_s, 1), **params}))
         t0 = time.monotonic()
+        hb_every = max(poll_s, min(0.5, max(timeout_s / 2.0, poll_s)))
+        next_hb = t0 + hb_every
         stop_sent = None
         startup_wait = 0.0
         while True:
@@ -496,12 +498,14 @@ class Bridge:
                 raise BridgeTimeout(self._timeout_text(verb, timeout_s)
                                     + (" (left queued: the bridge carries it out when it is free)" if keep_queued
                                        else ""))
-            if not self.alive():
-                time.sleep(0.3)                 # one more look before calling it gone (a file being rewritten)
-                if not self.alive() and not res.exists():
-                    if not keep_queued:
-                        self._withdraw(cmd)
-                    raise BridgeGone(f"{verb}: " + diagnose(self.heartbeat(), self.dir))
+            if now >= next_hb:
+                next_hb = now + hb_every
+                if not self.alive():
+                    time.sleep(0.3)                 # one more look before calling it gone (a file being rewritten)
+                    if not self.alive() and not res.exists():
+                        if not keep_queued:
+                            self._withdraw(cmd)
+                        raise BridgeGone(f"{verb}: " + diagnose(self.heartbeat(), self.dir))
             time.sleep(poll_s)
 
     def _timeout_text(self, verb: str, timeout_s: float) -> str:

@@ -1216,8 +1216,7 @@ def run_request(folder: Path | str) -> dict:
     return state
 
 
-def _f(v):
-    return to_float(v, finite=True)
+_f = to_float
 
 
 _num_val = num_val

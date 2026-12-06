@@ -1,4 +1,4 @@
-"""config.py — settings (environment variables only) and the folders ls6t writes to.
+r"""config.py — settings (environment variables only) and the folders ls6t writes to.
 
 | Variable | Meaning | Default |
 |---|---|---|

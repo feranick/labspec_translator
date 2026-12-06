@@ -150,11 +150,16 @@ def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
     laser_nm = (status or {}).get("laser_nm")
     if out["request"] and out["request"].get("latest_spectrum"):
         out["spectrum"] = _spectrum_xy(out["request"]["latest_spectrum"], laser_nm)
+    active_req = None
     try:
         from . import panel as PN
-        out["question"] = PN.question(PN._active_request(lock), hb)
+        active_req = PN._active_request(lock)
+        out["question"] = PN.question(active_req, hb)
     except Exception:  # noqa: BLE001 - the buttons stay off
         out["question"] = None
+    out["_hb"] = hb
+    out["_lock"] = lock
+    out["_active_req"] = active_req
     out["laser_check"] = (_tail_jsonl(config.home() / "laser_log.jsonl") or [None])[0]
     out["shutter_found_closed"] = (_tail_jsonl(config.home() / "shutter_found_closed.jsonl") or [None])[0]
     return out

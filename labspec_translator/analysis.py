@@ -31,8 +31,7 @@ from .calibration_learn import (
 SPECTRO_NM_PLAUSIBLE = (100.0, 2000.0)     # a spectrometer reading outside this is a bogus read-back
 
 
-def _f(v):
-    return to_float(v, finite=True)
+_f = to_float
 
 
 

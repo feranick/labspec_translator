@@ -19,6 +19,8 @@ import os
 import re
 from pathlib import Path
 
+from .io_util import to_float
+
 NAME = "134243433"          # a motor's internal name
 DISPLAY = "1835884910"      # its name in LabSpec's interface
 OBJ_NA = "141779310"        # per objective: numerical aperture (0.9 for x100...)
@@ -68,7 +70,6 @@ def _array(d: dict, key: str) -> list:
 
 
 def _num(v):
-    from .io_util import to_float
     return to_float(v, finite=False)
 
 
