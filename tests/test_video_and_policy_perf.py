@@ -2,7 +2,6 @@
 and facility.py stat-keyed policy.json caching."""
 from __future__ import annotations
 
-import json
 import os
 from pathlib import Path
 
@@ -124,3 +123,19 @@ def test_policy_cache_hits_isolates_copies_and_invalidates_on_change(tmp_path, m
     pp.write_text("{broken json", encoding="utf-8")
     pol4, errs4 = FA.load_policy(prof)
     assert pol4 is None and errs4 and "cannot be read" in errs4[0]
+
+
+def test_fast_accept_judges_against_the_overlap_not_the_whole_frame():
+    """Review of 2026.12.05.5 (5 Dec): the shortcut compared phase correlation's mismatch with the whole frame's
+    variance. A wrong shift whose overlap falls on a featureless part has a tiny mismatch (noise only) yet passed;
+    against the overlap's own variance it does not, and the search runs."""
+    rng = np.random.default_rng(3)
+    h, w = 200, 200
+    A = rng.normal(100.0, 1.0, (h, w))                 # flat (camera noise) ...
+    A[:, 80:120] += rng.normal(0.0, 40.0, (h, 40))     # ... except a textured band in the middle
+    B = A + rng.normal(0.0, 1.0, (h, w))
+    dc = -130                                          # a wrong shift: both overlapping parts are featureless
+    m = V._mismatch(A, B, 0, dc)
+    assert np.isfinite(m) and m <= 0.02 * float(np.var(A))          # the old test would have taken it
+    assert not V._clean_match(A, 0, dc, m)
+    assert V._clean_match(A, 0, 0, V._mismatch(A, A + rng.normal(0.0, 0.5, (h, w)), 0, 0))

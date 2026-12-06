@@ -287,6 +287,20 @@ def _mismatch(A: np.ndarray, B: np.ndarray, dr: int, dc: int) -> float:
     return float(np.mean(((a - a.mean()) - (b - b.mean())) ** 2))
 
 
+def _clean_match(A: np.ndarray, dr: int, dc: int, mismatch: float) -> bool:
+    """Phase correlation's shift taken without the search: its mismatch is under 2 % of the variance of the part of A
+    that overlaps (not of the whole frame: a wrong shift whose overlap falls on a featureless area has a tiny
+    mismatch and a tiny overlap variance; review of 2026.12.05.5, 5 Dec)."""
+    if not np.isfinite(mismatch):
+        return False
+    h, w = A.shape
+    a = A[max(0, -dr):h - max(0, dr), max(0, -dc):w - max(0, dc)]
+    if a.size < 0.25 * A.size:
+        return False
+    var_o = float(np.var(a))
+    return var_o > 1e-12 and mismatch <= 0.02 * var_o
+
+
 def image_shift(a: np.ndarray, b: np.ndarray, axis: str | None = None) -> tuple[float, float]:
     """(drow, dcol): how far the content of image a moved to appear in b. Phase correlation first; checked against
     the frames themselves (the mean squared difference over their overlap), and when that finds a clearly better
@@ -299,8 +313,7 @@ def image_shift(a: np.ndarray, b: np.ndarray, axis: str | None = None) -> tuple[
     h, w = A.shape
     pr, pcol = _phase_shift(A, B)
     best = _mismatch(A, B, int(round(pr)), int(round(pcol)))
-    var_a = float(np.var(A))
-    if np.isfinite(best) and var_a > 1e-12 and best <= 0.02 * var_a:
+    if _clean_match(A, int(round(pr)), int(round(pcol)), best):
         return pr, pcol                     # near-exact overlap match: skip coarse brute-force fallback
     f = max(1, min(h, w) // 150)
     As, Bs = (zoom(A, 1 / f, order=1), zoom(B, 1 / f, order=1)) if f > 1 else (A, B)

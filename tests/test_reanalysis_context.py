@@ -115,3 +115,38 @@ def test_concurrent_reanalyse_threads_are_isolated_and_leave_disk_untouched():
     # Disk stores are untouched
     assert store.read("xcal.json") == xcal_before
     assert store.read("spectro_repeatability.json") == rep_before
+
+
+def test_reanalyse_changes_nothing_outside_its_own_folder():
+    """Review of 2026.12.05.4 (5 Dec): the in-memory overlay catches what goes through store.write(); the old sandbox
+    caught every file. Every file of the home and output folders (learned data, logs, the request) is the same after
+    re-analyses of a calibration, a spectrum and a series, with both corrections: only <study>/reanalysis/ is new."""
+    import hashlib
+    from labspec_translator import sim as S
+
+    def snap():
+        out = {}
+        for base in (config.home(), config.out_dir()):
+            if base.exists():
+                for p in base.rglob("*"):
+                    if p.is_file() and "reanalysis" not in p.parts:
+                        out[str(p)] = hashlib.sha256(p.read_bytes()).hexdigest()
+        return out
+
+    S.ensure(config.active_bridge_dir())
+    st = run_inline({
+        "1_cal": {"kind": "calibration", "sample": {"name": "Si"}, "setup": dict(SETUP),
+                  "acquire": {"exposure_s": 0.5}, "calibration": {"reference": "si", "adjust": "ls6t"}},
+        "2_sp": {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+                 "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}, "points": [{"x_um": 0}, {"x_um": 5}]},
+        "3_ser": {"kind": "series", "sample": {"name": "Si"}, "setup": dict(SETUP),
+                  "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}, "series": {"count": 3, "interval_s": 0}}})
+    assert st["state"] == "done", st
+    time.sleep(1.1)                                   # a write now would change mtimes and contents
+    before = snap()
+    for corr in ("as used", "current"):
+        r = api.reanalyse(st["request"], correction=corr)
+        assert r["ok"] and all("result" in v for v in r["studies"].values()), r
+    after = snap()
+    assert [k for k in after if before.get(k) != after[k]] == []
+    assert sorted(set(before) - set(after)) == []

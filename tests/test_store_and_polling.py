@@ -17,15 +17,15 @@ def test_store_read_caches_by_stat_and_invalidates(tmp_path, monkeypatch):
     store.clear_cache()
 
     calls = []
-    orig_read_json = store.read_json
+    orig_load = store._load
 
-    def counting_read_json(p, default=None):
+    def counting_load(p):
         calls.append(str(p))
-        return orig_read_json(p, default)
+        return orig_load(p)
 
-    monkeypatch.setattr(store, "read_json", counting_read_json)
+    monkeypatch.setattr(store, "_load", counting_load)
 
-    # Missing file returns {} without calling read_json
+    # Missing file returns {} without reading it
     assert store.read("sample.json") == {}
     assert calls == []
 
@@ -50,6 +50,31 @@ def test_store_read_caches_by_stat_and_invalidates(tmp_path, monkeypatch):
     # Deleting the file clears cache entry and returns {}
     store.path("sample.json").unlink()
     assert store.read("sample.json") == {}
+
+
+def test_a_failed_read_is_not_cached(tmp_path, monkeypatch):
+    """Review of 2026.12.05.1 (5 Dec): one failed read (Windows holding the file during a replace, an antivirus scan)
+    returned {} and was cached under the file's real signature: the learned values read as missing until the file
+    next changed. Only a successful read is cached now."""
+    monkeypatch.setenv("LS6T_HOME", str(tmp_path))
+    monkeypatch.setenv("LS6T_MODE", "labspec")
+    store.clear_cache()
+    store.write("xcal.json", {"532@1800": {"a": 1.23}})
+    orig_load = store._load
+    monkeypatch.setattr(store, "_load", lambda p: None)          # the file cannot be read this moment
+    assert store.read("xcal.json") == {}
+    monkeypatch.setattr(store, "_load", orig_load)
+    assert store.read("xcal.json") == {"532@1800": {"a": 1.23}}  # the next read, file unchanged
+    # a file being written (half a JSON text) is not cached either
+    p = store.path("xcal.json")
+    good = p.read_text(encoding="utf-8")
+    st = p.stat()
+    p.write_text(good[: len(good) // 2], encoding="utf-8")
+    assert store.read("xcal.json") == {}
+    p.write_text(good, encoding="utf-8")
+    import os
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    assert store.read("xcal.json") == {"532@1800": {"a": 1.23}}
 
 
 def test_bridge_call_throttles_heartbeat_polling(tmp_path, monkeypatch):

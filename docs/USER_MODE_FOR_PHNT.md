@@ -1,7 +1,7 @@
 # ls6t: from one user to admin + user mode. What was built, how, and what we learned
 
 For the developer of **phnt** (phenom-translator, the Thermo Phenom XL SEM), to build the same user mode the same
-way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.03.17, after
+way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.05.7, after
 the user-mode brief of 2026-12-01 (*ls6t user mode for a shared facility: design and implementation brief*, which
 follows phnt's own *Phase 2c: user mode for the facility* in phnt's `planning.md`).
 
@@ -100,6 +100,7 @@ Each step was tested on the simulator, then at the instrument (TESTING rows T9.4
 | 2026.12.03.15 | The extension starts under Claude desktop's own Node (`startedAsProgram`: `argv[1]` resolved against `__filename`), found on phnt's. |
 | 2026.12.03.16 | **The client installer** (phnt's design, section 13.4): `ls6t-client install/uninstall/status`, one executable per computer, `ls6t-client-setup.exe` and the one-line `install-ls6t-client.sh`. |
 | 2026.12.03.17 | `ls6t ui` gets phnt's buttons (No / Yes far apart, STOP; while it is open a request asks in LabSpec's non-blocking window so they answer it) and wraps long values; a stopped bridge's old LabSpec start no longer counts as a restart (and an earlier start never does). For phnt: its window already has the buttons; the lesson is the second one, if phnt keeps anything from a heartbeat that stopped. |
+| 2026.12.05.1-.7 | An efficiency audit (caches keyed by file signature, fewer heartbeat reads, faster spectrum I/O and fits, `reanalyse` in-process with a `contextvars` context) and its review: a failed read must never be cached (it served an empty store until the file changed), a shortcut must be judged on the data it covers (the video shift's overlap), and an isolation that only catches one write path needs a before/after file test. |
 
 Step 5, the U0–U7 acceptance tests with a second account and a second computer, is still to come.
 
@@ -115,7 +116,7 @@ Step 5, the U0–U7 acceptance tests with a second account and a second computer
   - a Si spectrum from the Mac over SSH with `ls6t-mcp` as the remote command worked, with no OpenSSH restart needed.
 - **T9.64:**
   - the bridge reports "the facility folder (every account)";
-  - `reanalyse` worked in its child process, over SSH and through a session;
+  - `reanalyse` worked in its child process, over SSH and through a session (in-process from 2026.12.05.4: T9.68);
   - the session window's *End session* recorded "ended at the Raman";
   - the admin page's *End this session* recorded "ended by the admin WIN\ferralis", and no `session_end.json` was left;
   - while the window showed its "session ended" message the server still answered, so the client got a definite 401 with that reason rather than the "probably ended" guess. That is worth keeping: answer with the reason for a few seconds before closing the port.
@@ -1183,8 +1184,12 @@ In the order found. The ones marked ★ should be built into phnt from the start
     - commit the installer and its CI test together.
 20. ★ **Code that swaps module functions while it works** (ls6t's `reanalyse`, which points the folders and the
     calibration lookups at a sandbox) **must not run inside a long-lived threaded server** such as the session process,
-    whose panel polls the folders every second. → `reanalyse` runs in a child process (2026.12.03.13). The same holds
-    for any phnt tool that re-processes saved data.
+    whose panel polls the folders every second. → `reanalyse` ran in a child process (2026.12.03.13); from
+    2026.12.05.4 it runs in-process with its overrides in a `contextvars` context (`store.AnalysisContext`: the
+    correction, the clock, the LabSpec start, and an in-memory overlay that takes `store.write()`), which a thread of
+    its own does not share. Two rules come with it: every learned-data write must go through the one store function
+    (a direct file write would escape the overlay), and a test compares every file before and after a re-analysis
+    (2026.12.05.7). The same holds for any phnt tool that re-processes saved data.
 21. ★ **Inside the instrument's own software, use the facility folder for every account.** A per-account folder
     switch left from single-user days would make a second account's bridge invisible (section 4).
 22. ★ **Never let two processes read-modify-write one file**: the admin's end request moved to `session_end.json`
@@ -1315,8 +1320,8 @@ panel alone with "no session runs".
   client has, in the Claude app on the Mac; the `.mcpb` passed its CI tests but not yet a real pairing).
 - **U0–U7** at the Raman.
 
-Source: the labspec-translator repository at 2026.12.03.17: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
+Source: the labspec-translator repository at 2026.12.05.7: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
 `sessionui.py`, `adminpanel.py`, `netpanel.py`, `client.py`, `winsetup.py`, `api.py`, `runner_core.py`;
 `mcpb/server/index.js`; `installer/ls6t.nsi`, `ls6t-end.ps1`, `build_mcpb.py`; `tools/ci_session_check.py`;
-`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.03.17; planning_log.md; TESTING.md
+`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.05.7; planning_log.md; TESTING.md
 T9.45–T9.63 and U0–U7; ADMIN_GUIDE.md; USER_GUIDE.md.

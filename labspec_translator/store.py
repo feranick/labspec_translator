@@ -8,6 +8,7 @@ retried while Windows holds the file for a moment). A missing or unreadable file
 from __future__ import annotations
 
 import copy
+import json
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -15,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import config
-from .io_util import read_json, write_json
+from .io_util import write_json
 
 _CACHE: dict[str, tuple[tuple[int, int, int], dict]] = {}
 _CACHE_LOCK = threading.Lock()
@@ -68,6 +69,15 @@ def clear_cache() -> None:
         _CACHE.clear()
 
 
+def _load(p: Path) -> dict | None:
+    """The file's dict ({} for JSON that is not an object), or None when it could not be read or parsed."""
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else {}
+
+
 def read(name: str) -> dict:
     """Read a JSON store dict, cached by (ino, mtime_ns, size) and returned as a deep copy."""
     ctx = _CTX.get()
@@ -86,9 +96,12 @@ def read(name: str) -> dict:
         hit = _CACHE.get(key)
         if hit is not None and hit[0] == sig:
             return copy.deepcopy(hit[1])
-    d = read_json(p, {})
-    if not isinstance(d, dict):
-        d = {}
+    # only a successful read is cached (review of 2026.12.05.1, 5 Dec): a failed one (Windows holding the file during a
+    # replace, an antivirus scan) returned {} and was kept under the file's real signature, so the learned values read
+    # as missing until the file next changed
+    d = _load(p)
+    if d is None:
+        return {}
     with _CACHE_LOCK:
         if len(_CACHE) > 32:
             _CACHE.clear()
