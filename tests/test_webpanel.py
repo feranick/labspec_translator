@@ -265,6 +265,7 @@ class _W:
     def configure(self, **k):
         self.state = k.get("state", self.state)
         self.text = k.get("text", self.text)
+        self.bg = k.get("bg", getattr(self, "bg", None))
 
     def __getattr__(self, name):
         return lambda *a, **k: None
@@ -335,3 +336,20 @@ def test_the_status_window_answers_and_stops():
     win._mark_closed()
     assert not RC._status_window_open()
     (config.active_bridge_dir() / "sim_remote_wait").unlink()
+
+
+def test_stop_is_grey_without_a_request_and_a_stopped_bridges_start_is_marked():
+    """Nicola, 7 Dec at the instrument: STOP, disabled, still looked red and pressable; *Bridge started* showed a
+    stopped bridge's start (4 Dec) with nothing to say so."""
+    SU, win = _status_window()
+    snap = {"time": "2026-12-07 10:00:00", "translator": "x", "mode": "labspec",
+            "bridge": {"running": False, "state": "stopped", "bridge_started": "2026-12-04 10:44:27"},
+            "session": {}, "holder": None, "request": None, "question": None}
+    win._show(snap)
+    assert win.b_stop.state == "disabled" and win.b_stop.bg == SU.StatusWindow.STOP_OFF
+    assert win.v_bridge["bstart"].get() == "2026-12-04 10:44:27  (at the bridge's last heartbeat)"
+    snap["bridge"] = {"running": True, "state": "busy", "bridge_started": "2026-12-07 09:47:35"}
+    snap["request"] = {"request": "run_x", "state": "running", "studies": ["s"]}
+    win._show(snap)
+    assert win.b_stop.state == "normal" and win.b_stop.bg == SU.StatusWindow.STOP_ON
+    assert win.v_bridge["bstart"].get() == "2026-12-07 09:47:35"

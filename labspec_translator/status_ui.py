@@ -347,7 +347,10 @@ class StatusWindow:
             self.v_bridge["labspec"].set(_fmt(se.get("labspec_started"))
                                          + (f"  ({se['labspec_running_min']:g} min)"
                                             if se.get("labspec_running_min") else ""))
-        self.v_bridge["bstart"].set(_fmt(b.get("bridge_started") or se.get("bridge_started")))
+        bst = b.get("bridge_started") or se.get("bridge_started")
+        # a stopped bridge's start is what was (Nicola, 7 Dec: 4 Dec's start shown after LabSpec's restart, unmarked)
+        self.v_bridge["bstart"].set(_fmt(bst) + ("  (at the bridge's last heartbeat)" if bst and not b.get("running")
+                                                 else ""))
         self.v_bridge["version"].set(_fmt(b.get("version")))
         h = s.get("holder")
         r = s.get("request") or {}
@@ -402,10 +405,15 @@ class StatusWindow:
         self._draw_spectrum()
 
     # the buttons -------------------------------------------------------------------------------------------
-    @staticmethod
-    def _enable(button, on: bool) -> None:
+    STOP_ON, STOP_OFF = "#b00020", "#b8b8b8"
+
+    def _enable(self, button, on: bool) -> None:
         try:
             button.configure(state=("normal" if on else "disabled"))
+            if button is getattr(self, "b_stop", None):
+                # a disabled tk.Button keeps its red background: it looked pressable with nothing to stop (Nicola,
+                # 7 Dec); grey while there is no request
+                button.configure(bg=self.STOP_ON if on else self.STOP_OFF)
         except Exception:  # noqa: BLE001 - a stand-in in the tests
             pass
 

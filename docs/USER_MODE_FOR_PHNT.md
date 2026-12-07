@@ -1,7 +1,7 @@
 # ls6t: from one user to admin + user mode. What was built, how, and what we learned
 
 For the developer of **phnt** (phenom-translator, the Thermo Phenom XL SEM), to build the same user mode the same
-way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.05.8, after
+way. It describes what **ls6t** (labspec-translator, the HORIBA XploRA Raman) has now, as of 2026.12.07.1, after
 the user-mode brief of 2026-12-01 (*ls6t user mode for a shared facility: design and implementation brief*, which
 follows phnt's own *Phase 2c: user mode for the facility* in phnt's `planning.md`).
 
@@ -102,6 +102,7 @@ Each step was tested on the simulator, then at the instrument (TESTING rows T9.4
 | 2026.12.03.17 | `ls6t ui` gets phnt's buttons (No / Yes far apart, STOP; while it is open a request asks in LabSpec's non-blocking window so they answer it) and wraps long values; a stopped bridge's old LabSpec start no longer counts as a restart (and an earlier start never does). For phnt: its window already has the buttons; the lesson is the second one, if phnt keeps anything from a heartbeat that stopped. |
 | 2026.12.05.1-.7 | An efficiency audit (caches keyed by file signature, fewer heartbeat reads, faster spectrum I/O and fits, `reanalyse` in-process with a `contextvars` context) and its review: a failed read must never be cached (it served an empty store until the file changed), a shortcut must be judged on the data it covers (the video shift's overlap), and an isolation that only catches one write path needs a before/after file test. |
 | 2026.12.05.8 | After phnt's .05.17 found the same failed-read mistake in its profile and policy caches: ls6t's profile and policy caches were right (the profile now retries a held file); the one affected was LabSpec's ICS folder listing (`glob` swallows a PermissionError, and the empty answer meant ICS off everywhere). |
+| 2026.12.07.1 | From the 7 Dec tests: a disabled STOP greyed (a disabled tk button keeps its colour), a stopped bridge's start marked, video_scale stopping on a light change between frames. |
 
 Step 5, the U0–U7 acceptance tests with a second account and a second computer, is still to come.
 
@@ -1321,8 +1322,8 @@ panel alone with "no session runs".
   client has, in the Claude app on the Mac; the `.mcpb` passed its CI tests but not yet a real pairing).
 - **U0–U7** at the Raman.
 
-Source: the labspec-translator repository at 2026.12.05.8: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
+Source: the labspec-translator repository at 2026.12.07.1: `labspec_translator/facility.py`, `http_util.py`, `sessions.py`,
 `sessionui.py`, `adminpanel.py`, `netpanel.py`, `client.py`, `winsetup.py`, `api.py`, `runner_core.py`;
 `mcpb/server/index.js`; `installer/ls6t.nsi`, `ls6t-end.ps1`, `build_mcpb.py`; `tools/ci_session_check.py`;
-`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.05.8; planning_log.md; TESTING.md
+`.github/workflows/installer.yml`; `tests/`; CHANGELOG.md 2026.12.01.7–2026.12.07.1; planning_log.md; TESTING.md
 T9.45–T9.63 and U0–U7; ADMIN_GUIDE.md; USER_GUIDE.md.

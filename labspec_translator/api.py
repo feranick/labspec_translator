@@ -1971,6 +1971,9 @@ def _sig2(v: float) -> float:
     return float(f"{v:.2g}")
 
 
+SCALE_LIGHT_CHANGE = 2.0          # a frame this many times darker or brighter than the first: the light changed
+
+
 def video_scale(b: Bridge, step_um=None) -> dict:
     """The video's µm per pixel and axis directions, measured: a frame, the stage moved step_um in +X (no laser,
     nothing else moves), a frame, back; the same in +Y; the image shift by phase correlation. The default move is 0.4
@@ -2037,6 +2040,8 @@ def video_scale(b: Bridge, step_um=None) -> dict:
                "step_from": "asked" if step_um else f"0.4 x the field's smaller side ({side:.0f} µm)",
                "folder": str(folder)}
         res = {}
+        mean0 = float(V._lum(f0["img"]).mean())
+        out["frame_mean"] = {"home": round(mean0, 2)}
         for axis, dx, dy in (("x", step, 0.0), ("y", 0.0, step)):
             m = b.call("move_xy", timeout_s=120, x_um=round(x0 + dx, 3), y_um=round(y0 + dy, 3),
                        **runner.motor_args(prof))
@@ -2044,6 +2049,17 @@ def video_scale(b: Bridge, step_um=None) -> dict:
                 raise BridgeError(f"move in {axis}: {m.get('error')}")
             f1, _ = frame(f"plus_{axis}")
             b.call("move_xy", timeout_s=120, x_um=round(x0, 3), y_um=round(y0, 3), **runner.motor_args(prof))
+            mean1 = float(V._lum(f1["img"]).mean())
+            out["frame_mean"][f"plus_{axis}"] = round(mean1, 2)
+            if not (mean0 / SCALE_LIGHT_CHANGE <= mean1 <= mean0 * SCALE_LIGHT_CHANGE):
+                # the light changed between the frames (2026-12-07: bright field, then frames in dark field; the
+                # shifts measured were noise): said as such, not as "no clear shift"
+                out.update(ok=False, error=(
+                    f"the light changed during the measurement (frame mean {mean0:.1f} at home, {mean1:.1f} after the "
+                    f"{axis.upper()} move): LabSpec may have switched the illumination (it has gone to dark field "
+                    "after a video start, while still showing bright field): set it again (instrument set, "
+                    "illumination 'bright'), keep the live video on, and measure again; nothing stored"))
+                return out
             drow, dcol = V.image_shift(f0["img"], f1["img"], axis=axis)
             res[axis] = {"shift_px": [round(dcol, 2), round(drow, 2)]}
         # x_um(col) = X + (col - c) * sx, y_um(row) = Y - (row - r) * ty: a stage move +d shifts the content by

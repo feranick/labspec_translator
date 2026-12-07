@@ -929,6 +929,28 @@ def test_orientation_from_labspecs_image_and_video_scale(tmp_path):
     assert snap["ok"] and snap["axes_from"].startswith("measured")
 
 
+def test_video_scale_says_when_the_light_changed(monkeypatch):
+    """Nicola, 7 Dec: bright field set, then the frames came in dark field; video_scale measured noise and said "no clear
+    shift". A frame twice as dark or bright as the first now stops it, said as a light change, nothing stored."""
+    from labspec_translator import video as V
+    S.ensure(config.active_bridge_dir())
+    orig = V.decode
+    n = {"k": 0}
+
+    def dimmed(*a, **k):
+        d = orig(*a, **k)
+        n["k"] += 1
+        if n["k"] > 1:                                  # every frame after the first: the light went down
+            d = dict(d, img=(np.asarray(d["img"]) // 8).astype(np.asarray(d["img"]).dtype))
+        return d
+
+    monkeypatch.setattr(V, "decode", dimmed)
+    before = dict(V.scale_store())
+    r = api.instrument("video_scale", um=5)
+    assert not r["ok"] and "the light changed" in r["error"] and r["frame_mean"]["plus_x"] < r["frame_mean"]["home"]
+    assert V.scale_store() == before
+
+
 def test_no_labspec_prompt_after_ls6t_asked_and_black_frame(tmp_path):
     """2026-11-22, T3.2: LabSpec asked a second time during the objective move after ls6t's own question (MOTOR_NO_MESSAGE
     now goes with it); a black x5 frame gave five 'features' of strength 1e9 (noise ~0 from the filters)."""
