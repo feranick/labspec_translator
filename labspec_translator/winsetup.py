@@ -102,7 +102,7 @@ class Log:
 
 def check(log: Log) -> bool:
     ok = True
-    for mod in ("numpy", "scipy", "matplotlib", "mcp", "labspec_translator"):
+    for mod in ("numpy", "scipy", "matplotlib", "mcp", "labspec_translator", "lab_translator", "cryptography", "segno"):
         try:
             m = __import__(mod)
             log(f"{mod} {getattr(m, '__version__', '')}".rstrip())

@@ -245,13 +245,30 @@ def build_wheel() -> Path:
     return whl[-1]
 
 
+def labt_wheel(wheels: str | None) -> Path:
+    """labt (not on PyPI): the pinned version's wheel, from a --wheels folder or built from its tag on GitHub
+    (installer/labt.py; 2026.12.09.3, the move onto labt, as dsxt)."""
+    sys.path.insert(0, str(HERE))
+    import labt
+    if wheels:
+        return Path(wheels)
+    out = BUILD / "labt"
+    shutil.rmtree(out, ignore_errors=True)
+    run([sys.executable, HERE / "labt.py", "wheel", out])
+    if not list(out.glob(f"lab_translator-{labt.version()}-*.whl")):
+        raise SystemExit(f"labt {labt.version()} was not built from {labt.requirement()}")
+    return out
+
+
 def install_packages(whl: Path, site: Path, tag: str, wheels: str | None):
     pyver = f"{tag[0]}.{tag[1:]}"
     cmd = [sys.executable, "-m", "pip", "install", "--target", site, "--platform", "win_amd64",
            "--python-version", pyver, "--implementation", "cp", "--abi", f"cp{tag}", "--only-binary=:all:",
            "--upgrade", "--no-warn-script-location", "--disable-pip-version-check"]
     if wheels:
-        cmd += ["--no-index", "--find-links", wheels]
+        cmd += ["--no-index", "--find-links", wheels]          # labt's wheel must be in that folder too
+    else:
+        cmd += ["--find-links", labt_wheel(None)]
     run(cmd + [f"{whl}[{EXTRAS}]"] + WINDOWS_ONLY)
     shutil.rmtree(site / "bin", ignore_errors=True)            # scripts made for the build computer
     for pkg in ("numpy", "scipy", "matplotlib"):                # their test suites: about 30 MB, never imported
@@ -303,7 +320,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--python", default=DEFAULT_PYTHON, help=f"embeddable Python version (default {DEFAULT_PYTHON})")
     ap.add_argument("--python-zip", help="a python-X.Y.Z-embed-amd64.zip already downloaded")
-    ap.add_argument("--wheels", help="a folder of Windows wheels to install from (offline build)")
+    ap.add_argument("--wheels", help="a folder of Windows wheels to install from (offline build; labt's wheel too: installer/labt.py wheel DIR)")
     ap.add_argument("--tcltk-msi", help="python.org's tcltk.msi for the same Python version, already downloaded")
     ap.add_argument("--no-tkinter", action="store_true", help="leave Tcl/Tk out (no `ls6t ui`)")
     ap.add_argument("--makensis", help="the makensis program (default: found on PATH or in Program Files)")

@@ -67,10 +67,19 @@ def _installed_version() -> str | None:
         return None
 
 
+def _labt_version() -> str | None:
+    """labt's version (the facility layer, lab_translator), or None when it is not installed."""
+    try:
+        from lab_translator import __version__ as v
+        return v
+    except ImportError:
+        return None
+
+
 def tool_status() -> dict:
     """Versions, the mode, whether the LabSpec bridge is running, the profile in use and the settings."""
     out = {"translator": __version__, "protocol": BRIDGE_PROTOCOL, "python": platform.python_version(),
-           "platform": platform.platform(terse=True), "process": process_info()}
+           "platform": platform.platform(terse=True), "process": process_info(), "labt": _labt_version()}
     if out["process"].get("installed_version") not in (None, __version__):
         out["stale_process"] = (f"this ls6t process runs {__version__}, {out['process']['installed_version']} is "
                                 "installed: restart it (the LLM app, or the MCP server over SSH)")

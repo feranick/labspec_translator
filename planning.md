@@ -122,11 +122,11 @@ The 637.75 nm laser is multimode for now: steps 1 and 2 wait until it is stable 
 - Guided adjustments on other signals: the video spot's brightness or sharpness (focus without a Raman line).
 - Adaptive maps: refine around boundaries found in a coarse map.
 
-## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2, labt 2026.12.09.16)
+## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2, labt 2026.12.09.17)
 
 Step 0 (2026-12-09): the inventory. labt itself is never changed from here: what it lacks goes to labt's chat.
 
-**Pin:** labt 2026.12.09.16 (the newest tag; the white paper targets .15 and later). dsxt 2026.12.09.21 pins .15.
+**Pin:** labt 2026.12.09.17 (the newest tag, with labt's answers to ls6t's four items; the white paper 2026.12.09.3).
 
 **Calls into the facility layer from the rest of ls6t** (`grep facility.|sessions.|netpanel.|http_util|...`):
 
@@ -187,6 +187,7 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
   warmup_log.jsonl, deploy_log.jsonl, rejected_log.jsonl, qc.json, discovery files, testing\, panel\, the bridge
   folder and instrument.lock. labt's permissions let users write only `live\`: in facility mode these must live in
   `live\` (config.home() -> the facility folder's `live\` for what changes; the profile stays in the root), listed in
-  `live_names` so `admin init` moves them on existing PCs. Sent to labt's chat (see the feedback file).
-- The session's tools must answer within 40 s (labt-client's timeout is 70 s).
+  `live_names` so `admin init` moves them on existing PCs. Sent to labt's chat: labt .17 copies an account's live files
+  into `live\` at `admin init`, takes patterns (`live_names`, `live_exclude`, `Facility.is_live`) and moves by pattern.
+- The session's tools must answer within `lab_translator.sessions.TOOL_WAIT_S` (40 s; labt-client gives up after 70 s).
 - conftest.py already sets LS6T_FACILITY="" (no facility folder) for every test.

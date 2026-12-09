@@ -30,6 +30,7 @@ jobs:
 
       - name: Test the client
         run: |
+          python installer/labt.py install
           pip install -e ".[test]"
           python -m pytest -q tests/test_mcpb.py tests/test_session.py tests/test_client_install.py
 

@@ -153,6 +153,7 @@ cd labspec_translator
 py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
+python installer/labt.py install         # labt (the facility layer), the pinned version, from its tag on GitHub
 pip install -e ".[mcp,render,test,windows]"
 ```
 
@@ -427,6 +428,7 @@ The first measurements follow [TESTING.md](TESTING.md), with the instrument's ma
 cd $HOME\Software\labspec_translator
 git pull
 .\.venv\Scripts\Activate.ps1
+python installer/labt.py install                 # when the pinned labt changed (pyproject.toml)
 pip install -e ".[mcp,render,test,windows]"     # only needed when dependencies changed; harmless otherwise
 ls6t bridge install                      # the scripts must match the package's bridge protocol
 ls6t bench
