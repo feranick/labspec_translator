@@ -157,12 +157,25 @@ def place_tkinter(extracted: Path, pydir: Path) -> list:
     shutil.copytree(pkg, pydir / "tkinter", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("test", "tests", "__pycache__"))
     got.append("tkinter/")
+    # the Tcl library: a folder tcl\tcl8.6 + tk8.6 (Tcl/Tk 8.6), or none at all: Tcl/Tk 9 carries its script library
+    # inside its DLLs (zipfs) (2026.12.09.2: Python 3.14.11's tcltk.msi has no tclX.Y\init.tcl). Copied when there;
+    # either way the staged Python's own check (check_tkinter) decides on a Windows build host.
     tcl = next((d.parent for d in sorted(extracted.rglob("tcl[89].*")) if d.is_dir() and (d / "init.tcl").exists()), None)
     if tcl is None:
-        raise RuntimeError("the Tcl library (tclX.Y/init.tcl) is not in the Tcl/Tk package")
-    shutil.copytree(tcl, pydir / "tcl", dirs_exist_ok=True)
-    got.append("tcl/")
+        tcl = next((d for d in sorted(extracted.rglob("*")) if d.is_dir() and d.name.lower() == "tcl"
+                    and any(d.iterdir())), None)
+    if tcl is not None:
+        shutil.copytree(tcl, pydir / "tcl", dirs_exist_ok=True)
+        got.append("tcl/")
+    else:
+        got.append("no Tcl library folder (Tcl/Tk 9 keeps it inside its DLLs)")
     return got
+
+
+def tree_listing(root: Path, limit: int = 60) -> str:
+    """The extracted package's files, for a build log that has to say what was there."""
+    files = sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
+    return "; ".join(files[:limit]) + (f"; ... ({len(files)} files)" if len(files) > limit else "")
 
 
 def tcl_dirs(base: Path) -> tuple:
@@ -214,6 +227,7 @@ def add_tkinter(pydir: Path, ver: str, msi: str | None = None) -> bool:
     m = Path(msi).resolve() if msi else get_tcltk_msi(ver)
     ex = BUILD / "tcltk"
     extract_msi(m, ex)
+    log("Tcl/Tk package: " + tree_listing(ex))
     log("tkinter added: " + ", ".join(place_tkinter(ex, pydir)))
     res = check_tkinter(pydir)
     if res != "ok":

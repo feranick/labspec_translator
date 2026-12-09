@@ -4229,6 +4229,14 @@ def test_status_names_the_answering_process_and_the_installer_adds_tkinter(tmp_p
     got9 = bi.place_tkinter(ex9, py9)
     assert {"tcl90.dll", "tcl9tk90.dll", "libtommath.dll"} <= set(got9)
     assert bi.tcl_dirs(py9 / "tcl") == (py9 / "tcl" / "tcl9.0", py9 / "tcl" / "tk9.0")
+    # Tcl/Tk 9 with its library inside the DLLs (zipfs: 3.14.11's tcltk.msi, CI 9 Dec): no folder, not an error
+    import shutil
+    shutil.rmtree(ex9 / "tcl")
+    py9z = tmp_path / "python9z"
+    py9z.mkdir()
+    got9z = bi.place_tkinter(ex9, py9z)
+    assert not (py9z / "tcl").exists() and any("inside its DLLs" in g for g in got9z)
+    assert bi.tcl_dirs(py9z / "tcl") == (None, None) and "tcl90.dll" in bi.tree_listing(ex9)
     # no Tk DLL beside _tkinter.pyd: refused
     (ex9 / "DLLs" / "tcl9tk90.dll").unlink()
     with pytest.raises(RuntimeError):
