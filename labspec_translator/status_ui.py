@@ -508,17 +508,18 @@ def _tcl_env() -> None:
     where its library is when it would not find it by itself."""
     import os
     import sys
-    base = Path(sys.prefix)
-    for var, sub in (("TCL_LIBRARY", "tcl8.6"), ("TK_LIBRARY", "tk8.6")):
-        d = base / "tcl" / sub
-        if not os.environ.get(var) and d.is_dir():
-            os.environ[var] = str(d)
+    base = Path(sys.prefix) / "tcl"
+    # tcl8.6 / tk8.6 (Python 3.12), or tcl9.0 / tk9.0 if the bundled Python's Tcl/Tk is 9 (2026.12.09.1, Python 3.14)
+    for var, prefix, marker in (("TCL_LIBRARY", "tcl", "init.tcl"), ("TK_LIBRARY", "tk", "tk.tcl")):
+        found = [d for d in sorted(base.glob(prefix + "[89].*")) if d.is_dir() and (d / marker).exists()]
+        if not os.environ.get(var) and found:
+            os.environ[var] = str(found[-1])
 
 
 TK_MISSING = ("ls6t ui needs tkinter, which this Python does not have. The Windows installer's Python is python.org's "
               "embeddable build: installers from 2026.12.01.3 add Tcl/Tk to it (update ls6t). Otherwise: install "
-              "Python 3.12 from python.org (its tkinter is included), then `py -3.12 -m pip install "
-              "labspec-translator` (or the wheel) and run `py -3.12 -m labspec_translator.cli ui`. On Linux: "
+              "Python 3.14 from python.org (its tkinter is included), then `py -3.14 -m pip install "
+              "labspec-translator` (or the wheel) and run `py -3.14 -m labspec_translator.cli ui`. On Linux: "
               "apt install python3-tk")
 
 

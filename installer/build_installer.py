@@ -34,7 +34,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT / "installer"
 BUILD = ROOT / "build" / "installer"
-DEFAULT_PYTHON = "3.12.10"       # the last 3.12 release with Windows binaries (embeddable zip) on python.org
+DEFAULT_PYTHON = "3.14.11"       # 2026.12.09.1 (until then 3.12.10, the last 3.12 with Windows binaries): every
+#                                 dependency has cp314 win_amd64 wheels; python.org still ships the embeddable zip
+#                                 and the full installer's tcltk.msi for 3.14
 EXTRAS = "mcp,render,windows,panel"
 # dependencies that are Windows-only by their markers: pip evaluates markers for the computer it runs on, so a build
 # on macOS or Linux would leave them out
@@ -134,29 +136,41 @@ def place_tkinter(extracted: Path, pydir: Path) -> list:
     ._pth's '.'), the Tcl library as python\\tcl (status_ui sets TCL_LIBRARY / TK_LIBRARY to it). Returns what was
     copied; raises when a part is missing."""
     got = []
-    for name in ("_tkinter.pyd", "tcl86t.dll", "tk86t.dll"):
-        f = next(iter(sorted(extracted.rglob(name))), None)
-        if f is None:
-            raise RuntimeError(f"{name} not in the Tcl/Tk package")
-        shutil.copy2(f, pydir / name)
-        got.append(name)
-    for extra in ("zlib1.dll",):                       # Tcl 8.6.13+ may need it; copied when present
-        f = next(iter(sorted(extracted.rglob(extra))), None)
-        if f is not None and not (pydir / extra).exists():
-            shutil.copy2(f, pydir / extra)
-            got.append(extra)
+    pyd = next(iter(sorted(extracted.rglob("_tkinter.pyd"))), None)
+    if pyd is None:
+        raise RuntimeError("_tkinter.pyd not in the Tcl/Tk package")
+    # every DLL beside it: Tcl and Tk whatever their version (Tcl/Tk 8.6: tcl86t.dll, tk86t.dll; Tcl/Tk 9:
+    # tcl90.dll, tcl9tk90.dll) and what they need (zlib1.dll, libtommath.dll) (2026.12.09.1, the move to 3.14)
+    dlls = sorted(pyd.parent.glob("*.dll"))
+    if not any(d.name.lower().startswith("tcl") and "tk" not in d.name.lower() for d in dlls) or \
+            not any("tk" in d.name.lower() for d in dlls):
+        raise RuntimeError(f"the Tcl and Tk DLLs are not beside _tkinter.pyd ({', '.join(d.name for d in dlls)})")
+    shutil.copy2(pyd, pydir / pyd.name)
+    got.append(pyd.name)
+    for d in dlls:
+        if not (pydir / d.name).exists():
+            shutil.copy2(d, pydir / d.name)
+            got.append(d.name)
     pkg = next((d for d in sorted(extracted.rglob("tkinter")) if d.is_dir() and (d / "__init__.py").exists()), None)
     if pkg is None:
         raise RuntimeError("the tkinter package is not in the Tcl/Tk package")
     shutil.copytree(pkg, pydir / "tkinter", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("test", "tests", "__pycache__"))
     got.append("tkinter/")
-    tcl = next((d.parent for d in sorted(extracted.rglob("tcl8.6")) if d.is_dir() and (d / "init.tcl").exists()), None)
+    tcl = next((d.parent for d in sorted(extracted.rglob("tcl[89].*")) if d.is_dir() and (d / "init.tcl").exists()), None)
     if tcl is None:
-        raise RuntimeError("the Tcl library (tcl8.6/init.tcl) is not in the Tcl/Tk package")
+        raise RuntimeError("the Tcl library (tclX.Y/init.tcl) is not in the Tcl/Tk package")
     shutil.copytree(tcl, pydir / "tcl", dirs_exist_ok=True)
     got.append("tcl/")
     return got
+
+
+def tcl_dirs(base: Path) -> tuple:
+    """(the Tcl library folder, the Tk one) under base: tcl8.6 / tk8.6, or tcl9.0 / tk9.0; None when missing."""
+    def find(prefix, marker):
+        found = [d for d in sorted(base.glob(prefix + "[89].*")) if d.is_dir() and (d / marker).exists()]
+        return found[-1] if found else None
+    return find("tcl", "init.tcl"), find("tk", "tk.tcl")
 
 
 TK_CHECK = ("import tkinter; print('tkinter', tkinter.__file__); t = tkinter.Tcl(); "
@@ -167,7 +181,8 @@ TK_CHECK = ("import tkinter; print('tkinter', tkinter.__file__); t = tkinter.Tcl
 def _run_check(pydir: Path, with_env: bool) -> tuple[int, str]:
     env = {k: v for k, v in os.environ.items() if k not in ("TCL_LIBRARY", "TK_LIBRARY", "PYTHONPATH", "PYTHONHOME")}
     if with_env:
-        env.update(TCL_LIBRARY=str(pydir / "tcl" / "tcl8.6"), TK_LIBRARY=str(pydir / "tcl" / "tk8.6"))
+        tcl, tk = tcl_dirs(pydir / "tcl")
+        env.update({k: str(v) for k, v in (("TCL_LIBRARY", tcl), ("TK_LIBRARY", tk)) if v})
     r = subprocess.run([str(pydir / "python.exe"), "-c", TK_CHECK], capture_output=True, text=True, timeout=120,
                        cwd=str(BUILD), env=env)
     return r.returncode, (r.stdout + r.stderr).strip()

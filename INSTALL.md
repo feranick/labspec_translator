@@ -77,7 +77,7 @@ choose the apps instead, `/NOAPPS` none, `/SIM` adds the simulator entries, `/AD
 
 ### Building the installer
 
-`installer/build_installer.py` stages python.org's embeddable Python 3.12 for 64-bit Windows, installs the package
+`installer/build_installer.py` stages python.org's embeddable Python 3.14 for 64-bit Windows, installs the package
 and its dependencies into it as Windows wheels, adds the launchers and the guides, and runs NSIS on
 `installer/ls6t.nsi`. It runs on macOS, Windows or Linux, with network access:
 
@@ -86,7 +86,7 @@ brew install makensis                    # macOS  (Windows: winget install NSIS.
 python3 installer/build_installer.py     # -> dist/ls6t-setup-<version>.exe and its .sha256
 ```
 
-`--no-nsis` stages the files only (`build/installer/stage`); `--python 3.12.10` chooses the embeddable Python;
+`--no-nsis` stages the files only (`build/installer/stage`); `--python 3.14.11` chooses the embeddable Python (installers before 2026.12.09.1 had 3.12.10);
 `--sign "signtool sign /a /fd sha256 {file}"` signs the result if you have a code-signing certificate.
 
 On GitHub, `.github/workflows/installer.yml` does this for every version tag on a clean Windows machine. It also
@@ -102,12 +102,12 @@ The steps below install ls6t from its source code instead, in a virtual environm
 
 ## 1. Python and Git
 
-ls6t needs Python 3.10 or newer (3.12 recommended) and Git.
+ls6t needs Python 3.10 or newer (3.14 recommended: the installer's) and Git.
 
 With **winget** (built into Windows 11):
 
 ```powershell
-winget install -e --id Python.Python.3.12
+winget install -e --id Python.Python.3.14
 winget install -e --id Git.Git
 ```
 
@@ -117,7 +117,7 @@ In the Python installer, tick **"Add python.exe to PATH"** and keep the **py lau
 Close and reopen PowerShell, then check:
 
 ```powershell
-py -3.12 --version     # Python 3.12.x
+py -3.14 --version     # Python 3.14.x
 git --version
 ```
 
@@ -150,7 +150,7 @@ cd labspec_translator
 ## 4. A virtual environment and the package
 
 ```powershell
-py -3.12 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -e ".[mcp,render,test,windows]"
@@ -450,7 +450,7 @@ Instrument PCs are often kept off the network. On a connected Windows computer w
 ```powershell
 git clone https://github.com/feranick/labspec_translator.git
 cd labspec_translator
-py -3.12 -m pip download -d wheels ".[mcp,render,test,windows]"
+py -3.14 -m pip download -d wheels ".[mcp,render,test,windows]"
 ```
 
 Copy the whole folder, `wheels` included, to the instrument PC. Then, in step 4, install with:
@@ -488,8 +488,8 @@ as the browser panel and the session window have. STOP acts at once (as `ls6t ca
 request asks its go-ahead in LabSpec's non-blocking window (which then has No only), and the window's Yes or No
 answers it; a question asked before the window was opened is answered in LabSpec's own dialog. Long values wrap in
 their box. It needs tkinter. The installer's Python is python.org's embeddable build, and installers from 2026.12.01.3
-add Tcl/Tk to it (2026.12.01.4 and later also check, while building, that the installed Python imports tkinter and opens a Tk window). `ls6t ui --check` runs the same check on the instrument PC. With an older install, or a build made with `--no-tkinter`, either update ls6t, or install Python 3.12
-from python.org (tkinter included), `py -3.12 -m pip install labspec-translator`, and run `py -3.12 -m
+add Tcl/Tk to it (2026.12.01.4 and later also check, while building, that the installed Python imports tkinter and opens a Tk window). `ls6t ui --check` runs the same check on the instrument PC. With an older install, or a build made with `--no-tkinter`, either update ls6t, or install Python 3.14
+from python.org (tkinter included), `py -3.14 -m pip install labspec-translator`, and run `py -3.14 -m
 labspec_translator.cli ui`. On Linux: `apt install python3-tk`.
 
 ## The browser panel (`ls6t panel --web`)

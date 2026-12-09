@@ -4213,7 +4213,26 @@ def test_status_names_the_answering_process_and_the_installer_adds_tkinter(tmp_p
     got = bi.place_tkinter(ex, py)
     assert (py / "_tkinter.pyd").exists() and (py / "tkinter" / "__init__.py").exists()
     assert (py / "tcl" / "tcl8.6" / "init.tcl").exists() and (py / "tcl" / "tk8.6").is_dir()
-    assert not (py / "tkinter" / "test").exists() and "tcl/" in got
+    assert not (py / "tkinter" / "test").exists() and "tcl/" in got and "zlib1.dll" in got
+    # Tcl/Tk 9 (2026.12.09.1, the move to Python 3.14): other DLL and folder names, found the same way
+    ex9 = tmp_path / "ex9"
+    (ex9 / "DLLs").mkdir(parents=True)
+    for n in ("_tkinter.pyd", "tcl90.dll", "tcl9tk90.dll", "libtommath.dll", "zlib1.dll"):
+        (ex9 / "DLLs" / n).write_text("x")
+    (ex9 / "Lib" / "tkinter").mkdir(parents=True)
+    (ex9 / "Lib" / "tkinter" / "__init__.py").write_text("# tk")
+    for d, f in (("tcl9.0", "init.tcl"), ("tk9.0", "tk.tcl")):
+        (ex9 / "tcl" / d).mkdir(parents=True)
+        (ex9 / "tcl" / d / f).write_text("#")
+    py9 = tmp_path / "python9"
+    py9.mkdir()
+    got9 = bi.place_tkinter(ex9, py9)
+    assert {"tcl90.dll", "tcl9tk90.dll", "libtommath.dll"} <= set(got9)
+    assert bi.tcl_dirs(py9 / "tcl") == (py9 / "tcl" / "tcl9.0", py9 / "tcl" / "tk9.0")
+    # no Tk DLL beside _tkinter.pyd: refused
+    (ex9 / "DLLs" / "tcl9tk90.dll").unlink()
+    with pytest.raises(RuntimeError):
+        bi.place_tkinter(ex9, tmp_path / "python9b")
 
 
 def test_embeddable_pth_lists_its_folder_and_ui_check_without_tkinter(tmp_path, capsys):
