@@ -8,8 +8,8 @@ Each app keeps its MCP servers in its own file. ls6t knows nine that start local
 | codex   | ChatGPT desktop app, Codex CLI and IDE extension (they share it) | %CODEX_HOME% or ~/.codex/config.toml (TOML) |
 | gemini  | Gemini CLI                                              | ~/.gemini/settings.json                          |
 | cursor  | Cursor (the editor; its agent and chat)                 | ~/.cursor/mcp.json (global: every project)       |
-| claudecode | Claude Code (terminal, IDE extensions)               | %CLAUDE_CONFIG_DIR%\.claude.json or ~/.claude.json (user scope: mcpServers at the top) |
-| copilot | GitHub Copilot (VS Code / Visual Studio agent, Copilot CLI) | %COPILOT_HOME%\mcp-config.json or ~/.copilot/mcp-config.json |
+| claudecode | Claude Code (terminal, IDE extensions)               | %CLAUDE_CONFIG_DIR%\\.claude.json or ~/.claude.json (user scope: mcpServers at the top) |
+| copilot | GitHub Copilot (VS Code / Visual Studio agent, Copilot CLI) | %COPILOT_HOME%\\mcp-config.json or ~/.copilot/mcp-config.json |
 | windsurf | Windsurf (Cascade)                                     | ~/.codeium/windsurf/mcp_config.json (and windsurf-next's when present) |
 | lmstudio | LM Studio (local models: nothing leaves the PC)        | ~/.lmstudio/mcp.json                             |
 | bionic  | LM Studio Bionic (the agent app; its own list)          | ~/.lmstudio/apps/bionic/.internal/ng-mcp.json ({"servers": [...]}); and the ls6t skill: ~/.lmstudio/skills/ls6t/SKILL.md |
@@ -68,34 +68,59 @@ def _windows() -> bool:
     return os.name == "nt"
 
 
+def _processes(*names: str) -> list:
+    """(name, executable path, command line) of the running processes with these executable names (lower case), with
+    psutil (2026.12.08.1; until then PowerShell's Get-CimInstance and tasklist, a second or two each). A process this
+    account may not read (another user's, an elevated one) shows what can be read."""
+    import psutil
+    out = []
+    for p in psutil.process_iter(["name"]):
+        try:
+            name = (p.info.get("name") or "").lower()
+            if name not in names:
+                continue
+            try:
+                exe = p.exe() or ""
+            except (psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                exe = ""
+            try:
+                cmd = p.cmdline() or []
+            except (psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                cmd = []
+            out.append((name, exe, cmd))
+        except (psutil.NoSuchProcess, OSError):
+            continue
+    return out
+
+
 @functools.lru_cache(maxsize=1)
 def claude_running_dirs() -> tuple:
     """The --user-data-dir of every running Claude.exe (Windows): the folder it reads its configuration from now."""
     if os.name != "nt":
         return ()
-    import subprocess
-    try:
-        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                              "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | "
-                              "ForEach-Object { $_.CommandLine }"],
-                             capture_output=True, text=True, timeout=20,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ()
-    dirs = re.findall(r'--user-data-dir=(?:"([^"]+)"|(\S+))', out or "")
-    return tuple(sorted({Path(a or b) for a, b in dirs}))
+    return _user_data_dirs(_processes("claude.exe"))
+
+
+def _user_data_dirs(procs) -> tuple:
+    """The --user-data-dir values on these processes' command lines (as one argument with '=', or two)."""
+    dirs = set()
+    for _name, _exe, cmd in procs:
+        for i, a in enumerate(cmd):
+            if a.startswith("--user-data-dir="):
+                v = a.split("=", 1)[1].strip('"')
+            elif a == "--user-data-dir" and i + 1 < len(cmd):
+                v = cmd[i + 1].strip('"')
+            else:
+                continue
+            if v:
+                dirs.add(Path(v))
+    return tuple(sorted(dirs))
 
 
 def claude_is_running() -> bool:
     if os.name != "nt":
         return False
-    import subprocess
-    try:
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq claude.exe", "/FO", "CSV", "/NH"], capture_output=True,
-                             text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return "claude.exe" in (out or "").lower()
+    return bool(_processes("claude.exe"))
 
 
 def is_claudecode_process(name: str, path: str, cmdline: str) -> bool:
@@ -116,20 +141,7 @@ def claudecode_running() -> bool:
     made each install end 'with warnings')."""
     if os.name != "nt":
         return False
-    import subprocess
-    try:
-        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                              "Get-CimInstance Win32_Process -Filter \"Name='claude.exe' OR Name='node.exe'\" | "
-                              "ForEach-Object { $_.Name + [char]9 + $_.ExecutablePath + [char]9 + $_.CommandLine }"],
-                             capture_output=True, text=True, timeout=20,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
-    for line in (out or "").splitlines():
-        parts = (line.split("\t") + ["", "", ""])[:3]
-        if is_claudecode_process(*parts):
-            return True
-    return False
+    return any(is_claudecode_process(name, exe, " ".join(cmd)) for name, exe, cmd in _processes("claude.exe", "node.exe"))
 
 
 def claude_dirs(create: bool = False, running: bool = True) -> list[Path]:
@@ -271,13 +283,7 @@ def bionic_running() -> bool:
     """Bionic open now (Windows): it reads its list when it starts, and may write it back when it quits."""
     if os.name != "nt":
         return False
-    import subprocess
-    try:
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq Bionic.exe", "/FO", "CSV", "/NH"], capture_output=True,
-                             text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return "bionic.exe" in (out or "").lower()
+    return bool(_processes("bionic.exe"))
 
 
 def _undouble(v):
@@ -556,69 +562,94 @@ def write_json(path: Path, cfg: dict) -> Path | None:
 
 
 # --------------------------------------------------------------------------------------------- TOML (Codex)
+# Edited with tomlkit (2026.12.08.1): it keeps the file's comments, layout and every other table as they were, and
+# writes our [mcp_servers.<name>] and [mcp_servers.<name>.env] tables as tables. Until then this was a line-based
+# editor of ls6t's own.
 
-def _toml_str(s: str) -> str:
+_KEEP_KEYS = ("startup_timeout_sec", "tool_timeout_sec", "enabled", "enabled_tools", "disabled_tools",
+              "default_tools_approval_mode")
+
+
+def _toml_str(s: str):
+    """A TOML string item: a literal string (no escaping, so Windows paths read as typed) when it can be one."""
+    import tomlkit
     s = str(s)
-    if "'" not in s and "\n" not in s:
-        return f"'{s}'"                      # a literal string: Windows paths need no escaping
-    return json.dumps(s)                     # a basic string (JSON escapes are valid TOML)
+    return tomlkit.string(s, literal=("'" not in s and "\n" not in s))
 
 
-_HEADER = re.compile(r"^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(#.*)?$")
+def _toml_doc(text: str):
+    import tomlkit
+    from tomlkit.exceptions import TOMLKitError
+    try:
+        return tomlkit.parse(text) if text.strip() else tomlkit.document()
+    except TOMLKitError as exc:
+        raise ValueError(f"not valid TOML: {exc}") from exc
 
 
-def _table_path(header: str) -> list[str]:
-    parts = re.findall(r'"((?:[^"\\]|\\.)*)"|\'([^\']*)\'|([A-Za-z0-9_-]+)', header)
-    return [a or b or c for a, b, c in parts]
+def _toml_servers(doc, name: str, create: bool = False):
+    """doc's mcp_servers table, or None; ValueError when it (or our entry) is written inline or as dotted keys."""
+    import tomlkit
+    from tomlkit import items
+    if "mcp_servers" not in doc:
+        if not create:
+            return None
+        doc.add("mcp_servers", tomlkit.table(is_super_table=True))
+    ms = doc["mcp_servers"]
+    dotted = any(k is not None and k.key == "mcp_servers" and k.is_dotted() for k, _ in doc.body)
+    if isinstance(ms, items.InlineTable) or dotted:
+        raise ValueError("mcp_servers is written inline or as dotted keys: edit it by hand")
+    old = ms.get(name)
+    if old is not None:
+        inner = any(k is not None and k.key == name and k.is_dotted() for k, _ in ms.value.body)
+        if isinstance(old, items.InlineTable) or inner or not isinstance(old, items.Table):
+            raise ValueError(f"mcp_servers.{name} is written inline or as dotted keys: edit it by hand")
+    return ms
 
 
-def _strip_table(text: str, name: str) -> str:
-    """text without the tables [mcp_servers.<name>] and [mcp_servers.<name>.*] (any quoting of the keys)."""
-    out, skip = [], False
-    for line in text.splitlines(keepends=True):
-        m = _HEADER.match(line)
-        if m:
-            p = _table_path(m.group(1))
-            skip = len(p) >= 2 and p[0] == "mcp_servers" and p[1] == name
-        if not skip:
-            out.append(line)
-    return "".join(out)
-
-
-def toml_block(name: str, python: str, env: dict, old: dict | None = None) -> str:
-    keep = {k: v for k, v in (old or {}).items() if k in ("startup_timeout_sec", "tool_timeout_sec", "enabled",
-                                                         "enabled_tools", "disabled_tools",
-                                                         "default_tools_approval_mode")}
-    lines = [f"[mcp_servers.{json.dumps(name) if not re.fullmatch(r'[A-Za-z0-9_-]+', name) else name}]",
-             f"command = {_toml_str(python)}",
-             "args = [" + ", ".join(json.dumps(a) for a in MODULE_ARGS) + "]",
-             f"startup_timeout_sec = {keep.pop('startup_timeout_sec', 60)}",
-             f"tool_timeout_sec = {keep.pop('tool_timeout_sec', TOOL_TIMEOUT_S)}"]
+def toml_block(name: str, python: str, env: dict, old: dict | None = None):
+    """Our entry as a tomlkit table: [mcp_servers.<name>] with the command, the args, the timeouts (an existing
+    entry's own timeouts and tool settings kept) and its [.env] table."""
+    import tomlkit
+    keep = {k: v for k, v in (old or {}).items() if k in _KEEP_KEYS}
+    tbl = tomlkit.table()
+    tbl.add("command", _toml_str(python))
+    tbl.add("args", list(MODULE_ARGS))
+    tbl.add("startup_timeout_sec", keep.pop("startup_timeout_sec", 60))
+    tbl.add("tool_timeout_sec", keep.pop("tool_timeout_sec", TOOL_TIMEOUT_S))
     for k, v in keep.items():
-        lines.append(f"{k} = {json.dumps(v)}")
-    lines.append("")
-    lines.append(f"[mcp_servers.{name}.env]")
+        tbl.add(k, v)
+    envt = tomlkit.table()
     for k, v in env.items():
-        lines.append(f"{k} = {_toml_str(v)}")
-    return "\n".join(lines) + "\n"
+        envt.add(k, _toml_str(v))
+    envt.add(tomlkit.nl())                  # a blank line before whatever table follows
+    tbl.add("env", envt)
+    return tbl
 
 
 def toml_merge(text: str, name: str, python: str, defaults: dict, forced: dict | None = None) -> tuple[str, str]:
     """The Codex config.toml text with [mcp_servers.<name>] running this Python; the rest of the file unchanged.
     Raises ValueError when the file is not valid TOML or holds the entry in a form ls6t does not edit."""
-    if tomllib is None:
-        raise ValueError("no TOML reader in this Python (install tomli)")
-    cfg = tomllib.loads(text) if text.strip() else {}
-    old = (cfg.get("mcp_servers") or {}).get(name)
+    doc = _toml_doc(text)
+    before = doc.unwrap()
+    ms = _toml_servers(doc, name, create=True)
+    old_item = ms.get(name)
+    old = old_item.unwrap() if old_item is not None else None
     env = dict(defaults)
     if isinstance(old, dict) and isinstance(old.get("env"), dict):
         env.update({k: v for k, v in old["env"].items() if _real(v)})
     env.update(forced or {})
-    rest = _strip_table(text, name)
-    if name in ((tomllib.loads(rest) if rest.strip() else {}).get("mcp_servers") or {}):
-        raise ValueError(f"mcp_servers.{name} is written inline or as dotted keys: edit it by hand")
-    new = rest.rstrip("\n") + ("\n\n" if rest.strip() else "") + toml_block(name, python, env, old)
-    tomllib.loads(new)                                   # still valid
+    if old_item is not None:
+        del ms[name]
+    ms.add(name, toml_block(name, python, env, old))
+    import tomlkit
+    new = tomlkit.dumps(doc)
+    # checked as a plain reader sees it: our entry as written, everything else as it was
+    got = tomllib.loads(new) if tomllib else doc.unwrap()
+    rest_before = {k: v for k, v in (before.get("mcp_servers") or {}).items() if k != name}
+    rest_after = {k: v for k, v in (got.get("mcp_servers") or {}).items() if k != name}
+    if rest_before != rest_after or {k: v for k, v in got.items() if k != "mcp_servers"} != \
+            {k: v for k, v in before.items() if k != "mcp_servers"} or got["mcp_servers"][name]["command"] != python:
+        raise ValueError(f"mcp_servers.{name} could not be written without changing the rest: edit it by hand")
     if not old:
         note = f"added '{name}'"
     elif _norm(old.get("command", "")) == _norm(python):
@@ -629,13 +660,20 @@ def toml_merge(text: str, name: str, python: str, defaults: dict, forced: dict |
 
 
 def toml_remove(text: str, name: str, python: str) -> tuple[str, bool]:
-    if tomllib is None or not text.strip():
+    if not text.strip():
         return text, False
-    old = (tomllib.loads(text).get("mcp_servers") or {}).get(name)
+    doc = _toml_doc(text)
+    ms = _toml_servers(doc, name)
+    old = ms.get(name).unwrap() if (ms is not None and ms.get(name) is not None) else None
     if not (isinstance(old, dict) and _norm(old.get("command", "")) == _norm(python)):
         return text, False
-    new = _strip_table(text, name)
-    tomllib.loads(new)
+    del ms[name]
+    if not ms.unwrap():
+        del doc["mcp_servers"]
+    import tomlkit
+    new = tomlkit.dumps(doc)
+    if tomllib:
+        tomllib.loads(new)
     return new.rstrip("\n") + "\n", True
 
 

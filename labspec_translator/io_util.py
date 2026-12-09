@@ -193,37 +193,24 @@ def to_float(v, *, finite: bool = True, comma: bool = False) -> float | None:
 
 
 def pid_alive(pid) -> bool | None:
-    """Whether a process with this id runs (None: cannot tell). Windows: OpenProcess + GetExitCodeProcess (never
-    os.kill, which ends the process there)."""
+    """Whether a process with this id runs (None: cannot tell), with psutil (2026.12.08.1; until then ctypes'
+    OpenProcess on Windows, os.kill(pid, 0) elsewhere). A process of another account or session (an ls6t started over
+    SSH) counts as running; a zombie does not."""
     try:
         pid = int(pid)
     except (TypeError, ValueError):
         return None
     if pid <= 0:
         return None
-    if os.name == "nt":
-        try:
-            import ctypes
-            k32 = ctypes.windll.kernel32
-            k32.OpenProcess.restype = ctypes.c_void_p
-            h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
-            if not h:
-                # access denied: the process exists but belongs to another session or user (an ls6t started over
-                # SSH, say); anything else (invalid parameter): no such process
-                return k32.GetLastError() == 5
-            code = ctypes.c_ulong()
-            ok = k32.GetExitCodeProcess(h, ctypes.byref(code))
-            k32.CloseHandle(h)
-            return bool(ok) and code.value == 259            # STILL_ACTIVE
-        except Exception:  # noqa: BLE001
-            return None
+    import psutil
     try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
         return False
-    except OSError:
-        return True             # exists, another user's
+    except psutil.AccessDenied:
+        return True                 # it exists: another account's
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def num_val(v):

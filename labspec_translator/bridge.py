@@ -36,24 +36,22 @@ def labspec_windows() -> dict | None:
     try:
         import ctypes
         from ctypes import wintypes
-        u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+
+        import psutil
+        u32 = ctypes.windll.user32       # the windows themselves: EnumWindows (no library in the installer lists them)
         out = {"running": False, "dialogs": [], "windows": [], "started": None, "all": []}
         names: dict = {}
 
         def exe(pid):
+            # the window's process: its executable's name and its start, with psutil (2026.12.08.1)
             if pid not in names:
-                h = k32.OpenProcess(0x1000, False, pid)          # PROCESS_QUERY_LIMITED_INFORMATION
                 name, started = "", None
-                if h:
-                    buf = ctypes.create_unicode_buffer(1024)
-                    size = wintypes.DWORD(1024)
-                    if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
-                        name = os.path.basename(buf.value).lower()
-                    c, e, kt, ut = (wintypes.FILETIME() for _ in range(4))
-                    if k32.GetProcessTimes(h, ctypes.byref(c), ctypes.byref(e), ctypes.byref(kt), ctypes.byref(ut)):
-                        ft = (c.dwHighDateTime << 32) | c.dwLowDateTime        # 100 ns since 1601
-                        started = ft / 1e7 - 11644473600.0
-                    k32.CloseHandle(h)
+                try:
+                    p = psutil.Process(pid)
+                    name = (p.name() or "").lower()
+                    started = p.create_time()
+                except (psutil.Error, OSError):
+                    pass
                 names[pid] = name
                 if name.startswith("labspec") and started:
                     out["started"] = started                     # LabSpec's process start (Unix time)
@@ -139,10 +137,9 @@ def session_context() -> dict:
                                        "bridge does not report it (install this version's bridge)")
     if os.name == "nt":
         try:
-            import ctypes
-            ctypes.windll.kernel32.GetTickCount64.restype = ctypes.c_ulonglong
-            out["windows_up_min"] = round(ctypes.windll.kernel32.GetTickCount64() / 60000, 1)
-        except (OSError, AttributeError, ValueError):       # only an extra in the status
+            import psutil
+            out["windows_up_min"] = round((time.time() - psutil.boot_time()) / 60, 1)
+        except Exception:  # noqa: BLE001 - only an extra in the status
             pass
     return out
 

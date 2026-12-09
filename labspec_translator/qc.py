@@ -79,11 +79,9 @@ def _drive_roots() -> list[Path]:
     if os.name != "nt":
         return []
     try:
-        import ctypes
-        mask, k32 = ctypes.windll.kernel32.GetLogicalDrives(), ctypes.windll.kernel32
-        return [Path(f"{chr(65 + i)}:/") for i in range(26)
-                if mask >> i & 1 and k32.GetDriveTypeW(f"{chr(65 + i)}:\\") == 3]
-    except (AttributeError, OSError):
+        import psutil              # 2026.12.08.1 (until then GetLogicalDrives / GetDriveTypeW through ctypes)
+        return [Path(p.mountpoint) for p in psutil.disk_partitions(all=False) if "fixed" in (p.opts or "")]
+    except Exception:  # noqa: BLE001
         return [Path(f"{c}:/") for c in "CDEF" if Path(f"{c}:/").is_dir()]
 
 
