@@ -121,3 +121,72 @@ The 637.75 nm laser is multimode for now: steps 1 and 2 wait until it is stable 
   T5c.1 shows it is exposed; ask HORIBA whether newer LabSpec automation offers AutoAlignment/AutoCalibration.
 - Guided adjustments on other signals: the video spot's brightness or sharpness (focus without a Raman line).
 - Adaptive maps: refine around boundaries found in a coarse map.
+
+## Moving onto labt (ADOPTING_LABT.md v2026.12.09.2, labt 2026.12.09.16)
+
+Step 0 (2026-12-09): the inventory. labt itself is never changed from here: what it lacks goes to labt's chat.
+
+**Pin:** labt 2026.12.09.16 (the newest tag; the white paper targets .15 and later). dsxt 2026.12.09.21 pins .15.
+
+**Calls into the facility layer from the rest of ls6t** (`grep facility.|sessions.|netpanel.|http_util|...`):
+
+| Where | What | labt |
+|---|---|---|
+| api.py 84-107 (study_format status) | `facility.access`, `load_policy`, `effective`, `NOT_ADMIN` | `FAC.status()` / `FAC.*`, `ASK` |
+| api.py 157-169 (holder, other account's lock) | `access`, `norm`, `current_user` | `FAC.access`, module `norm`, `current_user` |
+| api.py 179-235 (validation) | `for_request`, `NOT_ADMIN` x4 in ls6t's own limit texts | `FAC.for_request`, `FAC.user_errors` (api.checked as dsxt) |
+| api.py 318 (request record) | `current_user` | `current_user()` |
+| api.py 687-695 (run within the session) | `facility.SESSION` | `sessions.active()`, `s.check_request`, `s.note_request` |
+| api.py 771 (usage of a refused/ended request) | `record_usage` | `FAC.record_usage(FAC.request_usage(...))` |
+| api.py 938-943 (jobs: this account's) | `access`, `norm`, `current_user` | the same names |
+| api.py 2904 | `access` | `FAC.access` |
+| runner_core.py 191-226 (the session's state in a run) | `facility.session()`, `norm`, `current_user`, `read_usage` | `sessions.Files(FAC).current()`, `FAC.read_usage` |
+| runner_core.py 1044 (the run keeps its limits) | `apply_limits` | `FAC.apply_limits` |
+| runner_core.py 1206 (usage at the end) | `record_usage` | `FAC.record_usage(FAC.request_usage(...))` |
+| profile.py 480 (profile set refused to users) | `access` | `FAC.access` |
+| winsetup.py 201-234 (installer's facility step) | `init`, `load_policy`, `current_user`, `norm`, `save_policy`, `apply_acls` | `FAC.*` |
+| cli.py 428-459 | `netpanel.serve` (panel --web --network), `adminpanel` (admin, admin-feed), `FA.init` (admin init), `sessions.run_console` / `sessionui.main` (session), `netpanel.access` (panel-code), `client.main` (ls6t client) | steps 5-7, 10 |
+| mcp_server.py 410 | `netpanel.access()` (panel_access) | `lab_translator.netpanel.access(FAC.live_dir(), code_file)` |
+| webpanel.py | `http_util as HU` (Handler, key_of, local_host_ok, key_ok, LOCAL_HOSTS) | `lab_translator.web` |
+| tests: test_cache_failures, test_io_and_profile_perf (`policy_log`), test_video_and_policy_perf (policy cache) | `FA.init`, `load_policy`, `save_policy`, `clear_policy_cache`, `policy_log`, `policy_path` | the facade / `FAC` |
+
+**The session wrappers** (sessions.py `_t_*`, 17) against the MCP server's tools of the same name:
+
+| Wrapper | Differs from the MCP tool | To do in step 4 |
+|---|---|---|
+| pair | labt adds it | none |
+| study_format, validate_studies, references, confirm, jobs, reanalyse, get_file | docstrings only ("this account's"); jobs and requests are this account's already (api filters in user mode; each account's requests in its own LS6T_OUT) | none; check the docstrings read well for a user |
+| run_studies, study_status | the wait capped at 40 s (TOOL_WAIT_S: labt-client gives up after 70 s), the MCP tool's at 50 s | cap at 40 s while `sessions.active()` |
+| measure_spectrum, calibrate_si, laser_check | `wait_total_s=40` (the MCP tools wait ~90 s, with progress notices labt's /mcp cannot carry) | `wait_total_s=40` while `sessions.active()` |
+| cancel | the same | none |
+| instrument | `status` only in a session; the MCP tool has every action | refuse non-status actions to users in `api.instrument` (keyed on `FAC.access()["mode"]`), and in a session |
+| get_image | `{"_image", "mime"}`; the MCP tool returns an `Image` | MCPTools passes the server's content through: return the image and a text line |
+| panel_access | ls6t's netpanel.access() | labt's `netpanel.access` |
+| (not served in a session) | snapshot, spot_status, alignment_status, get_inputs, run_benchmarks, hardware_test | stay out of USER_TOOLS |
+
+USER_TOOLS = study_format, validate_studies, run_studies, measure_spectrum, calibrate_si, laser_check, study_status,
+confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, panel_access.
+
+**Facility tests** (418 tests in all at the baseline, 2026.12.09.2, all passing):
+
+| File | Goes (labt's machinery) | Stays, rewritten in step 12 (ls6t's use) |
+|---|---|---|
+| test_facility.py (16) | policy checks, effective limits, permissions plan, admin page over HTTP, admin feed, admin-only writes, usage CSV name | no facility = single mode, modes, user refusals, a user's run keeps its limits and is logged, LS6T_ACCESS lowers rights, the installer's facility step, one bridge folder for every account, reanalyse |
+| test_session.py (26) | pairing, one session at a time, admin's end, longest session, the window's logic, console session, the clients (python, stdio, shipped tools, check, pins), refusals, malformed calls, codes | the account's own requests, runs within the session and outliving it, a user sees no other account's details |
+| test_netpanel.py (10), test_http_util.py (3), test_client_install.py (6), test_mcpb.py (7) | all (labt runs them) | |
+| test_webpanel.py (9) | | all, on `lab_translator.web` |
+| test_cache_failures, test_io_and_profile_perf, test_video_and_policy_perf | the policy-cache parts | the rest |
+
+**ls6t specifics found in the inventory** (beyond the white paper's section 5):
+
+- ls6t writes its learned data in the facility folder's root while it runs (whoever measures): xcal.json,
+  xcal_pending.json, laser_log.jsonl, si_width.json, spot.json, move_times.json, laser_selected.json,
+  last_grating_set.json, labspec_session.json, grating_windows.json, performance.json, video_*.json,
+  objective_clearance.json, autofocus_motion.json, background_lines.json, spectro_repeatability.json,
+  zero_drift_checks.json, laser_check_ref.json, shutter_*.json(l), alignment_log.jsonl, instrument_log.jsonl,
+  warmup_log.jsonl, deploy_log.jsonl, rejected_log.jsonl, qc.json, discovery files, testing\, panel\, the bridge
+  folder and instrument.lock. labt's permissions let users write only `live\`: in facility mode these must live in
+  `live\` (config.home() -> the facility folder's `live\` for what changes; the profile stays in the root), listed in
+  `live_names` so `admin init` moves them on existing PCs. Sent to labt's chat (see the feedback file).
+- The session's tools must answer within 40 s (labt-client's timeout is 70 s).
+- conftest.py already sets LS6T_FACILITY="" (no facility folder) for every test.
