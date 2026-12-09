@@ -97,6 +97,13 @@ maps them). The tests of TESTING.md: hardware_test plan, then per test step, act
 
 server = _Server("labspec-translator", instructions=INSTRUCTIONS)
 
+# the tools a facility user's session serves (labt's sessions.MCPTools; `pair` is labt's own): the study tools and the
+# read-only ones; not snapshot, spot_status, alignment_status, get_inputs, run_benchmarks, hardware_test (ADOPTING_LABT
+# step 4; ls6t's session wrappers served the same set)
+USER_TOOLS = ("study_format", "validate_studies", "run_studies", "measure_spectrum", "calibrate_si", "laser_check",
+              "study_status", "confirm", "cancel", "jobs", "instrument", "references", "get_file", "reanalyse",
+              "get_image", "panel_access")
+
 
 def _errors_said(fn):
     """A tool's failure with its text (SDK 2.x otherwise answers 'Error executing tool X' only)."""

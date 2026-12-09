@@ -191,3 +191,6 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
   into `live\` at `admin init`, takes patterns (`live_names`, `live_exclude`, `Facility.is_live`) and moves by pattern.
 - The session's tools must answer within `lab_translator.sessions.TOOL_WAIT_S` (40 s; labt-client gives up after 70 s).
 - conftest.py already sets LS6T_FACILITY="" (no facility folder) for every test.
+- Step 2 (2026.12.09.4): `labt_instrument.py` with the limits, kinds, live patterns, the lock holder, STOP, the bridge's
+  reach, the lazy tools. In step 3 `config.home()` in facility mode must become `live\` (the profile stays in the root,
+  `config.profile_path`), and the bridge folder `live\bridge`: the LabSpec scripts are written again then (step 9).

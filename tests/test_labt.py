@@ -1,8 +1,11 @@
 """ls6t on labt (lab_translator), the facility layer shared with phnt and dsxt (ADOPTING_LABT.md)."""
 from __future__ import annotations
 
+import copy
 import importlib.util
 import re
+
+import pytest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,3 +33,91 @@ def test_labt_is_pinned_and_carried_by_the_installer_and_ci():
     assert "python installer/labt.py install" in (ROOT / ".github" / "workflows" / "installer.yml").read_text()
     assert '"lab_translator", "cryptography", "segno"' in (ROOT / "labspec_translator" / "winsetup.py").read_text()
     assert api.tool_status()["labt"] == lab_translator.__version__
+
+
+# ---------------------------------------------------------------- step 2: the Instrument description
+
+def _old_policy(prof):
+    """A policy.json as ls6t's own facility module writes it (2026.12.09.2 and before): users, admins, limits."""
+    from labspec_translator import facility as old
+    pol = old.default_policy(prof)
+    pol["admins"] = ["LAB\\boss"]
+    pol["users"] = {"LAB\\jdoe": {"allowed": True, "kinds": ["spectrum", "map"], "unsupervised": False,
+                                  "session_hours_max": 2, "limits": {"laser_power_pct_max": 1, "map_points_max": 400},
+                                  "name": "J. Doe", "email": "jdoe@example.edu", "note": "x"}}
+    pol["limits"]["acq_s_max"] = 60
+    pol["defaults"]["limits"] = {"accumulations_max": 10}
+    return pol
+
+
+def test_the_instrument_describes_ls6ts_limits_kinds_and_files():
+    from labspec_translator import format as F, profile as P
+    from labspec_translator.labt_instrument import FAC, INSTRUMENT
+    prof = copy.deepcopy(P.DEFAULT_PROFILE)
+    mx = FAC.instrument_max(prof)
+    lim = prof["limits"]
+    assert mx == {"laser_power_pct_max": lim["max_filter_pct"], "acq_s_max": lim["max_exposure_s"],
+                  "accumulations_max": lim["max_accumulations"], "map_points_max": lim["max_points"],
+                  "request_hours_max": lim["max_minutes"] / 60}
+    assert not FAC.check_policy(FAC.default_policy(prof), prof)
+    assert INSTRUMENT.kinds == tuple(F.KINDS) and set(INSTRUMENT.default_kinds) <= set(F.KINDS)
+    assert INSTRUMENT.port == 8643 and INSTRUMENT.prefix == "LS6T" and INSTRUMENT.tool == "ls6t"
+
+
+def test_an_existing_policy_loads_and_gives_the_same_limits(tmp_path, monkeypatch):
+    """Every policy.json ls6t's own facility module wrote stays valid; effective limits and the profile a user's
+    request runs with are the same under labt."""
+    import json
+    from labspec_translator import facility as old, profile as P
+    from labspec_translator.labt_instrument import FAC
+    prof = copy.deepcopy(P.DEFAULT_PROFILE)
+    prof["limits"].update(max_filter_pct=10.0, sensitive_max_filter_pct=10.0)
+    pol = _old_policy(prof)
+    f = tmp_path / "facility"
+    f.mkdir()
+    (f / "facility.json").write_text("{}")
+    (f / "policy.json").write_text(json.dumps(pol))
+    monkeypatch.setenv("LS6T_FACILITY", str(f))
+    FAC.clear_cache()
+    got, why = FAC.load_policy(prof)
+    assert got is not None and why == [], why
+    for user in ("LAB\\jdoe", "LAB\\other"):
+        e_old, e_new = old.effective(pol, user, prof), FAC.effective(got, user, prof)
+        assert e_new["limits"] == pytest.approx(e_old["limits"]), user
+        assert e_new["allowed"] == e_old["allowed"] and list(e_new["kinds"]) == list(e_old["kinds"])
+        p_old, p_new = old.apply_limits(prof, e_old["limits"]), FAC.apply_limits(prof, e_new["limits"])
+        for k in ("max_filter_pct", "sensitive_max_filter_pct", "max_exposure_s", "max_accumulations", "max_points",
+                  "max_minutes"):
+            assert p_new["limits"][k] == pytest.approx(p_old["limits"][k]), (user, k)
+
+
+def test_every_file_ls6t_writes_while_running_is_live(tmp_path, monkeypatch):
+    """labt's permissions let users write only live\\: every file ls6t writes while the Raman runs must be live
+    there; the profile, its proposal, the bridge scripts and the facility's own files never."""
+    from labspec_translator.labt_instrument import FAC
+    f = tmp_path / "facility"
+    monkeypatch.setenv("LS6T_FACILITY", str(f))
+    live = ["xcal.json", "xcal_pending.json", "laser_log.jsonl", "si_width.json", "spot.json", "move_times.json",
+            "laser_selected.json", "last_grating_set.json", "labspec_session.json", "grating_windows.json",
+            "performance.json", "video_scale.json", "video_brightness.json", "video_orientation.json",
+            "objective_clearance.json", "autofocus_motion.json", "background_lines.json",
+            "spectro_repeatability.json", "zero_drift_checks.json", "laser_check_ref.json", "shutter_verified.json",
+            "shutter_found_closed.jsonl", "alignment_log.jsonl", "instrument_log.jsonl", "warmup_log.jsonl",
+            "deploy_log.jsonl", "rejected_log.jsonl", "qc.json", "instrument.lock", "bridge", "panel", "configs",
+            "testing", "shutter_verify", "discovery_latest.txt", "discovery_progress.txt", "sim_xcal.json"]
+    never = ["profile.json", "profile.proposed.json", "vbs", "facility.json", "policy.json", "policy_log.jsonl",
+             "usage", "tls", "live", "installed_version.txt"]
+    # the lock and the panels' folder are labt's own live names (moved by migrate_live; never copied by init)
+    assert [n for n in live if not FAC.is_live(n) and n not in ("instrument.lock", "panel")] == []
+    assert [n for n in never if FAC.is_live(n)] == []
+    # an existing facility folder (ls6t's layout until now: everything in the root): `admin init` again moves them
+    f.mkdir()
+    (f / "facility.json").write_text("{}")
+    for n in live + never:
+        if "." in n:
+            (f / n).write_text("{}")
+        else:
+            (f / n).mkdir()
+    FAC.migrate_live()
+    assert sorted(p.name for p in (f / "live").iterdir()) == sorted(live)
+    assert all((f / n).exists() for n in never)

@@ -45,12 +45,18 @@ def facility_active() -> bool:
     return f is not None and (f / "facility.json").exists()
 
 
+def account_home() -> Path:
+    """This account's own ls6t folder (LS6T_HOME, else ~/ls6t), whatever the mode: single mode's home, and what
+    `ls6t admin init` copies into the facility folder (labt's Instrument.home, 2026.12.09.4)."""
+    return _path("LS6T_HOME", Path.home() / "ls6t")
+
+
 def home() -> Path:
     """The instrument's folder: the facility folder in facility mode (LS6T_HOME is then ignored: every account must
     share the lock, the profile and the learned data), else LS6T_HOME (~/ls6t). Requests stay per account (out_dir)."""
     if facility_active():
         return facility_dir()
-    return _path("LS6T_HOME", Path.home() / "ls6t")
+    return account_home()
 
 
 def out_dir() -> Path:
