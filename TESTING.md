@@ -1550,7 +1550,7 @@ window, STOP, End session (T9.73), the admin page (T9.75).
 
 | # | Steps | Expected |
 |---|---|---|
-| U0 | After installing: `ls6t admin init` as Administrator; start a session | `ok`, nothing overwritten; the window's fingerprint the one users know (9591-194B-40A5-66F9) |
+| U0 | **Passed on .12.10.8 (2026-12-10; `admin init` only: the session at the next visit).** After installing: `ls6t admin init` as Administrator; start a session | `ok`, nothing overwritten; the window's fingerprint the one users know (9591-194B-40A5-66F9) |
 | U1 | The admin page (*Start > ls6t > ls6t admin*): every section; *Download CSV* | *ls6t admin: the Raman*; Limits beside the Raman's own; *For users*: the session's address, the fingerprint, the firewall rule found |
 | U2 | The admin's session; from the Mac, labt-client (the entry for any instrument, or `labt-client-ls6t`, T9.77) pairs with its line | Paired; a Si spectrum with the go-ahead answered in the window; `instrument set` refused (status only) |
 | U3 | During U2's session, the admin's own SSH entry (`ls6t-mcp` over SSH) runs a short request | It runs, or is refused while the session's request holds the Raman, saying whose |
