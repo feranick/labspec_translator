@@ -14,7 +14,7 @@ dependencies = ["numpy>=1.22", "scipy>=1.8", "tomli>=1.1; python_version < '3.11
                 # processes (pid_alive, the apps running, LabSpec's start), uptime, drives; Codex's config.toml
                 "psutil>=5.9", "tomlkit>=0.12",
                 # labt, the facility layer (not on PyPI: installer/labt.py fetches its tag from GitHub)
-                "lab_translator==2026.12.9.24"]
+                "lab_translator==2026.12.10.3"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.2"]
