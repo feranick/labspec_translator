@@ -371,15 +371,16 @@ def _req(port, method, path, body=None, headers=None):
 def test_the_local_servers_use_labts_headers_and_body_rules():
     """The local panel and the admin page on lab_translator.web (http_util.py is gone): labt's response headers, a
     body over the limit 413 (not a truncated read), a body that is not an object 400, no X-Ls6t 403."""
-    from lab_translator import web
-    from labspec_translator import adminpanel as AP
+    from lab_translator import adminpanel as LAP, web
+    from labspec_translator.facility import FAC
     srv = WP.PanelServer(PN.LocalSource(interval=60), 0)
-    adm = AP.AdminServer(AP.LocalAdmin(), 0)
+    adm = LAP.make_server(LAP.Local(FAC), "ls6t", "the Raman")           # labt's admin page (step 7)
+    adm.port = adm.server_address[1]
     for s in (srv, adm):
         threading.Thread(target=s.serve_forever, daemon=True).start()
     try:
-        for s, post in ((srv, f"/{srv.key}/stop"), (adm, f"/{adm.key}/act")):
-            r, _ = _req(s.port, "GET", f"/{s.key}/")
+        for s, get, post in ((srv, f"/{srv.key}/", f"/{srv.key}/stop"), (adm, f"/?k={adm.key}", f"/act?k={adm.key}")):
+            r, _ = _req(s.port, "GET", get)
             assert r.status == 200
             for k, v in web.SECURITY_HEADERS.items():
                 assert r.getheader(k) == v, (type(s).__name__, k)

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from helpers import SETUP
-from labspec_translator import adminpanel as AP, api, config, facility as FA, facility_session as FS
+from labspec_translator import api, config, facility as FA, facility_session as FS
 from labspec_translator import profile as P, runner
 from labspec_translator import sim as S
 from labspec_translator.labt_instrument import INSTRUMENT
@@ -290,9 +290,11 @@ def test_the_longest_session_waits_for_a_running_request(sess):
 def test_admin_ends_the_session(sess, monkeypatch):
     tok = _pair(sess)
     monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())          # the admin, elevated
-    d = AP.data()
+    from lab_translator import adminpanel as LAP
+    L = LAP.Local(FA.FAC)                                         # labt's admin page (step 7)
+    d = L.state()
     assert d["session"]["user"] == ME and d["session"]["paired"]
-    r = AP.act({"op": "end_session", "stop_request": False})
+    r = L.act("end_session", {"stop_request": False})
     assert r["ok"], r
     for _ in range(20):
         if sess.tick():

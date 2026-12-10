@@ -220,3 +220,6 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
   question as `<request>#<seq>` until labt passes the body on (feedback item 8).
   2026.12.09.10 (labt .24): labt passes the body on and returns the panel's reply; the seq is sent in its own key, and
   the session window's clicks carry the question it showed.
+- Step 7 (2026.12.10.1): `ls6t admin` / `admin-feed` are labt's page and feed on FAC; adminpanel.py deleted. The For users
+  section links labt-client (ls6t's own client until step 10 still pairs). ADMIN_GUIDE describes the old page's sections
+  and names: rewritten with the docs in step 11.

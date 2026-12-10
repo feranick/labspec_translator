@@ -33,13 +33,8 @@ from .labt_instrument import FAC, INSTRUMENT, with_instructions  # noqa: F401  (
 NOT_ADMIN = ASK                     # "ask the instrument's admin"
 POLICY_VERSION = VERSION
 
-# ls6t's names for the policy's limits and settings (the admin page until step 7 uses them); the Limit list is the source
-LIMITS = {x.key: (f"limits.{x.profile_key}", x.factor) for x in INSTRUMENT.limits}
-LIMIT_TEXT = {x.key: f"{x.label} ({x.unit})" if x.unit else x.label for x in INSTRUMENT.limits}
-USER_KEYS = {"allowed": bool, "kinds": list, "unsupervised": bool, "request_hours_max": (int, float),
-             "session_hours_max": (int, float), "limits": dict, "email": str, "name": str, "note": str}
-DEFAULTS = {"allowed": False, "kinds": list(INSTRUMENT.default_kinds), "unsupervised": False, "session_hours_max": 4.0}
-CSV_COLUMNS = ["type", "user", "request", "start", "end", "minutes", "acquisition_s", "kinds", "studies", "outcome"]
+# the usage CSV's columns (labt's: CSV_BASE + the instrument's usage_columns + CSV_TAIL)
+CSV_COLUMNS = list(FAC.csv_columns())
 
 _safe = safe_name
 

@@ -429,18 +429,15 @@ def main(argv=None) -> int:
         src = PN.RemoteSource(a.ssh, a.remote_cmd) if a.ssh else PN.LocalSource()
         return WP.serve(src, a.port, not a.no_browser)
     elif a.cmd == "admin":
-        from . import adminpanel as AP, facility as FA
+        from . import facility as FA
         if a.action == "init":
             r = FA.init(a.from_dir)
             _print(r)
             return 0 if r.get("ok") else 1
-        if a.ssh:
-            return AP.serve(AP.RemoteAdmin(a.ssh, a.remote_cmd), a.port, not a.no_browser)
-        ok, why = AP._can_view()
-        if not ok:
-            print(f"ls6t admin: {why}", flush=True)
-            return 1
-        return AP.serve(AP.LocalAdmin(), a.port, not a.no_browser)
+        # labt's admin page (ADOPTING_LABT step 7, 2026.12.10.1): who may see or change it, the sections, the page
+        from lab_translator import adminpanel as LAP
+        return LAP.main(FA.FAC, ssh=a.ssh, port=a.port, open_browser=not a.no_browser,
+                        remote=a.remote_cmd if a.ssh else None)
     elif a.cmd == "session":
         from . import facility_session as FS        # labt's session and window, ls6t's panel (2026.12.09.6)
         if a.no_window:
@@ -450,8 +447,9 @@ def main(argv=None) -> int:
         from . import client
         return client.main(a.client_args)
     elif a.cmd == "admin-feed":
-        from . import adminpanel as AP
-        return AP.feed()
+        from lab_translator import adminpanel as LAP
+        from .facility import FAC
+        return LAP.feed(LAP.Local(FAC))
     elif a.cmd == "panel-code":
         from . import webpanel
         r = webpanel.access()
