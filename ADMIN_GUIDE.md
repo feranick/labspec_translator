@@ -9,6 +9,10 @@ learned calibrations and a **policy**. The policy says who may use the Raman thr
 measurement, how much laser power and how long. You edit it on the **admin page**. A user starts a **session** at
 the PC and pairs their chat with it; everything they run is checked against their policy and logged.
 
+The facility part (the folder, the policy, the session and its window, the admin page, the users' client) is **labt**
+(lab_translator), shared with the SEM (phnt) and the digital microscope (dsxt); ls6t pins one labt version and the
+installer carries it. `ls6t status` shows both versions.
+
 The limits are guardrails on what a chat can do through ls6t. They are not a security boundary: anyone with a
 Windows login on the PC can still use LabSpec directly.
 
@@ -23,9 +27,10 @@ the instrument).
 1. **Run the installer** (Windows asks for an administrator's approval). It does, for every account on the PC:
    - the program in `C:\Program Files\ls6t`, on every account's PATH;
    - the **facility folder** `C:\ProgramData\ls6t` (as `ls6t admin init`: your profile, learned corrections,
-     references and logs are copied there, nothing overwritten; a policy where nobody but the admins is allowed yet)
-     and its **permissions**: every account may change the instrument's data, users may only read the policy, and
-     each account adds its own usage file, which only Administrators read in full;
+     references and logs are copied there, nothing overwritten; a policy where nobody but the admins is allowed yet;
+     the session's certificate in `tls\`) and its **permissions**: users read the folder (the profile, the LabSpec
+     scripts in `vbs\`, the policy) and change only `live\` (what changes while the Raman runs: the lock, the bridge
+     folder, the learned data) and their own usage file, which only Administrators read in full;
    - the **Start menu** for every account (*ls6t session*, *ls6t panel*, ...), with *ls6t admin* and *Uninstall* for
      Administrators only;
    - the **firewall rule** *ls6t session* (TCP 8643, domain and private networks), for users' chats.
@@ -38,8 +43,15 @@ the instrument).
 4. **Don't run the network panel at login.** A session serves the panel itself on port 8643, so the two can't run
    together; the per-machine installer no longer offers it at login. (ls6t refuses to start a session while the panel
    holds the port and names its process.)
-5. **Check it.** `ls6t status` shows the facility folder in use; `icacls C:\ProgramData\ls6t\policy.json` shows
-   `BUILTIN\Users:(R)`.
+5. **Check it.** `ls6t status` shows the facility folder in use and labt's version; `icacls
+   C:\ProgramData\ls6t\policy.json` shows `BUILTIN\Users:(R)`, `icacls C:\ProgramData\ls6t\live`
+   `BUILTIN\Users:(OI)(CI)(M)`.
+
+**After updating ls6t** (and once after the move onto labt, from 2026.12.09.x or earlier): in PowerShell **as
+Administrator**, run `ls6t admin init` again. It is safe to repeat: nothing is overwritten, what changes while the Raman
+runs moves into `live\`, and the permissions are set again (the installer does this too). Then start a session and check
+that the **fingerprint** in its window is the one users' chats know (the third part of the line): the certificate is
+kept, so it should not change. If it did, tell users before they pair (their client refuses a changed certificate).
 
 A PC set up by hand before 2026.12.03.10 (`ls6t admin init`, `icacls ... /grant`, `netsh ... "ls6t panel
 (network)"`): the installer sets the permissions afresh and adds its own firewall rule; the old rule can go:
@@ -111,12 +123,15 @@ fingerprints it saved. The session window names the releases too.
 
 Only an admin can change the policy. Two ways to open the page:
 
-- **At the PC:** PowerShell **as Administrator**, then `ls6t admin`. The page opens in the browser on the PC
-  itself (nothing is reachable from the network).
+- **At the PC:** *Start > ls6t > ls6t admin* (it asks for an administrator's approval), or PowerShell **as
+  Administrator**, then `ls6t admin`. The page, *ls6t admin: the Raman*, opens in the browser on the PC itself
+  (nothing is reachable from the network; its address carries a key of its own).
 - **From your own computer, over SSH:** `ls6t admin --ssh you@raman-pc.example.edu`. The page opens on your computer,
   fed by the PC over the SSH connection; nothing new listens on the PC. An SSH login counts as Administrator.
 
-An account listed under *Admins* but not running as Administrator sees the page read-only. Anybody else is refused.
+An account listed under *Admins* but not running as Administrator sees the page read-only. Anybody else is refused
+("ask the instrument's admin"; `ls6t admin` then exits with code 2). The page is labt's, the same on every instrument
+that uses labt; its limits and study kinds are the Raman's.
 
 Every change is checked before it is saved (a value above what the instrument allows is refused and the reason
 shown), written in one step, and recorded under *Changes* with who made it and when.
@@ -146,8 +161,8 @@ One row per account that the policy lists or that has run a request. An account 
 has no settings of its own: the Defaults apply to it.
 
 Columns: Allowed, Kinds, Unsup. (unsupervised runs), Request / session h (longest request and longest session),
-Power cap %, Contact, Last use, Requests. A green *admin: not limited by the policy* line means the account is an
-admin.
+Own caps, Contact, Last use, Requests. *admin: every tool, the instrument's own limits* under a name means the account
+is an admin.
 
 - **Add an account:** type it as `DOMAIN\user` (exactly as Windows shows it, e.g. `WIN\jdoe`; `whoami` at the PC
   prints it), then *Add an account*.
@@ -161,7 +176,7 @@ admin.
   - **Own caps**: lower limits for this account only (power, exposure, accumulations, points). Leave blank to use
     *Limits*.
   - **Contact email** and **Name**: for your records and billing.
-  - Then *Save account*.
+  - Then *Save* (the button names the account).
 - **Remove its own settings:** the account goes back to the Defaults (it stays listed while it has usage).
 
 ### Admins (accounts with every tool, e.g. over SSH)
@@ -184,13 +199,14 @@ in the usage log.
 Every request and session, per account: start, end, minutes, time spent acquiring, kinds, outcome. Filter by dates
 and account, then *Show*. **Download CSV** gives the same rows for a spreadsheet or billing.
 
-The raw files are in `C:\ProgramData\ls6t\usage\` (one `<account>.jsonl` per account).
+The raw files are in `C:\ProgramData\ls6t\usage\` (one `<account>.jsonl` per account). Dates in the filters are
+YYYY-MM-DD; the CSV is named after them (`ls6t_usage_<since>_<until>.csv`).
 
 ### For users
 
-What to tell users so they can connect: the PC's address, the port (8643), whether the panel runs, the
-certificate's fingerprint (users can check it against the line in their session window), and the client's links:
-the Claude desktop extension, the script for the other chat apps and the Python client (section 1b).
+What to tell users so they can connect: the session's address (this PC and port 8643), the certificate's
+fingerprint (users can check it against the line in their session window), whether the firewall rule *ls6t session*
+is there (and the command that adds it), and where users get labt-client (section 1b).
 
 ### Changes
 
@@ -202,9 +218,9 @@ The policy's history: every change, who made it and when.
 
 | To... | Do this |
 |---|---|
-| Let a new person use the Raman | *Users* > type `DOMAIN\user` > *Add an account* > *Edit*: Allowed, kinds, longest request/session, caps > *Save account*. Send them [USER_GUIDE.md](USER_GUIDE.md). |
-| Lower the laser power for one person | *Edit* their row > *Own cap: highest filter (laser power, %)* > *Save account*. |
-| Stop someone using it | *Edit* their row > untick *Allowed* > *Save account*. It applies to their next call at once. |
+| Let a new person use the Raman | *Users* > type `DOMAIN\user` > *Add an account*: Allowed, kinds, longest request/session, caps > *Save*. Send them [USER_GUIDE.md](USER_GUIDE.md). |
+| Lower the laser power for one person | *Edit* their row > their own cap for the laser power (%) > *Save*. |
+| Stop someone using it | *Edit* their row > untick *Allowed* > *Save*. It applies to their next call at once. |
 | Free the instrument from a session left open | *Session* > *End this session*. |
 | Get usage for billing | *Usage* > set the dates > *Show* > *Download CSV*. |
 | Add another admin | *Admins* > add `DOMAIN\user` on its own line > *Save admins*. |
@@ -220,11 +236,13 @@ Policy changes apply immediately: nothing needs restarting.
 | `ls6t admin`: "this PC has no facility folder yet" | Run `ls6t admin init` as Administrator (section 1). |
 | `ls6t admin`: "ask the instrument's admin" | Your account is not an admin, or the console is not run as Administrator. |
 | `admin init` copied nothing | Your own `C:\Users\<you>\ls6t` folder was missing or renamed: put it back and run `init` again. |
-| A user's request fails writing the lock or learned data ("Access is denied") | The facility folder's permissions: run the installer again (it sets them), or see `install.log`'s *permissions* lines. |
+| A user's request fails writing the lock or learned data ("Access is denied") | The facility folder's permissions: run `ls6t admin init` again as Administrator (or the installer), or see `install.log`'s *permissions* lines. |
+| A session won't start: "your own session on the Raman is still open" | Your session is open in another window: use it, or *End session* there (or on the admin page). |
 | A user changed the policy | They cannot through ls6t; check `icacls C:\ProgramData\ls6t\policy.json` (`BUILTIN\Users:(R)`): run the installer again to set it. |
 | An SSH entry: "'ls6t-mcp' is not recognized" | Restart the PC's *OpenSSH SSH Server* service once (it reads the new PATH), or use the full path (section 1b). |
 | A user's session won't start: "port 8643 is in use by the ls6t network panel" | Close the network panel and remove its Startup shortcut (section 1, step 5). |
 | A user's chat: "no ls6t session runs on this PC" | The network panel is running instead of a session: as above. |
+| The session window's fingerprint changed after an update | It should not (section 1, *After updating*): tell users before they pair; their client refuses the new certificate until they accept it. |
 | A user's chat: "cannot reach the Raman PC ... on campus or VPN?" | The firewall rule (section 1, step 4), or the user is off the campus network. |
 | A user is refused "not allowed" or "kind ... is not allowed" | Check their row under *Users* (an account with **(defaults)** has no row of its own). |
 | The installer warns it could not end a running bridge | LabSpec is closed or stuck in a question: close LabSpec's dialogs or reboot, then install again. |

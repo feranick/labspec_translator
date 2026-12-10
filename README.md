@@ -18,6 +18,14 @@ machines. Unlike the other translators, the backend has no Python API: LabSpec i
 
 First instrument: **XploRA** (LabSpec 6, Windows 11).
 
+**A shared Raman (facility mode):** on **labt** (lab_translator, <https://github.com/feranick/lab_translator>), the
+facility layer ls6t shares with the SEM (phnt) and the digital microscope (dsxt): the policy and usage, `ls6t session`
+and its window, the browser panel for other computers, the admin page, and **labt-client**, the users' client
+(the entry for any instrument from labt's releases, or the Raman's own, `labt-client-ls6t`, from this project's).
+ls6t pins one labt version (`pyproject.toml`, now 2026.12.10.4); the installer and CI build it from that tag, and
+`ls6t status` shows it. The move onto labt (labt's ADOPTING_LABT.md) began in 2026.12.09.3; its tests at the
+instrument are TESTING.md T9.72-T9.77.
+
 **Scope of version 1**
 
 | Kind | What |

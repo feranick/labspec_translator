@@ -1540,18 +1540,27 @@ Note (2026-11-25, .25.18): a calibration's laser line is a reference only when i
 
 ---
 
-## U. User mode at the Raman (the brief's acceptance; a second Windows account and a second computer needed)
+## U. User mode at the Raman, on labt (ADOPTING_LABT step 13; a second Windows account and a second computer needed)
+
+In this order: the admin's own account first (U1-U5), a second account only from U6. Press only the session window's
+buttons (not LabSpec's own cancel window) unless a step says otherwise. Done already on 2026.12.10.2-.3: `admin init`
+again with the fingerprint unchanged, the session window, pairing from the chat, a spectrum with the go-ahead in the
+window, STOP, End session (T9.73), the admin page (T9.75).
 
 | # | Steps | Expected |
 |---|---|---|
-| U0 | The admin installs per machine (T9.63); log in as the test account | Both accounts see *Start > ls6t* (ls6t session, ls6t panel, ...); only the admin sees *ls6t admin* and *Uninstall* |
-| U1 | Admin page: allow the test account (spectrum, calibration), a lower laser power; as the test user, validate a spectrum above it | Refused, naming the facility limit and "ask the instrument's admin" |
-| U2 | The test user starts a session; pairs from their own computer's Claude desktop app (the extension, USER_GUIDE 1a); a spectrum with the Yes from the chat | Paired; the spectrum; `go_ahead.answered_in` "the chat" |
-| U3 | While U2's session runs, the admin's account starts a session | Refused: who has the Raman and until when |
-| U4 | An unsupervised map (allowed on the admin page); the user locks the screen and checks progress from their computer | Progress from the chat; the session ends after the map plus the grace period |
-| U5 | The admin ends the session from the admin page | The chat: "the session has probably ended … pair again"; the token refused afterwards |
-| U6 | Admin page, *Usage*: both sessions; *Download CSV* | Rows for both accounts, with laser-on time |
-| U7 | The installer again while a session and a request run | The session ended (usage log: "ended by the admin (the ls6t installer, for an update)"), the request stopped as `ls6t cancel` does, the install completes |
+| U0 | After installing: `ls6t admin init` as Administrator; start a session | `ok`, nothing overwritten; the window's fingerprint the one users know (9591-194B-40A5-66F9) |
+| U1 | The admin page (*Start > ls6t > ls6t admin*): every section; *Download CSV* | *ls6t admin: the Raman*; Limits beside the Raman's own; *For users*: the session's address, the fingerprint, the firewall rule found |
+| U2 | The admin's session; from the Mac, labt-client (the entry for any instrument, or `labt-client-ls6t`, T9.77) pairs with its line | Paired; a Si spectrum with the go-ahead answered in the window; `instrument set` refused (status only) |
+| U3 | During U2's session, the admin's own SSH entry (`ls6t-mcp` over SSH) runs a short request | It runs, or is refused while the session's request holds the Raman, saying whose |
+| U4 | *End session* in the window while a short series runs | The chat must pair again; the series finishes and the Raman is put back; the usage log has the session's end and the request |
+| U5 | The browser panel from the Mac: in a session, ask the chat for panel access (T9.74) | A one-time link with the fingerprint; the panel shows the Raman; its STOP and (with panel answers on) its Yes act on the question shown |
+| U6 | Admin page: allow a second account (spectrum, calibration; a lower laser power, a short longest request). Log in as it at the PC: *Start > ls6t > ls6t session* | Its window: its name, until when, the line with its QR code; the admin's session, if open, refuses it saying who has the Raman |
+| U7 | As the second account, from the second computer: pair; a spectrum above its power cap; a map (a kind not allowed) | Both refused in the policy's words ("ask the instrument's admin"), no `limits.` or `ls6t profile` in them |
+| U8 | As the second account: a request longer than the session allows without unsupervised runs | Refused: "the request takes about ... and the session ends in ..." |
+| U9 | Log off the second account with its session open; log in again; start a session | It starts (labt 2026.12.10.3: the old session's record cleared, its usage line "ended without closing") |
+| U10 | Admin page, *Usage*: both accounts; *Download CSV* | Rows for both accounts' sessions and requests, with acquisition time |
+| U11 | The installer again while a session and a request run (T9.76) | The install log: "asked ls6t's processes to end"; the session ended ("ended by the ls6t installer"), the request stopped as at STOP, the install completes |
 
 ---
 

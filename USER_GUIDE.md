@@ -48,8 +48,8 @@ Check: start a new chat; labt-client's tools (`pair`, `check_connection`, ...) a
    That is the PC's address, a **one-time code** (valid 5 minutes, usable once; *New code* gives another) and the
    PC's **fingerprint** (16 digits that prove you're talking to this PC).
 
-   If it refuses, it says why: you're not allowed yet, someone else has the Raman (who, and until when), or the
-   network panel is running (tell the admin).
+   If it refuses, it says why: you're not allowed yet, someone else has the Raman (who, and until when), your own
+   session is still open in another window (use that one), or the network panel is running (tell the admin).
 5. **Keep the session window open** (minimized is fine). When you step away, **lock the screen** (Win+L); don't log
    off: logging off ends the session and stops your measurements.
 
@@ -72,7 +72,10 @@ Check: start a new chat; labt-client's tools (`pair`, `check_connection`, ...) a
    example, the zero needs a fresh calibration, or the signal is saturated) and what to change. Spectra and files are
    saved in your own `ls6t_runs` folder on the Raman PC.
 
-**Stop at any time:** ask the chat to *stop* (cancel), or press STOP in the session window or LabSpec.
+**Stop at any time:** ask the chat to *stop* (cancel), or press STOP in the session window or LabSpec. A STOP acts at
+once between spectra and during stage moves; a spectrum LabSpec is in the middle of acquiring ends first (LabSpec does
+not let it be cut short), and the result says when your STOP came. Keep single acquisitions short (exposure ×
+accumulations) if you may need to stop quickly.
 
 ---
 
@@ -88,18 +91,17 @@ Check: start a new chat; labt-client's tools (`pair`, `check_connection`, ...) a
 
 ## 5. If something goes wrong
 
+Messages about pairing and the connection (codes, the fingerprint, "cannot reach", "pair again", the restart, several
+instruments) come from labt-client: labt's user guide explains each one
+(<https://github.com/feranick/lab_translator/blob/main/USER_GUIDE.md>). What is the Raman's own:
+
 | The chat or the window says... | What to do |
 |---|---|
-| "this code was used already" / "the code has expired" | Press *New code* in the session window and give the chat the new line. |
-| "too many wrong codes" | Press *New code*, and copy the line carefully. |
-| "the certificate ... does not match the fingerprint ... the code was NOT sent" | Check the address and the line. If they're right, tell the admin: something else is answering at that address. |
-| "cannot reach the Raman PC ... on campus or VPN?" | Connect to the campus network or VPN. If you are, the session may not be running: check the window. |
-| "the session has probably ended ... pair again" | The session was ended (by you, by time, or by the admin). Start a new one and connect again. |
-| "this session token is not valid any more ... pair again" | Another chat paired with your session (only one at a time). Connect again with a new code. |
-| "no ls6t session runs on this PC" | The network panel is running instead of a session: tell the admin. |
 | "... not allowed ... ask the instrument's admin" | That's beyond your limits (power, kind of measurement, time). Ask for less, or ask the admin. |
-| The tools don't appear in the chat | Quit the chat app completely and reopen it; then see labt's user guide (troubleshooting). After pairing with the Raman from the entry for any instrument, the chat uses its tools through `instrument_tools` and `call` until the app restarts: that is expected. |
+| "the request takes about ... min and the session ends in ..." | Without unsupervised runs a request must end within your session: shorten it, or ask the admin. |
+| "instrument 'set' is not available ... in a facility session (status only)" | Change the set-up through a measurement (a study) instead: ask the chat for the spectrum with the laser, grating or filter you want. |
+| "no ls6t session runs on this PC" | The network panel is running instead of a session: tell the admin. |
+| "the LabSpec bridge ..." (not running, stopped) | Start `ls6t_bridge.vbs` in LabSpec (*Processing > Scripts*), then ask again. |
+| "LabSpec was restarted ... find the focus again" | Focus on your sample again in LabSpec before relying on Z positions kept from earlier. |
 | "not reliable" results | Read the reason. Most often: calibrate the zero on Si again, refocus, or use a lower filter if saturated. |
-
-To check the connection without using a code: ask the chat to *"check the connection to raman-pc.example.edu:8643"*.
-It shows the PC's fingerprint (compare it with the window) and confirms a wrong one would be refused.
+| A STOP "came while LabSpec was busy with ... (an acquisition)" | The spectrum in progress finished first; nothing ran after your STOP. |

@@ -1,6 +1,6 @@
-"""labt.py: the lab_translator (labt) version dsxt pins, fetched from its tag on GitHub.
+"""labt.py: the lab_translator (labt) version ls6t pins, fetched from its tag on GitHub.
 
-labt is not on PyPI: dsxt's pyproject.toml pins one version (`lab_translator==Y.M.D.N`) and this script gets it
+labt is not on PyPI: ls6t's pyproject.toml pins one version (`lab_translator==Y.M.D.N`) and this script gets it
 from that tag of github.com/feranick/lab_translator (pure Python: one wheel for every system).
 
   python installer/labt.py tag                 the tag of the pinned version (2026.12.09.10)

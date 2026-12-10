@@ -157,6 +157,11 @@ python installer/labt.py install         # labt (the facility layer), the pinned
 pip install -e ".[mcp,render,test,windows]"
 ```
 
+labt (`lab_translator`) is not on PyPI: `installer/labt.py install` reads the version `pyproject.toml` pins and installs
+it from its tag on GitHub (`python installer/labt.py tag` prints the tag). Moving the pin: change it in `pyproject.toml`
+and the `@<tag>` of the `labt-client` job in `.github/workflows/installer.yml` together (a test checks they match),
+then run `installer/labt.py install` again.
+
 - **`Activate.ps1` cannot be loaded because running scripts is disabled**: allow local scripts for your account once,
   then activate again:
 
