@@ -42,6 +42,5 @@ def test_the_release_workflow_builds_it_with_the_pinned_labt():
     wf = (root / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
     assert f"uses: feranick/lab_translator/.github/workflows/client.yml@{tag}" in wf
     assert "tool: ls6t" in wf and TITLE in wf
-    # labt's setup template, not the old ls6t-client's script of the same name (installer/ls6t-client.nsi)
-    assert "nsi: installer/labt-client/ls6t-client.nsi" in wf
-    assert build_client.template_number(root / "installer" / "labt-client" / "ls6t-client.nsi") > 0
+    # the Windows setup from labt's template (build_client init; labt's workflow takes it by its name)
+    assert build_client.template_number(root / "installer" / "ls6t-client.nsi") > 0

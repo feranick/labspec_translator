@@ -63,6 +63,14 @@ from . import __version__, api, config, plan
 from . import profile as P
 
 
+
+CLIENT_MOVED = ("The ls6t client was replaced by labt-client (2026.12.10.6). Facility users install it once per "
+                "computer: the entry for any instrument from https://github.com/feranick/lab_translator/releases/latest "
+                "(labt-client.mcpb, labt-client-setup.exe, install-labt-client.sh), or the Raman's own entry from "
+                "https://github.com/feranick/labspec_translator/releases/latest (labt-client-ls6t.*). How: "
+                "https://github.com/feranick/lab_translator/blob/main/USER_GUIDE.md. It keeps the PCs the old client "
+                "trusted (~/.ls6t-client).")
+
 def _studies(path: str) -> dict:
     text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
     return json.loads(text)
@@ -197,10 +205,9 @@ def main(argv=None) -> int:
     s.add_argument("--from", dest="from_dir", help="init: the folder to copy the instrument data from (default: "
                                                    "this account's LS6T_HOME)")
     s = sub.add_parser("admin-feed", help="for the admin page on another computer, over SSH")
-    s = sub.add_parser("client", help="the facility session's client for a chat app (stdio MCP server): pair with "
-                                      "the line from `ls6t session`, then the PC's tools")
-    s.add_argument("client_args", nargs="*", metavar="check ADDRESS",
-                   help="check ADDRESS: the PC's certificate fingerprint and a wrong one refused (no code, nothing sent)")
+    s = sub.add_parser("client", help="where facility users get labt-client (the old ls6t client was removed in "
+                                      "2026.12.10.6)")
+    s.add_argument("client_args", nargs="*", help=argparse.SUPPRESS)
     s = sub.add_parser("session", help="a facility session at the Raman: the line to type in the chat, the panel, "
                                        "End session (the window; --no-window: in this console)")
     s.add_argument("--no-window", action="store_true", help="in this console (no tkinter)")
@@ -446,8 +453,9 @@ def main(argv=None) -> int:
             return FS.console(a.port, a.network_host)
         return FS.main(a.port, a.network_host)
     elif a.cmd == "client":
-        from . import client
-        return client.main(a.client_args)
+        # the old ls6t-client was removed in 2026.12.10.6 (ADOPTING_LABT step 10): facility users use labt-client
+        print(CLIENT_MOVED, flush=True)
+        return 2
     elif a.cmd == "admin-feed":
         from lab_translator import adminpanel as LAP
         from . import lifecycle

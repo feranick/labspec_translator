@@ -102,8 +102,8 @@ Two entries:
   `labt-client-ls6t.mcpb`, `labt-client-ls6t-setup.exe`, `install-labt-client-ls6t.sh`, built for each version tag by
   labt's reusable workflow from `client_tools/ls6t.json` (the session's own tool list; a test keeps them equal).
 
-The old ls6t client (`ls6t-client.*`, the entry `ls6t-raman`) still pairs and is in the releases for one more
-version, then removed; labt-client keeps the fingerprints it saved. The session window names the releases too.
+The old ls6t client (`ls6t-client.*`, the entry `ls6t-raman`) was removed in 2026.12.10.6; labt-client keeps the
+fingerprints it saved. The session window names the releases too.
 
 ---
 

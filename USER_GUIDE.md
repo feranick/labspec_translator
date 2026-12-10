@@ -22,10 +22,10 @@ of its forms needs Node.js or Python. **How to install it, for every chat app, i
 | **For any instrument** (`labt-client`) | labt's releases: <https://github.com/feranick/lab_translator/releases/latest> (`labt-client.mcpb` for the Claude desktop app, `labt-client-setup.exe` on Windows, `install-labt-client.sh` on a Mac or Linux) | Most people: one entry for the Raman, the SEM and the microscope. After pairing with an instrument the app did not list, the chat reaches its tools through labt-client's `instrument_tools` and `call` until the app's next restart. |
 | **The Raman's own** (`labt-client-ls6t`) | this project's releases: <https://github.com/feranick/labspec_translator/releases/latest> (`labt-client-ls6t.mcpb`, `labt-client-ls6t-setup.exe`, `install-labt-client-ls6t.sh`) | To use the Raman and another instrument at the same time, each with its own entry: the Raman's tools are listed from the start, and it pairs only with an ls6t session. |
 
-**Already have the old ls6t client** (`ls6t-client`, the entry `ls6t-raman`)? It still pairs with the Raman's
-sessions in this release, and is removed in the next. Install labt-client when you can: it reads the old client's
-saved fingerprints (`~/.ls6t-client`) once, so a PC you trusted stays trusted. Then remove the old entry (`ls6t-client
-uninstall`, or the extension in Claude's *Settings > Extensions*).
+**Had the old ls6t client** (`ls6t-client`, the entry `ls6t-raman`)? It was removed in 2026.12.10.6 and no longer
+gets updates: install labt-client, which reads the old client's saved fingerprints (`~/.ls6t-client`) once, so a PC
+you trusted stays trusted. Then remove the old entry (`ls6t-client uninstall`, or the extension in Claude's
+*Settings > Extensions*).
 
 Check: start a new chat; labt-client's tools (`pair`, `check_connection`, ...) are listed. labt's guide has the rest
 (each app's settings, the restart, several instruments, what each message means).

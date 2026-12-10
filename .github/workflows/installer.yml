@@ -12,9 +12,10 @@ permissions:
   contents: write
 
 jobs:
-  # the users' client (user-mode brief, step 3): the Claude Desktop extension and the same client as one Node script
-  # for the other chat apps, tested against the simulator's session server, attached to the release
-  client:
+  # the facility session on labt (ADOPTING_LABT steps 4-10) on Linux, with the MCP SDK: labt's session serving ls6t's
+  # tools over HTTPS, the session window's part, the installer's request to end, and client_tools/ls6t.json against
+  # what a session lists (the old ls6t-client and its jobs were removed in 2026.12.10.6: labt-client replaces it)
+  session:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -24,103 +25,11 @@ jobs:
         with:
           python-version: "3.14"
 
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-
-      - name: Test the client
+      - name: The session tests
         run: |
           python installer/labt.py install
-          # the mcp extra: the session (labt's) serves ls6t's MCP tools, which the clients pair with (2026.12.09.6)
           pip install -e ".[test,mcp]"
-          python -m pytest -q tests/test_mcpb.py tests/test_session.py tests/test_client_install.py
-
-      - name: Build ls6t-client.mcpb, ls6t-client.js and the Linux executable
-        run: |
-          python installer/build_mcpb.py
-          python installer/build_client_exe.py --target linux-x64
-          cp installer/install-ls6t-client.sh dist/
-
-      - name: The executable answers, and the one-line script installs it
-        run: |
-          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | dist/ls6t-client-linux-x64 | head -1 | grep -q '"name":"ls6t-client"'
-          H=$(mktemp -d); mkdir -p "$H/.gemini"
-          HOME="$H" LS6T_CLIENT_BASE="file://$PWD/dist" sh installer/install-ls6t-client.sh
-          grep -q '"ls6t-raman"' "$H/.gemini/settings.json"
-          HOME="$H" "$H/.ls6t-client/bin/ls6t-client" status
-          HOME="$H" "$H/.ls6t-client/bin/ls6t-client" uninstall
-          if grep -q '"ls6t-raman"' "$H/.gemini/settings.json"; then echo "uninstall left the entry"; exit 1; fi
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: ls6t-client
-          path: |
-            dist/ls6t-client.mcpb
-            dist/ls6t-client.js
-            dist/ls6t-client-linux-x64.gz
-            dist/ls6t-client-linux-x64.sha256
-            dist/install-ls6t-client.sh
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="${{ github.ref_name }}"
-          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Users' client (USER_GUIDE.md): ls6t-client.mcpb for the Claude desktop app; for the other chat apps ls6t-client-setup.exe on Windows, install-ls6t-client.sh on a Mac or Linux (one line in Terminal), or ls6t-client.js with Node.js." || true
-          gh release upload "$tag" dist/ls6t-client.mcpb dist/ls6t-client.js dist/ls6t-client-linux-x64.gz dist/ls6t-client-linux-x64.sha256 dist/install-ls6t-client.sh --clobber
-
-  # the client as one executable for Macs (Apple Silicon and Intel, the Intel one with the official x64 node of the
-  # same version), ad-hoc signed; the one-line script installs it
-  client-macos:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.14"
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "22"
-
-      - name: Build the Mac executables
-        run: |
-          python installer/build_client_exe.py --target macos-arm64
-          v=$(node -v)
-          curl -fsSL "https://nodejs.org/dist/$v/node-$v-darwin-x64.tar.gz" -o node-x64.tgz
-          mkdir node-x64 && tar -xzf node-x64.tgz -C node-x64 --strip-components 1
-          python installer/build_client_exe.py --target macos-x64 --node node-x64/bin/node
-          codesign --verify dist/ls6t-client-macos-arm64
-          codesign --verify dist/ls6t-client-macos-x64
-
-      - name: The executable answers, and the one-line script installs it (Claude desktop left alone)
-        run: |
-          printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | dist/ls6t-client-macos-arm64 | head -1 | grep -q '"name":"ls6t-client"'
-          H=$(mktemp -d); mkdir -p "$H/.codex" "$H/Library/Application Support/Claude"
-          HOME="$H" LS6T_CLIENT_BASE="file://$PWD/dist" sh installer/install-ls6t-client.sh
-          grep -q 'mcp_servers.ls6t-raman' "$H/.codex/config.toml"
-          test ! -f "$H/Library/Application Support/Claude/claude_desktop_config.json"
-          HOME="$H" "$H/.ls6t-client/bin/ls6t-client" install --apps claude
-          grep -q '"ls6t-raman"' "$H/Library/Application Support/Claude/claude_desktop_config.json"
-
-      - uses: actions/upload-artifact@v6
-        with:
-          name: ls6t-client-macos
-          path: |
-            dist/ls6t-client-macos-*.gz
-            dist/ls6t-client-macos-*.sha256
-
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="${{ github.ref_name }}"
-          gh release view "$tag" > /dev/null 2>&1 || gh release create "$tag" --title "$tag" --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Users' client (USER_GUIDE.md): ls6t-client.mcpb for the Claude desktop app; for the other chat apps ls6t-client-setup.exe on Windows, install-ls6t-client.sh on a Mac or Linux (one line in Terminal), or ls6t-client.js with Node.js." || true
-          gh release upload "$tag" dist/ls6t-client-macos-arm64.gz dist/ls6t-client-macos-arm64.sha256 dist/ls6t-client-macos-x64.gz dist/ls6t-client-macos-x64.sha256 --clobber
+          python -m pytest -q tests/test_session.py tests/test_client_tools.py tests/test_lifecycle.py tests/test_labt.py
 
   windows:
     runs-on: windows-latest
@@ -378,37 +287,12 @@ jobs:
           # `exit $LASTEXITCODE` (2026.12.03.11: every check passed and the step failed)
           exit 0
 
-      - name: The client for users' Windows computers (executable and setup)
-        shell: pwsh
-        run: |
-          $mk = (Get-Command makensis -ErrorAction SilentlyContinue).Source
-          foreach ($p in @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "${env:ProgramFiles}\NSIS\makensis.exe", "C:\nsis\nsis-3.10\makensis.exe")) {
-            if (-not $mk -and (Test-Path $p)) { $mk = $p }
-          }
-          python installer/build_client_exe.py --target windows-x64 --setup $mk
-          if ($LASTEXITCODE -ne 0) { throw "the client build failed" }
-          $g = "$env:USERPROFILE\.gemini"
-          New-Item -ItemType Directory -Force $g | Out-Null
-          $p = Start-Process dist\ls6t-client-setup.exe -ArgumentList "/S" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "the client setup failed: $($p.ExitCode)" }
-          $dir = "$env:LOCALAPPDATA\Programs\ls6t-client"
-          if (-not (Get-Content "$g\settings.json" -Raw | ConvertFrom-Json).mcpServers."ls6t-raman") { throw "no ls6t-raman entry for Gemini CLI" }
-          $init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | & "$dir\ls6t-client.exe" | Select-Object -First 1
-          if ($init -notmatch '"name":"ls6t-client"') { throw "the installed client does not answer: $init" }
-          & "$dir\ls6t-client.exe" status
-          $u = Start-Process "$dir\uninstall.exe" -ArgumentList "/S", "_?=$dir" -Wait -PassThru
-          if ((Get-Content "$g\settings.json" -Raw | ConvertFrom-Json).mcpServers."ls6t-raman") { throw "the client's uninstaller left the Gemini entry" }
-          exit 0
-
       - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: ls6t-setup
           path: |
             dist/ls6t-setup-*
-            dist/ls6t-client-windows-x64.exe
-            dist/ls6t-client-windows-x64.exe.sha256
-            dist/ls6t-client-setup.exe
             bench.json
           if-no-files-found: ignore
 
@@ -421,15 +305,14 @@ jobs:
           $tag = "${{ github.ref_name }}"
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title $tag --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Facility users' client (USER_GUIDE.md): labt-client, the entry for any instrument from labt's releases, or this instrument's own entry here: labt-client-ls6t.mcpb for the Claude desktop app, labt-client-ls6t-setup.exe on Windows, install-labt-client-ls6t.sh on a Mac or Linux. The old ls6t-client files are here for one more release (they still pair), then removed."
+            gh release create $tag --title $tag --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Facility users' client (USER_GUIDE.md): labt-client, the entry for any instrument from labt's releases, or this instrument's own entry here: labt-client-ls6t.mcpb for the Claude desktop app, labt-client-ls6t-setup.exe on Windows, install-labt-client-ls6t.sh on a Mac or Linux (the old ls6t-client was removed in 2026.12.10.6)."
           }
-          gh release upload $tag (Get-ChildItem dist\ls6t-setup-*).FullName dist\ls6t-client-setup.exe dist\ls6t-client-windows-x64.exe dist\ls6t-client-windows-x64.exe.sha256 --clobber
+          gh release upload $tag (Get-ChildItem dist\ls6t-setup-*).FullName --clobber
 
   # facility users' own entry for this instrument (ADOPTING_LABT step 10, labt .26 and later): labt's reusable
   # workflow builds labt-client-ls6t (.mcpb, the Windows setup, the one-line installer) from client_tools/ls6t.json,
   # tests it on Linux, macOS and Windows and attaches it to the tag's release. The tag after @ is the labt ls6t pins
-  # (pyproject.toml): they move together (tests/test_client_tools.py checks it). The job 'client' above builds the
-  # old ls6t-client, kept for one more release.
+  # (pyproject.toml): they move together (tests/test_client_tools.py checks it).
   labt-client:
     uses: feranick/lab_translator/.github/workflows/client.yml@2026.12.10.4
     permissions:
@@ -438,7 +321,4 @@ jobs:
       tool: ls6t
       title: "Raman (HORIBA XploRA Plus)"
       keywords: "raman,spectroscopy,horiba"
-      # labt's setup template (build_client init), in a folder of its own: installer/ls6t-client.nsi is still the
-      # old ls6t-client's, and labt's workflow would take it by its name
-      nsi: installer/labt-client/ls6t-client.nsi
       labt_install: python installer/labt.py install

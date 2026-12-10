@@ -227,3 +227,4 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
   (the session first ends as at End session); a runner takes it as STOP; the stdio MCP server also ends with its parent.
 - Step 10 (2026.12.10.5, labt .10.4): ls6t's release builds labt-client-ls6t (job labt-client, client_tools/ls6t.json);
   the old ls6t-client stays for this release (it pairs), removed in the next (planning_log 2026.12.10.5 lists the files).
+  Removed in 2026.12.10.6; `ls6t client` says where labt-client is.

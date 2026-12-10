@@ -453,70 +453,11 @@ def test_console_session(fac, tmp_path):
     assert any(r.get("type") == "session" for r in FA.read_usage())
 
 
-# ---- the old ls6t client (until labt-client replaces it: ADOPTING_LABT step 10)
-def test_a_refusal_says_why():
-    """The PC's reason, not "unexpected answer (HTTP 401)"; the network panel answering instead of a session is
-    named (2026-12-02: the panel held port 8643)."""
-    from labspec_translator import client as CL
-    t = CL._refusal("pc:8643", 401, {"ok": False, "error": "no session: open the panel with the link from the chat"})
-    assert "no ls6t session runs there" in t and "network panel" in t
-    assert CL._refusal("pc:8643", 403, {"error": {"code": 1, "message": "forbidden"}}) == \
-        "pc:8643 refused (HTTP 403): forbidden"
-    assert CL._refusal("pc:8643", 500, {}) == "unexpected answer from pc:8643 (HTTP 500)"
-
-
-def test_a_silent_pc_after_pairing_says_pair_again(tmp_path, monkeypatch):
-    from labspec_translator import client as CL
-    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
-    assert CL.CONNECT_S <= 10
-    cl = CL.Client()
-    cl.state = {"address": "127.0.0.1:1", "token": "t"}
-    r = json.loads(cl.call("jobs", {})["content"][0]["text"])
-    assert "the session has probably ended" in r["error"] and "pair again" in r["error"], r
-    assert cl.paired()                                  # kept: a network blip must not unpair the chat
-
-
-def test_a_name_that_does_not_resolve_is_the_network(tmp_path, monkeypatch):
-    from labspec_translator import client as CL
-    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
-    cl = CL.Client()
-    cl.state = {"address": "no-such-raman.invalid:8643", "token": "t"}
-    r = json.loads(cl.call("jobs", {})["content"][0]["text"])
-    assert r["error"].startswith("cannot find the Raman PC's name") and "probably ended" not in r["error"], r
-
-
-def test_an_older_cached_tool_list_gains_the_new_tools(tmp_path, monkeypatch):
-    from labspec_translator import client as CL
-    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
-    (tmp_path / "client").mkdir()
-    (tmp_path / "client" / "tools.json").write_text(json.dumps([{"name": "study_format", "description": "old"}]))
-    names = [t["name"] for t in CL.known_tools()]
-    assert names[0] == "study_format" and "reanalyse" in names and names.count("study_format") == 1
-
-
-def test_the_shipped_tool_list_is_the_sessions():
-    """client_tools.json (what the old client lists before pairing) is what labt's session serves (its waits capped,
-    its notes for a facility user)."""
-    _need_mcp()
-    from labspec_translator import client as CL
-    shipped = json.loads(CL.SHIPPED_TOOLS.read_text(encoding="utf-8"))
-    served = INSTRUMENT.tools.list()
-    assert shipped == json.loads(json.dumps(served, sort_keys=True))     # regenerate it when a tool changes
-
-
-def test_the_old_client_pairs_with_labts_session(sess, tmp_path, monkeypatch):
-    """Until step 10 the installed ls6t client still pairs with the session (labt speaks the same /mcp and pair)."""
-    from labspec_translator import client as CL
-    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
-    host, code, fp = sess.line().split()
-    cl = CL.Client()
-    wrong = ("0" if fp[0] != "0" else "1") + fp[1:]
-    r = cl.pair(host, code, wrong)
-    assert not r["ok"] and "NOT sent" in r["error"]
-    r = cl.pair(host, code.lower(), fp)
-    assert r["ok"] and r["user"] == ME, r
-    res = cl.call("jobs", {})
-    assert not res["isError"], res
-    sess.end("ended at the Raman")
-    res = cl.call("jobs", {})
-    assert res["isError"] and "pair again" in res["content"][0]["text"]
+def test_ls6t_client_says_where_labt_client_is(capsys):
+    """The old ls6t-client was removed in 2026.12.10.6 (ADOPTING_LABT step 10): `ls6t client` says where labt-client
+    is, and that it keeps the PCs the old one trusted."""
+    from labspec_translator import cli
+    assert cli.main(["client"]) == 2
+    out = capsys.readouterr().out
+    assert "labt-client" in out and "lab_translator/releases/latest" in out and "labt-client-ls6t" in out
+    assert "~/.ls6t-client" in out

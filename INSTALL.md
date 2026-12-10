@@ -597,18 +597,19 @@ Until the per-machine installer (step 4) sets the folder's permissions, other ac
 learned data in `C:\ProgramData\ls6t`: try user mode with a second account only after step 4. The limits are
 guardrails on what an LLM does through ls6t, not a security boundary: anyone with a Windows login can use LabSpec.
 
-## A facility session: user mode, steps 2-3 (`ls6t session`, the ls6t client)
+## A facility session: user mode (`ls6t session`, labt-client)
 
 A person at the Raman starts a session for their Windows account; their chat then drives the Raman through it, with
-the policy's limits, from their own computer. The client on users' computers (step 3) comes with each release:
-`ls6t-client.mcpb`, a one-click Claude desktop extension; for the other chat apps (ChatGPT / Codex, Gemini CLI,
-LM Studio and Bionic, Claude Code, Cursor) the client installer, `ls6t-client-setup.exe` on Windows and
-`install-ls6t-client.sh` (one line in Terminal) on a Mac or Linux, which installs the client as one executable
-(`ls6t-client-<computer>`, a Node single executable application: no Node.js or Python needed) and writes each app's
-entry; and, by hand, `ls6t-client.js` (Node) or `ls6t client` (Python). USER_GUIDE.md, section 1, has the details.
-`python installer/build_mcpb.py` builds the `.mcpb` and `.js` in `dist/`; `python installer/build_client_exe.py
---target linux-x64|macos-arm64|macos-x64|windows-x64 [--setup MAKENSIS]` the executables and the Windows setup (CI
-does all of them for each release).
+the policy's limits, from their own computer, through **labt-client** (labt's facility client, shared with the SEM
+and the microscope; ls6t's own client was removed in 2026.12.10.6). Users install it once per computer: the entry for
+any instrument from labt's releases (<https://github.com/feranick/lab_translator/releases/latest>), or the Raman's own
+entry from this project's releases (`labt-client-ls6t.mcpb`, `labt-client-ls6t-setup.exe`,
+`install-labt-client-ls6t.sh`), built for each version tag by labt's reusable workflow (job `labt-client` of
+`.github/workflows/installer.yml`) from `client_tools/ls6t.json`. How to install it, for every chat app:
+<https://github.com/feranick/lab_translator/blob/main/USER_GUIDE.md>; USER_GUIDE.md, section 1, says which entry.
+By hand: `python -m lab_translator.build_client --tool ls6t --tools client_tools/ls6t.json --title "Raman (HORIBA
+XploRA Plus)" --out dist`. When a tool changes, make the list again: `python -m lab_translator.build_client tools
+--instrument labspec_translator.labt_instrument:INSTRUMENT --out client_tools/ls6t.json` (a test says when).
 
 **At the Raman PC**
 1. Close the network panel if it runs (`ls6t panel --web --network`; a *network panel* shortcut in the Startup folder,
@@ -623,32 +624,13 @@ does all of them for each release).
    Keep the window open (minimized is fine) while the session lasts. Leaving the Raman: lock the screen, do not log
    off (that ends the session and stops the measurements).
 
-**On your computer**: the Claude desktop extension (open `ls6t-client.mcpb`, *Install*), or the client installer for
-the other apps (USER_GUIDE.md, section 1b), or the Python client: an entry in the Claude app's config
-(`~/Library/Application Support/Claude/claude_desktop_config.json` on a Mac); it needs only Python 3.8+ and no
-packages (macOS's own `/usr/bin/python3` is fine), with the ls6t folder on `PYTHONPATH`:
-
-```
-"ls6t-raman": {"command": "/usr/bin/python3", "args": ["-m", "labspec_translator.client"],
-               "env": {"PYTHONPATH": "/Users/<you>/Software/labspec_translator"}}
-```
-
-Restart the app. In the chat: *"Connect to the Raman: brkrspc-rama.mit.edu:8643 K7QM-3XRA 3AF9-C046-B2BF-E618"*.
-The client checks the PC's certificate against the digits before it sends the code. The PC's tools are listed from
-the start (they answer "pair first" until the chat is paired), so no restart is needed after pairing. It keeps the
-session's token, the certificate (to refuse a different one later) and the PC's tool list in `~/.ls6t-client`.
-
-**When pairing fails**: ask the chat to *check the connection to brkrspc-rama.mit.edu:8643*, or in a terminal:
-`node ls6t-client.js check brkrspc-rama.mit.edu:8643` or
-`PYTHONPATH=~/Software/labspec_translator python3 -m labspec_translator.client check brkrspc-rama.mit.edu:8643`.
-No code is used. It says whether the PC answers, shows its fingerprint (the same 16 digits as the third part of the
-line in the session window) and shows that a wrong fingerprint is refused before anything is sent. "No ls6t session
-runs there (its network panel answered)": the network panel holds port 8643; close it and start the session again.
-"The session has probably ended … pair again": the PC no longer answers (an ended session closes its port); start a
-new session and pair with its line.
-Each client keeps one pairing: two chats in the same app share it (a second client needs its own `LS6T_CLIENT_DIR`).
-The three forms of the client share `~/.ls6t-client`. Ending the session does not stop a running measurement
-(decided 2026-12-03).
+**On your computer**: labt-client (above). In the chat: *"Connect to the Raman: brkrspc-rama.mit.edu:8643 K7QM-3XRA
+3AF9-C046-B2BF-E618"*. labt-client checks the PC's certificate against the digits before it sends the code; when
+pairing fails, ask the chat to *check the connection to brkrspc-rama.mit.edu:8643* (no code used: it shows the PC's
+fingerprint and that a wrong one is refused). "The session has probably ended … pair again": the PC no longer
+answers (an ended session closes its port); start a new session and pair with its line. labt's user guide has the
+rest (the restart after pairing, several instruments, every message). Ending the session does not stop a running
+measurement (decided 2026-12-03).
 
 **What the session allows**: the user-mode tools (study_format, validate_studies, run_studies, the flat measure,
 calibrate and laser-check tools, study_status, confirm, cancel, jobs, instrument status, references, get_file and
