@@ -920,14 +920,6 @@ class InstrumentBusy(Exception):
     pass
 
 
-def _host() -> str:
-    try:
-        import socket
-        return socket.gethostname()
-    except Exception:  # noqa: BLE001
-        return "?"
-
-
 def _stop_came_late(state: dict, ctx, folder: Path, studies) -> None:
     """STOP asked while LabSpec held the bridge in the request's last step (T9.73, 10 Dec: STOP in the session window
     during a 15 x 2 s acquisition; LabSpec's Acq returned only after 33.5 s, and the result said 'done' without a

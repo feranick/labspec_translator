@@ -36,7 +36,7 @@ from pathlib import Path
 
 try:
     import tomllib
-except ImportError:            # Python 3.10
+except ImportError:            # Python 3.10: never in an install (3.14+), but the development sandbox runs the tests on it
     try:
         import tomli as tomllib
     except ImportError:

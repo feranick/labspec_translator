@@ -104,13 +104,6 @@ def save_policy(pol: dict, change: str, prof: dict | None = None) -> dict:
     return {"ok": True, "policy": got}
 
 
-def _user_entry(pol: dict, user: str) -> dict:
-    for k, v in ((pol or {}).get("users") or {}).items():
-        if norm(k) == norm(user):
-            return v if isinstance(v, dict) else {}
-    return {}
-
-
 def effective(pol: dict, user: str, prof: dict | None = None) -> dict:
     return FAC.effective(pol, user, _prof(prof))
 

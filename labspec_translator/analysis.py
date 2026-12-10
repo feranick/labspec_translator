@@ -17,9 +17,9 @@ from .io_util import tail_jsonl, to_float
 from .calibration_learn import (
     BROAD_LANDING_MIN_CM1, COARSE_CM1_PER_PX, CREEP_CAP_CM1, FIRST_LANDING_MIN_N,
     FOLLOWED_RESIDUAL_MIN_CM1, JUMP_AGE_CAP_CM1, JUMP_AGE_CM1_PER_H, JUMP_CONFIRM_MIN_CM1,
-    LL_SD_DEFAULT_CM1, RELATIVE_GAIN, WINDOW_SAME_NM, WINDOW_TERM_CAP_CM1,
+    LASER_LINE_MAX_WIDTH, LL_SD_DEFAULT_CM1, RELATIVE_GAIN, WINDOW_SAME_NM, WINDOW_TERM_CAP_CM1,
     _clean_rep_entry, _cm1_per_px, _followed_residual_term, _landing_steps,
-    _robust_sd, _u_total, _unfollowed_term, landing_threshold, learn_laser_line_sd,
+    _robust_sd, _u_total, _unfollowed_term, landing_threshold, laser_line_too_broad, learn_laser_line_sd,
     learn_window_rate, learn_zero_drift, repeat_stats, spectro_repeatability, zero_creep,
 )
 
@@ -38,22 +38,8 @@ WEAK_POINT_FRAC = 0.2    # a spectrum whose signal is under this fraction of the
 FOLLOW_MIN_CM1 = 3.0     # 'correct' applies a laser-line step only above this (and with the Raman peaks moving too)
 STALE_DRIFT_CM1 = 0.5        # the laser line this far from the calibration's: the correction is stale (warned)
 UNCONFIRMED_MIN_CM1 = 5.0    # with no Raman peak to confirm it, only a step above this (flagged unconfirmed)
-LASER_LINE_MAX_WIDTH = 2.0   # a calibration's laser line wider than this x its reference line: not a reference
 LABSPEC_RESTART_TERM_CM1 = 1.0   # expected-uncertainty term for a correction measured before a LabSpec restart
 MULTIMODE_WIDTH_RATIO = 1.3  # the reference line this much wider than at the calibration: the laser multimode
-
-
-def laser_line_too_broad(ll_fwhm, lines) -> str | None:
-    """Why a calibration's laser line is no reference, or None (2026-11-24, 600 gr/mm: FWHM 19.4 cm-1, three times
-    Si's, fitted 1.3 cm-1 off from one spectrum to the next while Si stayed)."""
-    w = [float(l_["fwhm_cm1"]) for l_ in (lines or []) if l_.get("fwhm_cm1") and l_.get("measured_cm1") is not None]
-    if not ll_fwhm or not w:
-        return None
-    ref = float(np.median(w))
-    if float(ll_fwhm) > LASER_LINE_MAX_WIDTH * ref:
-        return (f"its laser line is {float(ll_fwhm):.1f} cm-1 wide, {float(ll_fwhm) / ref:.1f} x the reference line's "
-                f"{ref:.1f}: too broad to be a reference (a narrow line on the edge filter)")
-    return None
 
 
 def screen_points(per_point: list, laser, kind: str = "spectrum", warnings: list | None = None) -> dict:

@@ -133,7 +133,7 @@ modules, sessions.py, sessionui.py, netpanel.py, http_util.py, adminpanel.py and
 13 (TESTING.md U0-U11 and T9.74, T9.76, T9.77 at the Raman) remain. labt was changed from here once, at Nicola's
 request (labt 2026.12.10.3, feedback item 9).
 
-**Pin:** labt 2026.12.10.9 (section 11 parts 1-3 in ls6t 2026.12.10.8; step 10 on .10.4, white paper 2026.12.10.4; .10.3 item 9: a reused pid; item 8 in .24: the panel's body and reply; step 6 on .22; .21 added `panel_link` without a facility folder and `request_usage` with epoch
+**Pin:** labt 2026.12.10.10 (its admin page's clean exit; section 11 parts 1-3 in ls6t 2026.12.10.8; step 10 on .10.4, white paper 2026.12.10.4; .10.3 item 9: a reused pid; item 8 in .24: the panel's body and reply; step 6 on .22; .21 added `panel_link` without a facility folder and `request_usage` with epoch
 `created` and `kinds=`; .22 phnt's tool list and `MCPTools.list` with `inspect.cleandoc`).
 
 **Calls into the facility layer from the rest of ls6t** (`grep facility.|sessions.|netpanel.|http_util|...`):

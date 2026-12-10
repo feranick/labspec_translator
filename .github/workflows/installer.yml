@@ -315,7 +315,7 @@ jobs:
   # tests it on Linux, macOS and Windows and attaches it to the tag's release. The tag after @ is the labt ls6t pins
   # (pyproject.toml): they move together (tests/test_client_tools.py checks it).
   labt-client:
-    uses: feranick/lab_translator/.github/workflows/client.yml@2026.12.10.9
+    uses: feranick/lab_translator/.github/workflows/client.yml@2026.12.10.10
     permissions:
       contents: write
     with:
