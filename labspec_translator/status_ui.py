@@ -563,6 +563,8 @@ def _say(msg: str) -> None:
 
 
 def main(interval: float = 3.0, read_status: bool = True) -> int:
+    from . import lifecycle
+    lifecycle.watch_exit()                      # the installer's request to end (labt step 8)
     _tcl_env()
     try:
         import tkinter as tk

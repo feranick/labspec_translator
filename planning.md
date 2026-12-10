@@ -223,3 +223,5 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
 - Step 7 (2026.12.10.1): `ls6t admin` / `admin-feed` are labt's page and feed on FAC; adminpanel.py deleted. The For users
   section links labt-client (ls6t's own client until step 10 still pairs). ADMIN_GUIDE describes the old page's sections
   and names: rewritten with the docs in step 11.
+- Step 8 (2026.12.10.2): lifecycle.py on labt's; the setup's python\\ls6t-exit ends every ls6t process started before it
+  (the session first ends as at End session); a runner takes it as STOP; the stdio MCP server also ends with its parent.

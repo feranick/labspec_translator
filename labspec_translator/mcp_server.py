@@ -492,7 +492,10 @@ def main() -> None:
     a = ap.parse_args()
     if a.access:
         os.environ["LS6T_ACCESS"] = a.access
+    from . import lifecycle
+    lifecycle.watch_exit()                      # the setup's request to end (it may not see this process: over SSH)
     if a.http is None:
+        lifecycle.watch_parents()               # stdio: end with the app or the SSH connection that started it
         server.run()
     elif _V2:
         server.run(transport="streamable-http", host=a.host, port=a.http)

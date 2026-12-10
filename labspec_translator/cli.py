@@ -436,6 +436,8 @@ def main(argv=None) -> int:
             return 0 if r.get("ok") else 1
         # labt's admin page (ADOPTING_LABT step 7, 2026.12.10.1): who may see or change it, the sections, the page
         from lab_translator import adminpanel as LAP
+        from . import lifecycle
+        lifecycle.watch_exit()                  # the installer's request to end (labt step 8)
         return LAP.main(FA.FAC, ssh=a.ssh, port=a.port, open_browser=not a.no_browser,
                         remote=a.remote_cmd if a.ssh else None)
     elif a.cmd == "session":
@@ -448,7 +450,9 @@ def main(argv=None) -> int:
         return client.main(a.client_args)
     elif a.cmd == "admin-feed":
         from lab_translator import adminpanel as LAP
+        from . import lifecycle
         from .facility import FAC
+        lifecycle.watch_exit()
         return LAP.feed(LAP.Local(FAC))
     elif a.cmd == "panel-code":
         from . import webpanel
@@ -456,7 +460,8 @@ def main(argv=None) -> int:
         _print(r)
         return 0 if r.get("ok") else 1
     elif a.cmd == "panel-feed":
-        from . import panel as PN
+        from . import lifecycle, panel as PN
+        lifecycle.watch_exit()
         return PN.feed(interval=a.interval)
     elif a.cmd == "ui":
         from . import status_ui

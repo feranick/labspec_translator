@@ -81,7 +81,8 @@ def _session(port, network_host, source=None):
 
 def main(port: int | None = None, network_host: str | None = None) -> int:
     """`ls6t session`: labt's window with ls6t's panel (Tcl/Tk set up first for the installer's Python)."""
-    from . import status_ui
+    from . import lifecycle, status_ui
+    lifecycle.watch_exit(on_exit=lifecycle.end_session_for_update)     # the installer's request (labt step 8)
     status_ui._tcl_env()
     try:
         from lab_translator import sessionui
@@ -96,7 +97,9 @@ def main(port: int | None = None, network_host: str | None = None) -> int:
 def console(port: int | None = None, network_host: str | None = None) -> int:
     """`ls6t session --no-window`: the line in the console; Enter for a new code; Ctrl+C or closed stdin ends it."""
     from lab_translator import sessions
+    from . import lifecycle
     from .facility import FAC, with_instructions
     from .webpanel import NetPanel
+    lifecycle.watch_exit(on_exit=lifecycle.end_session_for_update)     # the installer's request (labt step 8)
     with_instructions()
     return sessions.run_console(FAC, port, network_host, panel=NetPanel())

@@ -351,7 +351,12 @@ class Ctx:
         self.study_dir = None               # current study folder for progress updates (e.g. settling)
 
     def cancelled(self) -> bool:
-        return (self.folder / "cancel").exists()
+        """STOP asked: the request's 'cancel' file, or the installer's request to end (labt step 8: it becomes this
+        request's cancel file, so the runner stops and puts the instrument back as for any STOP)."""
+        if (self.folder / "cancel").exists():
+            return True
+        from . import lifecycle
+        return lifecycle.stop_for_update(self.folder)
 
     def cancelled_by(self) -> str:
         """Where the stop came from (the cancel file's 'by'), or a plain word."""
@@ -1014,7 +1019,8 @@ def _acquire_lock(folder: Path, ctx_beat) -> None:
                 continue
             write_json(folder / "state.json", {"state": "queued", "reason": f"the instrument is busy with {holder}",
                                                "time": time.time()})
-            if (folder / "cancel").exists():
+            from . import lifecycle
+            if (folder / "cancel").exists() or lifecycle.stop_for_update(folder):
                 raise Stop("cancelled while queued", "cancel")
             ctx_beat()
             time.sleep(2)

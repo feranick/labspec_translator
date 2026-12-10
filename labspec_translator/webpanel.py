@@ -215,7 +215,10 @@ class _Handler(web.Handler):
 
 
 def serve(source, port: int = 0, open_browser: bool = True) -> int:
-    """Runs the panel until Ctrl-C (the console window keeps it running)."""
+    """Runs the panel until Ctrl-C (the console window keeps it running), or until the installer asks ls6t's
+    processes to end (lifecycle)."""
+    from . import lifecycle
+    lifecycle.watch_exit()
     srv = PanelServer(source, port)
     print(f"ls6t {__version__} browser panel: {srv.url}")
     print("Open that address (it includes its key: keep it to yourself). Close this window or press Ctrl-C to stop "

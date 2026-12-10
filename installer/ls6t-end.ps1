@@ -7,6 +7,11 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File ls6t-end.ps1 -InstDir <install folder> [-FacilityDir <dir>]
 #                [-RunnerWaitS 30] [-SessionWaitS 15]
 #
+# 0a. The request to end, which needs no access to the processes: `python\ls6t-exit` (lifecycle.py, labt step 8,
+#    2026.12.10.2). Every ls6t process started before it ends by itself within a second or two: the MCP servers (also
+#    those Windows' SSH server started elevated, which this account may not see), the session (its end in the usage
+#    log), the status window, the panels, the admin page. A runner takes it as STOP and puts the instrument back.
+#    Versions before 2026.12.10.2 do not read it: steps 0-2 below end them as before.
 # 0. A facility session (FacilityDir\session.json, any account's: the per-machine installer runs elevated) is asked to
 #    end the way the admin page ends it (session_end.json; 'end_requested' in session.json too, for older sessions): it revokes its token and records its end in
 #    the usage log (the brief's U7: a reinstall over running sessions ends them cleanly). Its request is not stopped by
@@ -57,6 +62,16 @@ function Get-RunnerPid([string]$folder) {
         if ($j -and $j.pid) { return [int]$j.pid }
     }
     return $null
+}
+
+# ---- 0a. the request to end, read by ls6t's processes themselves
+if (Test-Path -LiteralPath (Join-Path $InstDir 'python')) {
+    $exitFile = Join-Path $InstDir 'python\ls6t-exit'
+    try {
+        Set-Content -LiteralPath $exitFile -Value ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -Encoding ascii
+        Say "asked ls6t's processes to end ($exitFile)"
+        Start-Sleep -Seconds 3                  # they look every second: a session records its end before step 0
+    } catch { Say "could not write $exitFile : $_" }
 }
 
 # ---- 0. a facility session: asked to end, as the admin page does

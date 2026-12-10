@@ -390,6 +390,45 @@ def test_the_session_windows_ls6t_part():
     p.close()
 
 
+def test_the_session_ends_when_the_installer_asks(fac, tmp_path):
+    """Step 8: `ls6t session` (here --no-window) ends as at End session when the installer writes ls6t-exit: the
+    chat's access revoked, its end in the usage log saying it was the ls6t installer; the process ends by itself."""
+    _need_mcp()
+    import subprocess
+    import sys
+    from lab_translator.lifecycle import Lifecycle
+    from labspec_translator import lifecycle as LC
+    root = Path(__file__).resolve().parents[1]
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([str(root)] + [p for p in sys.path if p])
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        port = so.getsockname()[1]
+    (tmp_path / "py").mkdir()
+    code = ("import sys\nfrom lab_translator.lifecycle import Lifecycle\nfrom labspec_translator import lifecycle, cli\n"
+            "lifecycle.LIFE = Lifecycle('ls6t', prefix=sys.argv[1])\n"
+            f"sys.exit(cli.main(['session', '--no-window', '--port', '{port}', '--network-host', '127.0.0.1']))\n")
+    p = subprocess.Popen([sys.executable, "-c", code, str(tmp_path / "py")], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=str(root))
+    try:
+        line = ""
+        for _ in range(60):
+            line = p.stdout.readline()
+            if "Type this line" in line or not line:
+                break
+        assert "Type this line" in line, line + p.stderr.read()
+        assert FA.session() is not None
+        Lifecycle("ls6t", prefix=tmp_path / "py").request_exit()
+        p.wait(20)
+        assert p.returncode == 0
+    finally:
+        if p.poll() is None:
+            p.kill()
+    assert FA.session() is None
+    rows = [r for r in FA.read_usage() if r.get("type") == "session"]
+    assert rows and rows[-1]["outcome"] == LC.SESSION_END, rows
+
+
 def test_console_session(fac, tmp_path):
     """`ls6t session --no-window`: labt's console session with ls6t's tools; stdin closed ends it (its usage line)."""
     _need_mcp()
