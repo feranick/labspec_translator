@@ -39,6 +39,7 @@ def main() -> int:
         return 1
     try:
         s = FS._session(None, None)
+        s.serve_in_background()         # labt's Session binds the port; it answers once served (as run_console does)
     except Exception as exc:  # noqa: BLE001
         step("session_started", False, f"{type(exc).__name__}: {exc}")
         print(json.dumps(out))

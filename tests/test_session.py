@@ -16,12 +16,21 @@ import pytest
 
 from helpers import SETUP
 from labspec_translator import adminpanel as AP, api, config, facility as FA, facility_session as FS
-from labspec_translator import mcp_server as M, profile as P, runner
+from labspec_translator import profile as P, runner
 from labspec_translator import sim as S
 from labspec_translator.labt_instrument import INSTRUMENT
 
 pytest.importorskip("cryptography")
 sessions = pytest.importorskip("lab_translator.sessions")
+try:                    # a session serves ls6t's MCP tools: the SDK (the Linux CI job runs without it)
+    from labspec_translator import mcp_server as M
+except ImportError:
+    M = None
+
+
+def _need_mcp():
+    if M is None:
+        pytest.skip("the MCP SDK is not installed: a session serves ls6t's MCP tools")
 ME = FA.current_user()
 
 
@@ -52,6 +61,7 @@ def fac(tmp_path, monkeypatch):
 
 @pytest.fixture
 def sess(fac):
+    _need_mcp()
     s = FS._session(None, "127.0.0.1")
     s.serve_in_background()
     yield s
@@ -207,6 +217,7 @@ def test_runs_within_the_session_and_outliving_it(sess):
 
 
 def test_another_accounts_request_holds_the_raman(fac):
+    _need_mcp()
     runner.write_json(runner.lock_path(), {"request": "x", "pid": os.getpid(), "time": time.time(),
                                            "user": "LAB\\other"})
     try:
@@ -324,6 +335,7 @@ def test_the_session_windows_ls6t_part():
 
 def test_console_session(fac, tmp_path):
     """`ls6t session --no-window`: labt's console session with ls6t's tools; stdin closed ends it (its usage line)."""
+    _need_mcp()
     import subprocess
     import sys
     root = Path(__file__).resolve().parents[1]
@@ -386,6 +398,7 @@ def test_an_older_cached_tool_list_gains_the_new_tools(tmp_path, monkeypatch):
 def test_the_shipped_tool_list_is_the_sessions():
     """client_tools.json (what the old client lists before pairing) is what labt's session serves (its waits capped,
     its notes for a facility user)."""
+    _need_mcp()
     from labspec_translator import client as CL
     shipped = json.loads(CL.SHIPPED_TOOLS.read_text(encoding="utf-8"))
     served = INSTRUMENT.tools.list()

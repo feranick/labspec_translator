@@ -62,7 +62,7 @@ def home() -> Path:
 
 
 def install_home() -> Path:
-    """Where the LabSpec scripts (vbs\) are written: the facility folder itself on a facility PC (users read them, only
+    """Where the LabSpec scripts (vbs\\) are written: the facility folder itself on a facility PC (users read them, only
     Administrators change them: a script anyone could change would run in the next account's LabSpec), else home()."""
     if facility_active():
         return facility_dir()

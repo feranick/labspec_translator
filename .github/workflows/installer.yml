@@ -31,7 +31,8 @@ jobs:
       - name: Test the client
         run: |
           python installer/labt.py install
-          pip install -e ".[test]"
+          # the mcp extra: the session (labt's) serves ls6t's MCP tools, which the clients pair with (2026.12.09.6)
+          pip install -e ".[test,mcp]"
           python -m pytest -q tests/test_mcpb.py tests/test_session.py tests/test_client_install.py
 
       - name: Build ls6t-client.mcpb, ls6t-client.js and the Linux executable
@@ -211,9 +212,14 @@ jobs:
           $pacl = (icacls "$fac\policy.json") -join "`n"
           $racl = (icacls "$fac") -join "`n"
           $uacl = (icacls "$fac\usage") -join "`n"
-          Write-Host $pacl; Write-Host $racl; Write-Host $uacl
+          if (-not (Test-Path "$fac\live")) { throw "no live\ in the facility folder" }
+          $lacl = (icacls "$fac\live") -join "`n"
+          Write-Host $pacl; Write-Host $racl; Write-Host $lacl; Write-Host $uacl
           if ($pacl -notmatch "BUILTIN\\Users:\(R\)") { throw "policy.json is not read-only for users" }
-          if ($racl -notmatch "BUILTIN\\Users:\(OI\)\(CI\)\(M\)") { throw "users cannot change the facility folder's data" }
+          # labt's layout (2026.12.09.5): users read the folder (the profile, the LabSpec scripts) and change only live\
+          if ($racl -notmatch "BUILTIN\\Users:\(OI\)\(CI\)\(RX\)") { throw "the facility folder's root is not read-only for users" }
+          if ($racl -match "BUILTIN\\Users:\(OI\)\(CI\)\(M\)") { throw "users can change the facility folder's root" }
+          if ($lacl -notmatch "BUILTIN\\Users:\(OI\)\(CI\)\(M\)") { throw "users cannot change the instrument's data (live\)" }
           if ($uacl -notmatch "CREATOR OWNER") { throw "usage: no CREATOR OWNER entry" }
           if (-not (Test-Path "$fac\vbs\ls6t_bridge.vbs")) { throw "the LabSpec scripts are not in the facility folder" }
           # the firewall rule and the PATH of every account
