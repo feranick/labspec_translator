@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import os
-import numpy as np
+import statistics
 
 from . import shutter as SH
 from .profile import laser_key, match_label, shift_to_nm
@@ -171,6 +171,7 @@ def grating_window_check(x, x_unit: str, laser_nm, grating, prof: dict, rng: dic
     20 % off the one measured before with this grating and laser (another grating than LabSpec reports). Warns when
     the profile's window_nm is off (the XploRA's 1200 gives 85-87 nm at 638 nm, the profile said 39). Learns the
     width when the centre is right. {ok, stop, warn, width_nm, center_nm, learned_nm}."""
+    import numpy as np
     x = np.asarray(x, float)
     u = (x_unit or "nm").strip().lower().replace("cm-1", "1/cm").replace("cm^-1", "1/cm")
     if u in ("1/cm", "rel 1/cm", "raman shift"):
@@ -965,7 +966,7 @@ def learned_move_s(role, from_v, to_v) -> float | None:
         v = (store.read(MOVE_TIMES) or {}).get(f"{role}:{_pos_key(from_v)}->{_pos_key(to_v)}")
     except (OSError, ValueError):
         return None
-    return round(float(np.median(v)), 2) if v else None
+    return round(float(statistics.median(v)), 2) if v else None
 
 
 SLOW_MOVE_FACTOR = 2.0

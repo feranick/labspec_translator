@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, BRIDGE_PROTOCOL, config, facility, plan, runner, spectra
+from . import __version__, BRIDGE_PROTOCOL, config, facility, plan, runner
 from . import format as F
 from . import profile as P
 from . import shutter as SH
@@ -1636,6 +1636,7 @@ def shutter_verify(exposure_s: float = VERIFY_EXPOSURE_S, repeats: int = 3, burs
                        exposure_s=seconds, **base, **extra)
             if not r.get("ok"):
                 raise RuntimeError(f"{tag}: {r.get('error')}")
+            from . import spectra
             sp = spectra.read(f)
             used = spectra.acq_exposure(sp["meta"]) or seconds
             x, _ = spectra.to_shift(sp["x"], sp["meta"].get("x_unit", "nm"), laser)

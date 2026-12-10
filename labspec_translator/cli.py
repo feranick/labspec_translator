@@ -59,8 +59,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import __version__, api, config, plan
-from . import profile as P
+from . import __version__
 
 
 
@@ -226,6 +225,11 @@ def main(argv=None) -> int:
             a.params = list(a.params) + extra
         else:
             ap.error("unrecognized arguments: " + " ".join(extra))
+
+    if a.cmd not in ("client", "admin", "admin-feed", "session", "panel", "panel-code",
+                     "panel-feed", "ui", "connect", "test", "sim", "run-request"):
+        from . import api, config, plan
+        from . import profile as P
 
     if a.cmd == "status":
         _print(api.status(a.request, a.wait) if a.request else api.tool_status())
@@ -477,7 +481,7 @@ def main(argv=None) -> int:
             return status_ui.check()
         return status_ui.main(a.interval, not a.no_status)
     elif a.cmd == "sim":
-        from . import sim as S
+        from . import config, sim as S
         bdir = config.sim_bridge_dir()
         sim = S.ensure(bdir)
         sys.stderr.write(f"ls6t simulator on {bdir} (Ctrl-C to stop)\n")

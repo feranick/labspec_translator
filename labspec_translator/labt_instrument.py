@@ -47,8 +47,8 @@ def _kinds() -> tuple:
 
 def _holder() -> dict | None:
     """The request holding the instrument lock now, or None (a lock left by a process that is gone holds nothing)."""
-    from . import runner
-    lk = runner.current_lock()                  # labt's lock: only a live holder (2026.12.10.8)
+    from . import runner_core
+    lk = runner_core.current_lock()             # labt's lock: only a live holder (2026.12.10.8)
     if not lk or not lk.get("request"):
         return None
     return {"request": Path(str(lk["request"])).name, "user": lk.get("user"),
