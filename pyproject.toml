@@ -11,17 +11,15 @@ requires-python = ">=3.14"
 authors = [{ name = "Nicola Ferralis", email = "ferralis@generalflash.com" }]
 license = { text = "MIT" }
 dependencies = ["numpy>=1.22", "scipy>=1.8",
-                # processes (pid_alive, the apps running, LabSpec's start), uptime, drives; Codex's config.toml
-                "psutil>=5.9", "tomlkit>=0.12",
-                # labt, the facility layer (not on PyPI: installer/labt.py fetches its tag from GitHub)
+                # Codex's config.toml
+                "tomlkit>=0.12",
+                # labt, the facility layer (also provides psutil, filelock, cryptography, segno; not on PyPI)
                 "lab_translator==2026.12.10.10"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.2"]
 render = ["matplotlib>=3.5"]
-test = ["pytest>=7", "cryptography>=41", "segno>=1.5"]
-# the browser panel for other computers (ls6t panel --web --network): its self-signed certificate
-panel = ["cryptography>=41", "segno>=1.5"]
+test = ["pytest>=7"]
 # reading LabSpec's ActiveX type library (ls6t-typelib); pywin32 works too
 windows = ["comtypes>=1.2; sys_platform == 'win32'"]
 

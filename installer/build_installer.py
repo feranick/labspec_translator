@@ -37,11 +37,11 @@ BUILD = ROOT / "build" / "installer"
 DEFAULT_PYTHON = "3.14.11"       # 2026.12.09.1 (until then 3.12.10, the last 3.12 with Windows binaries): every
 #                                 dependency has cp314 win_amd64 wheels; python.org still ships the embeddable zip
 #                                 and the full installer's tcltk.msi for 3.14
-EXTRAS = "mcp,render,windows,panel"
+EXTRAS = "mcp,render,windows"
 # dependencies that are Windows-only by their markers: pip evaluates markers for the computer it runs on, so a build
 # on macOS or Linux would leave them out
 WINDOWS_ONLY = ["comtypes>=1.2", "pywin32>=306", "colorama"]
-DOCS = ["README.md", "INSTALL.md", "ADMIN_GUIDE.md", "USER_GUIDE.md", "FUNCTIONALITY.md", "TESTING.md", "PROMPTS.md"]
+DOCS = ["README.md", "INSTALL.md", "ADMIN_GUIDE.md", "USER_GUIDE.md", "FUNCTIONALITY.md", "PROMPTS.md"]
 
 CSS = """body{font-family:Segoe UI,system-ui,sans-serif;max-width:1000px;margin:2em auto;padding:0 1em;line-height:1.5;
 color:#1d1d1f}code,pre{font-family:Consolas,monospace;background:#f3f3f3}pre{padding:.8em;overflow-x:auto}

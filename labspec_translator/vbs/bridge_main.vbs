@@ -105,8 +105,17 @@ Sub Beat(state, force)
     If CStr(gLabSpecPid) <> "" Then ts.WriteLine "labspec_pid=" & gLabSpecPid
     If gBridgeStarted <> "" Then ts.WriteLine "bridge_started=" & gBridgeStarted
     ts.Close
+    ' written whole, then put in place (2026.12.10.11); if the move does not land (a reader holding the file so it
+    ' cannot be deleted, or an antivirus scanning the new file), the heartbeat is overwritten instead: never left
+    ' missing until the next beat, which a running command would take for a bridge that is gone (2026.12.10.12)
+    Err.Clear
     If fso.FileExists(gHb) Then fso.DeleteFile gHb, True
+    Err.Clear
     fso.MoveFile tmp, gHb
+    If Err.Number <> 0 Or Not fso.FileExists(gHb) Then
+        Err.Clear
+        fso.CopyFile tmp, gHb, True
+    End If
     Err.Clear
     On Error GoTo 0
 End Sub
