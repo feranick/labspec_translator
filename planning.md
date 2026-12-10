@@ -126,7 +126,8 @@ The 637.75 nm laser is multimode for now: steps 1 and 2 wait until it is stable 
 
 Step 0 (2026-12-09): the inventory. labt itself is never changed from here: what it lacks goes to labt's chat.
 
-**Status (2026-12-10):** steps 0-11 done (the inventory below is done: every call site moved; ls6t's own facility
+**Status (2026-12-10):** steps 0-12 done (step 12 in 2026.12.10.7; the procedure tests, the bench and the window
+test on Nicola's Mac) (the inventory below is done: every call site moved; ls6t's own facility
 modules, sessions.py, sessionui.py, netpanel.py, http_util.py, adminpanel.py and the old client, are gone). Step 12
 (the per-limit test, isolation, a virtual display; the procedure tests and the bench skipped for 2026.12.10.3) and step
 13 (TESTING.md U0-U11 and T9.74, T9.76, T9.77 at the Raman) remain. labt was changed from here once, at Nicola's

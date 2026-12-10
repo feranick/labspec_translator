@@ -183,3 +183,14 @@ def test_a_users_request_keeps_labts_policy(tmp_path, monkeypatch):
     api.cancel(r["request"])
     # wait for its end: its runner thread would otherwise write its usage line into the next test's facility folder
     assert api.status(r["request"], wait_s=60)["state"] in ("done", "cancelled")
+
+
+def test_the_tests_never_see_this_computers_facility(monkeypatch):
+    """Step 12, item 3: a developer's own %ProgramData%\\ls6t (or LS6T_ACCESS) never leaks into a test: no facility
+    folder unless a test makes one, single mode, no forced access."""
+    import os
+    from labspec_translator import config
+    assert os.environ.get("LS6T_FACILITY") == "" and "LS6T_ACCESS" not in os.environ
+    assert config.facility_dir() is None and not config.facility_active()
+    from labspec_translator import facility as FA
+    assert FA.access()["mode"] == "single" and not FA.FAC.forced_user()

@@ -25,11 +25,12 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: The session tests
+      - name: The session tests (the window on a virtual display)
         run: |
+          sudo apt-get install -y -q xvfb
           python installer/labt.py install
           pip install -e ".[test,mcp]"
-          python -m pytest -q tests/test_session.py tests/test_client_tools.py tests/test_lifecycle.py tests/test_labt.py
+          xvfb-run -a python -m pytest -q -rs tests/test_session.py tests/test_client_tools.py tests/test_lifecycle.py tests/test_labt.py tests/test_limits.py
 
   windows:
     runs-on: windows-latest

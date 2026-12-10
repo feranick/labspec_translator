@@ -432,6 +432,51 @@ def test_the_session_ends_when_the_installer_asks(fac, tmp_path):
     assert rows and rows[-1]["outcome"] == LC.SESSION_END, rows
 
 
+def test_the_session_window_on_a_display(fac, tmp_path):
+    """Step 12, item 4: `ls6t session` (labt's window with ls6t's part) on a real display: CI runs it under xvfb-run
+    (a Python with Tk). The window opens and the session runs (its record, the line's port); the admin page's End
+    session ends it, with its usage line. Skipped without a display or Tk (this sandbox)."""
+    _need_mcp()
+    import importlib.util
+    import subprocess
+    import sys
+    if not os.environ.get("DISPLAY") or importlib.util.find_spec("tkinter") is None:
+        pytest.skip("no display or no Tk: CI runs this under xvfb-run")
+    from lab_translator.sessions import Files
+    root = Path(__file__).resolve().parents[1]
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([str(root)] + [p for p in sys.path if p])
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        port = so.getsockname()[1]
+    p = subprocess.Popen([sys.executable, "-m", "labspec_translator.cli", "session", "--port", str(port),
+                          "--network-host", "127.0.0.1"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, env=env, cwd=str(root))
+    try:
+        cur = None
+        for _ in range(150):
+            cur = FA.session()
+            if cur and cur.get("pid") == p.pid:
+                break
+            assert p.poll() is None, p.stderr.read()
+            time.sleep(0.2)
+        assert cur and cur["pid"] == p.pid and cur["port"] == port and cur["user"] == ME, cur
+        assert Files(FA.FAC).request_end("the test (End this session)")["ok"]
+        for _ in range(100):
+            rows = [r for r in FA.read_usage() if r.get("type") == "session"]
+            if rows:
+                break
+            time.sleep(0.2)
+        assert rows and rows[-1]["outcome"].startswith("ended by the admin the test"), rows
+        assert FA.session() is None
+    finally:
+        p.terminate()
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
 def test_console_session(fac, tmp_path):
     """`ls6t session --no-window`: labt's console session with ls6t's tools; stdin closed ends it (its usage line)."""
     _need_mcp()
