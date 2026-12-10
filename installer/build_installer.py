@@ -3,7 +3,7 @@
   python installer/build_installer.py                 # everything (needs network and NSIS)
   python installer/build_installer.py --no-nsis       # stage the files only (build/installer/stage)
 
-Runs on Windows, macOS or Linux with Python 3.10+ and pip. It:
+Runs on Windows, macOS or Linux with Python 3.14+ and pip. It:
   1. takes python.org's embeddable Python for 64-bit Windows (downloaded once to build/installer/cache, or
      --python-zip FILE) and turns on its site-packages ('import site' in its ._pth file);
   2. builds the labspec-translator wheel and installs it, with its extras mcp, render and windows and every

@@ -10,7 +10,7 @@
 ; It installs one file for this Windows account only (no administrator rights): labt-client.exe (any instrument) or
 ; labt-client-<tool>.exe (one instrument), each in its own folder with its own uninstaller, so instruments' setups
 ; never replace or remove each other's. Then it adds the entry (labt, or <tool>) to every chat app it finds (ChatGPT
-; desktop / Codex, Gemini CLI, Cursor, Claude Code, Copilot, Windsurf, LM Studio, LM Studio Bionic). Claude desktop:
+; desktop / Codex, Gemini CLI, Cursor, Claude Code, LM Studio, LM Studio Bionic). Claude desktop:
 ; the .mcpb of the same release. Not an instrument PC's installer: this one never touches an instrument.
 
 Unicode true
@@ -70,7 +70,7 @@ VIAddVersionKey "LegalCopyright" "MIT license"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "This connects your chat apps ${FORWHAT}: you then use it from your own chat, after starting a session at its PC.$\r$\n$\r$\nIt installs one program for your Windows account (no administrator rights, nothing else needed) and adds the entry '${ENTRY}' to the chat apps it finds: ChatGPT desktop / Codex, Gemini CLI, Cursor, Claude Code, Copilot, Windsurf, LM Studio, LM Studio Bionic. For the Claude desktop app, install ${APPNAME}.mcpb instead.$\r$\n$\r$\nQuit those chat apps now: they read their settings when they start."
+!define MUI_WELCOMEPAGE_TEXT "This connects your chat apps ${FORWHAT}: you then use it from your own chat, after starting a session at its PC.$\r$\n$\r$\nIt installs one program for your Windows account (no administrator rights, nothing else needed) and adds the entry '${ENTRY}' to the chat apps it finds: ChatGPT desktop / Codex, Gemini CLI, Cursor, Claude Code, LM Studio, LM Studio Bionic. For the Claude desktop app, install ${APPNAME}.mcpb instead.$\r$\n$\r$\nQuit those chat apps now: they read their settings when they start."
 !define MUI_FINISHPAGE_TITLE "${APPNAME} is installed"
 !define MUI_FINISHPAGE_TEXT "Open your chat app again and start a new chat.$\r$\n$\r$\nThen, at the instrument's PC, start its session and type the line its window shows in the chat, or scan its QR code.$\r$\n$\r$\nTo add it to an app installed later: run this installer again."
 
