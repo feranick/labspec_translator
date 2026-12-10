@@ -126,7 +126,9 @@ The 637.75 nm laser is multimode for now: steps 1 and 2 wait until it is stable 
 
 Step 0 (2026-12-09): the inventory. labt itself is never changed from here: what it lacks goes to labt's chat.
 
-**Pin:** labt 2026.12.09.20 (with labt's answers to ls6t's five items; the white paper version 6).
+**Pin:** labt 2026.12.09.21 (with labt's answers to ls6t's six items: .21 adds `panel_link` without a facility folder and
+`request_usage` with epoch `created` and `kinds=`). labt .22 (phnt's tool list; `MCPTools.list` cleans descriptions
+with `inspect.cleandoc`) changes nothing for ls6t: its session list is already whitespace-joined; pin it with step 6.
 
 **Calls into the facility layer from the rest of ls6t** (`grep facility.|sessions.|netpanel.|http_util|...`):
 
@@ -198,3 +200,18 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
   LabSpec scripts in the folder itself (install_home), the certificate in tls\. Not for the instrument PC until step 9.
   Still ls6t's own until their steps: sessions.py (4), sessionui.py (5), netpanel.py / http_util.py (6), adminpanel.py
   (7), the client (10); `facility.SESSION` and `facility.session()` serve sessions.py until step 4.
+- Steps 4-5 (2026.12.09.6): `ls6t session` is labt's Session and window (`facility_session.py`: `_session`, `main`,
+  `console`, and `Panel`, ls6t's rows Laser / Set-up / Bridge, the question with No / Yes when it was asked in an
+  answer-file window, STOP, all from the operator panel's state). sessions.py and sessionui.py deleted. api.start:
+  labt's `check_request` (no unsupervised runs: a request must end within the session), `req["session"]` = {id,
+  started_at, user, pid}, `note_request`; `instrument` other than status refused for a user or in a session;
+  mcp_server waits capped at TOOL_WAIT_S in a session; get_image the image plus a line of text; panel_access labt's
+  `panel_link`. runner_core and the admin page read labt's `live\session.json` and write `session_end.json`.
+  `labt_instrument._LazyTools.list()` gives the session's chat the waits as capped (40 s) and SESSION_NOTES ("in a
+  facility session only action 'status'", "this account's requests only"): the old session's own descriptions said
+  so. client_tools.json regenerated from it, and sent to labt's chat as client_tools/ls6t.json (feedback item 7).
+  Installer fix: winsetup.facility_acls read the old step key 'rc' (labt's steps are {cmd, exit|error}): a KeyError on
+  Windows, the setup step failed, the installer exited 2 (CI of .09.5). CI: the dummy session is labt's, its record
+  `live\session.json`; the second account may write `live\` but not the folder's root nor the LabSpec scripts.
+  For Nicola (paper 5.7): the bridge's own LabSpec cancel window stays beside labt's session window (the operator at
+  LabSpec stops there); both STOP the same way (panel.act). Not for the instrument PC until step 9.

@@ -28,12 +28,10 @@ from lab_translator import tls as _tls
 from lab_translator.facility import ASK, VERSION, current_user, norm, safe_name  # noqa: F401  (re-exported)
 
 from . import config
-from .io_util import read_json
 from .labt_instrument import FAC, INSTRUMENT, with_instructions  # noqa: F401  (re-exported)
 
 NOT_ADMIN = ASK                     # "ask the instrument's admin"
 POLICY_VERSION = VERSION
-SESSION = None                      # the facility session this process serves (ls6t's own sessions.py, until step 4)
 
 # ls6t's names for the policy's limits and settings (the admin page until step 7 uses them); the Limit list is the source
 LIMITS = {x.key: (f"limits.{x.profile_key}", x.factor) for x in INSTRUMENT.limits}
@@ -197,5 +195,21 @@ def init(copy_from: Path | None = None) -> dict:
 
 
 def session() -> dict | None:
-    """The current session's record (ls6t's own sessions.py writes it until step 4), or None."""
-    return read_json((config.facility_dir() or config.home()) / "session.json")
+    """The session running on this PC (labt's live\\session.json, its process alive), or None; one left by a log-off
+    is cleared, with its usage line."""
+    if not config.facility_active():
+        return None
+    from lab_translator.sessions import Files
+    return Files(FAC).current()
+
+
+def session_ended(started_at=None, sid: str | None = None) -> dict | None:
+    """How a session ended ({how, ended_at}); None while it runs; {} when no longer recorded."""
+    from lab_translator.sessions import Files
+    return Files(FAC).ended_info(started_at, sid)
+
+
+def active_session():
+    """labt's Session this process serves (`ls6t session`), or None."""
+    from lab_translator import sessions
+    return sessions.active()

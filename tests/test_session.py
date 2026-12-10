@@ -1,22 +1,27 @@
-"""User mode, step 2: the facility session (sessions.py) over real HTTPS: /mcp (JSON-RPC, Streamable HTTP with JSON
-responses), pairing (valid, reused, expired, 5 wrong tries), no token, a stale token (401), another account's
-requests out of reach, one session at a time, the admin's end, the longest session held by a running request,
-a request past the session's end refused without unsupervised runs, a running request outliving the session."""
-import http.client
+"""The facility session through labt (ADOPTING_LABT steps 4-5, 2026.12.09.6): labt's Session serves ls6t's own MCP
+tools over real HTTPS with this account's limits; ls6t's parts: a request names its session and is checked against
+its end, another account's requests and the facility folder out of reach, the instrument status only, waits capped,
+the admin's end, a request that outlived its session, ls6t's part of the session window (facility_session.Panel), the
+console session. labt's own tests cover pairing, codes, tokens and the HTTP checks."""
 import json
 import os
+import socket
 import ssl
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
 
 from helpers import SETUP
-from labspec_translator import adminpanel as AP, api, config, facility as FA, profile as P, runner
-from labspec_translator import sessions as SS
+from labspec_translator import adminpanel as AP, api, config, facility as FA, facility_session as FS
+from labspec_translator import mcp_server as M, profile as P, runner
 from labspec_translator import sim as S
+from labspec_translator.labt_instrument import INSTRUMENT
 
 pytest.importorskip("cryptography")
+sessions = pytest.importorskip("lab_translator.sessions")
 ME = FA.current_user()
 
 
@@ -31,40 +36,43 @@ def fac(tmp_path, monkeypatch):
     pol = json.loads(FA.policy_path().read_text())
     pol["admins"] = []
     pol["users"] = {ME: {"allowed": True, "kinds": ["spectrum", "calibration", "series"], "unsupervised": False,
-                         "session_hours_max": 4}}
+                         "session_hours_max": 4, "limits": {"acq_s_max": 10}}}
     assert FA.save_policy(pol, "test")["ok"]
     monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: False)
     assert FA.access()["mode"] == "user"
     S.ensure(config.active_bridge_dir())
+    monkeypatch.setattr(sessions, "END_ANSWER_S", 0.1)
+    monkeypatch.setattr(INSTRUMENT, "port", 0)
     yield tmp_path / "facility"
-    if FA.SESSION is not None:
-        FA.SESSION.close()
+    s = sessions.active()
+    if s is not None:
+        s.end("test over")
+        s.close(wait=False)
 
 
 @pytest.fixture
 def sess(fac):
-    s = SS.Session(port=0, link_host="127.0.0.1")
+    s = FS._session(None, "127.0.0.1")
+    s.serve_in_background()
     yield s
-    s.close()
+    if not s.ended:
+        s.end("test over")
+    s.close(wait=False)
 
 
-def _rpc(s, method, params=None, token=None, host=None, ctype="application/json", origin=None, mid=1):
-    ctx = ssl.create_default_context(cafile=s.server.tls["cert"])
-    c = http.client.HTTPSConnection("127.0.0.1", s.port, context=ctx, timeout=60)
-    h = {"Host": host or f"127.0.0.1:{s.port}", "Content-Type": ctype, "Accept": "application/json, text/event-stream"}
-    if token:
-        h["Authorization"] = f"Bearer {token}"
-    if origin:
-        h["Origin"] = origin
-    msg = {"jsonrpc": "2.0", "method": method, "params": params or {}}
-    if mid is not None:
-        msg["id"] = mid
-    c.request("POST", "/mcp", body=json.dumps(msg).encode(), headers=h)
-    r = c.getresponse()
-    raw = r.read()
-    c.close()
-    return r.status, (json.loads(raw) if raw and r.getheader("Content-Type", "").startswith("application/json")
-                      else raw)
+def _rpc(s, method, params=None, token=None, mid=1):
+    req = urllib.request.Request(f"https://127.0.0.1:{s.port}/mcp", method="POST",
+                                 data=json.dumps({"jsonrpc": "2.0", "id": mid, "method": method,
+                                                  "params": params or {}}).encode(),
+                                 headers={"Content-Type": "application/json", "Host": f"127.0.0.1:{s.port}",
+                                          **({"Authorization": f"Bearer {token}"} if token else {})})
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+    try:
+        with urllib.request.urlopen(req, context=ctx, timeout=60) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}")
 
 
 def _call(s, name, args=None, token=None):
@@ -73,7 +81,15 @@ def _call(s, name, args=None, token=None):
         return st, msg
     res = msg["result"]
     item = res["content"][0]
-    return st, (json.loads(item["text"]) if item["type"] == "text" else item) | {"_isError": res["isError"]}
+    if item["type"] != "text":
+        return st, {"_content": res["content"], "_isError": res.get("isError", False)}
+    try:
+        body = json.loads(item["text"])
+    except ValueError:
+        body = {"error": item["text"]}
+    if not isinstance(body, dict):
+        body = {"value": body}
+    return st, body | {"_isError": res.get("isError", False)}
 
 
 def _pair(s):
@@ -83,66 +99,38 @@ def _pair(s):
     return r["token"]
 
 
-def test_line_initialize_and_tools(sess):
-    line = sess.line()
-    host, code, fp = line.split()
-    assert host == f"127.0.0.1:{sess.port}" and len(code) == 9 and code[4] == "-"
-    assert fp.replace("-", "") == sess.fingerprint.replace(":", "")[:16] and len(fp) == 19
-    st, msg = _rpc(sess, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                        "clientInfo": {"name": "t", "version": "0"}})
-    assert st == 200 and msg["result"]["serverInfo"]["name"] == "ls6t-session"
-    assert "Never guess" in msg["result"]["instructions"]
-    assert _rpc(sess, "notifications/initialized", mid=None)[0] == 202
-    st, msg = _rpc(sess, "tools/list")
-    names = {t["name"] for t in msg["result"]["tools"]}
-    assert {"pair", "study_format", "run_studies", "study_status", "confirm", "panel_access", "get_image"} <= names
-    assert not names & {"snapshot", "hardware_test", "run_benchmarks", "get_inputs"}
-    rs = [t for t in msg["result"]["tools"] if t["name"] == "run_studies"][0]["inputSchema"]
-    assert rs["required"] == ["studies"] and rs["properties"]["wait_s"]["type"] == "number"
-    # refusals at the HTTP level: another Host, not JSON (a form on another site), another Origin, GET
-    assert _rpc(sess, "ping", host=f"evil.example:{sess.port}")[0] == 403
-    assert _rpc(sess, "ping", ctype="text/plain")[0] == 415
-    assert _rpc(sess, "ping", origin="https://evil.example")[0] == 403
-    ctx = ssl.create_default_context(cafile=sess.server.tls["cert"])
-    c = http.client.HTTPSConnection("127.0.0.1", sess.port, context=ctx, timeout=10)
-    c.request("GET", "/mcp", headers={"Host": f"127.0.0.1:{sess.port}"})
-    assert c.getresponse().status == 405
-    c.close()
-
-
-def test_pairing(sess):
-    # before pairing: study_format answers, everything else says to pair first
+def test_a_session_serves_ls6ts_tools_with_the_users_limits(sess):
+    """The step 4 check (as dsxt's): ls6t's tools through labt's /mcp; this account's cap refuses; a request within
+    it runs, counts in the session and names it."""
+    st, msg = _rpc(sess, "initialize", {"protocolVersion": "2025-06-18"})
+    init = msg["result"]
+    assert init["serverInfo"]["name"] == "ls6t-session" and "labspec-translator" in init["instructions"]
+    tools = _rpc(sess, "tools/list")[1]["result"]["tools"]
+    names = [t["name"] for t in tools]
+    assert names[0] == "pair" and set(M.USER_TOOLS) <= set(names), names
+    assert not set(names) & {"snapshot", "hardware_test", "run_benchmarks", "get_inputs"}
+    by = {t["name"]: t for t in tools}
+    assert by["run_studies"]["inputSchema"]["required"] == ["studies"]
+    assert f"(<= {sessions.TOOL_WAIT_S:g}) s" in by["run_studies"]["description"]
+    assert "only action 'status'" in by["instrument"]["description"]
+    # before pairing: study_format answers (this account's kinds and limits), the rest says pair first
     st, r = _call(sess, "study_format")
     assert st == 200 and r["status"]["facility"]["mode"] == "user"
-    st, r = _call(sess, "jobs")
-    assert r["_isError"] and r["error"].startswith("pair first")
-    # 5 wrong tries, then the right code is refused too
-    good = sess.code
-    bad = ("A" if good[0] != "A" else "B") + good[1:]
-    for _ in range(SS.MAX_WRONG):
-        assert not _call(sess, "pair", {"code": bad})[1]["ok"]
-    r = _call(sess, "pair", {"code": good})[1]
-    assert not r["ok"] and "too many wrong codes" in r["error"]
-    # expired
-    sess.new_code()
-    sess._code["expires"] = time.time() - 1
-    assert "expired" in _call(sess, "pair", {"code": sess.code})[1]["error"]
-    # valid (dashes and case do not matter), then used
-    sess.new_code()
-    typed = (sess.code[:4] + "-" + sess.code[4:]).lower()
-    r = _call(sess, "pair", {"code": typed})[1]
-    assert r["ok"] and r["user"] == ME and r["token"] and r["mode"] == "user"
-    tok = r["token"]
-    assert "used already" in _call(sess, "pair", {"code": typed})[1]["error"]
-    assert tok not in SS.session_path().read_text() and SS.current()["paired"]
-    st, r = _call(sess, "jobs", token=tok)
-    assert st == 200 and not r["_isError"] and "requests" in json.dumps(r) or "jobs" in json.dumps(r)
-    # a new pairing replaces the previous chat's token: the old one gets 401
-    tok2 = _pair(sess)
-    st, msg = _call(sess, "jobs", token=tok)
-    assert st == 401 and "pair again" in msg["error"]["message"]
-    assert _call(sess, "jobs", token=tok2)[0] == 200
-    assert _call(sess, "jobs", token="forged")[0] == 401
+    assert _call(sess, "jobs")[1]["error"].startswith("pair first")
+    tok = _pair(sess)
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP), "acquire": {"center_cm1": 520.7}}
+    r = _call(sess, "run_studies", {"studies": {"s": {**sp, "acquire": {**sp["acquire"], "exposure_s": 30}}},
+                                    "wait_s": 0}, token=tok)[1]
+    assert r["ok"] is False and "exposure" in json.dumps(r), r
+    assert sess.requests == 0
+    r = _call(sess, "run_studies", {"studies": {"s": {**sp, "acquire": {**sp["acquire"], "exposure_s": 0.2}}},
+                                    "wait_s": 0}, token=tok)[1]
+    assert r.get("request"), r
+    assert sess.requests == 1 and sess.request == Path(r["request"]).name
+    req = json.loads((Path(r["request"]) / "request.json").read_text())
+    assert req["session"]["id"] == sess.id and req["session"]["user"] == ME
+    done = api.status(r["request"], wait_s=120)
+    assert done["state"] == "done", done.get("state")
 
 
 def test_only_the_accounts_own_requests(sess, tmp_path):
@@ -151,42 +139,98 @@ def test_only_the_accounts_own_requests(sess, tmp_path):
     other.mkdir(parents=True)
     (other / "request.json").write_text("{}")
     (other / "data.txt").write_text("secret")
-    st, r = _call(sess, "study_status", {"request": str(other)}, token=tok)
-    assert r["_isError"] and "not a request under" in r["error"]
-    assert _call(sess, "get_file", {"path": str(other / "data.txt")}, token=tok)[1]["_isError"]
+    r = _call(sess, "study_status", {"request": str(other)}, token=tok)[1]
+    assert "not a request under" in json.dumps(r), r
+    assert "secret" not in json.dumps(_call(sess, "get_file", {"path": str(other / "data.txt")}, token=tok)[1])
     # the shared folder (policy, usage of every account) is not reachable either
-    assert _call(sess, "get_file", {"path": str(FA.policy_path())}, token=tok)[1]["_isError"]
-    assert _call(sess, "instrument", {"action": "set"}, token=tok)[1]["_isError"]
+    r = _call(sess, "get_file", {"path": str(FA.policy_path())}, token=tok)[1]
+    assert "users" not in r and (r.get("_isError") or r.get("ok") is False or r.get("error")), r
 
 
-def test_one_session_at_a_time_and_who_has_it(fac):
-    write = {"user": "LAB\\other", "pid": os.getppid(), "started": time.time(), "started_at": "2026-12-01T10:00:00",
-             "expires_at": "2026-12-01T14:00:00", "contact": "other@lab.example"}
-    SS.session_path().write_text(json.dumps(write))
-    with pytest.raises(SS.Refused) as e:
-        SS.Session(port=0, serve=False)
-    assert "LAB\\other has the Raman" in str(e.value) and "14:00" in str(e.value) and "other@lab" in str(e.value)
-    # a stale entry (its process gone) is cleared, with a usage line
-    write["pid"] = 2 ** 22 + 12345
-    SS.session_path().write_text(json.dumps(write))
-    s = SS.Session(port=0, serve=False)
-    assert s.user == ME and SS.current()["user"] == ME
-    assert any(r.get("type") == "session" and "without closing" in r["outcome"] for r in FA.read_usage())
-    s.end()
-    # another account's request holds the instrument
+def test_the_instrument_is_status_only_in_a_session(sess):
+    tok = _pair(sess)
+    r = _call(sess, "instrument", {"action": "set", "laser_nm": 532}, token=tok)[1]
+    assert "not available to a facility user or in a facility session" in json.dumps(r), r
+    r = _call(sess, "instrument", {"action": "status"}, token=tok)[1]
+    assert "not available" not in json.dumps(r)
+
+
+def test_waits_are_capped_in_a_session(sess):
+    assert M._in_session() and M._wait(90) == sessions.TOOL_WAIT_S
+    assert M._flat_wait() == {"wait_total_s": sessions.TOOL_WAIT_S}
+    sess.end("ended at the Raman")
+    assert not M._in_session() and M._wait(90) == 50.0 and M._flat_wait() == {}
+
+
+def test_panel_access_in_a_session_is_labts(sess, monkeypatch):
+    seen = []
+    monkeypatch.setattr(sessions, "panel_link", lambda fac: seen.append(fac) or {"ok": True, "link": "x"})
+    assert M.panel_access() == {"ok": True, "link": "x"} and seen == [FA.FAC]
+
+
+def test_get_image_is_the_image_and_a_line_of_text(sess, tmp_path):
+    from PIL import Image as PImage
+    f = config.out_dir() / "run_29991231_235959_img"
+    f.mkdir(parents=True)
+    (f / "request.json").write_text("{}")
+    PImage.new("RGB", (8, 8), (200, 10, 10)).save(f / "a.png")
+    tok = _pair(sess)
+    st, r = _call(sess, "get_image", {"path": str(f / "a.png")}, token=tok)
+    assert st == 200 and not r["_isError"], r
+    kinds = [c["type"] for c in r["_content"]]
+    assert kinds[0] == "image" and "text" in kinds, kinds
+    assert json.loads([c for c in r["_content"] if c["type"] == "text"][0]["text"])["path"].endswith("a.png")
+
+
+def test_runs_within_the_session_and_outliving_it(sess):
+    tok = _pair(sess)
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+          "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}
+    series = {"kind": "series", "sample": {"name": "Si"}, "setup": dict(SETUP),
+              "acquire": {"center_cm1": 520.7, "exposure_s": 10, "accumulations": 10},
+              "series": {"count": 10, "interval_s": 0}}
+    # without unsupervised runs: a request past the session's end is refused
+    sess.expires = time.time() + 60
+    r = _call(sess, "run_studies", {"studies": {"long": series}, "wait_s": 0}, token=tok)[1]
+    assert r["ok"] is False and "facility session" in json.dumps(r) and "unsupervised" in json.dumps(r), r
+    # a short one runs, and its runner outlives the session (ended at once)
+    sess.expires = time.time() + 3600
+    r = _call(sess, "run_studies", {"studies": {"s": sp}, "wait_s": 0}, token=tok)[1]
+    assert r.get("request"), r
+    sess.end("ended at the Raman")
+    assert _call(sess, "study_status", {"request": r["request"]}, token=tok)[0] == 401
+    done = api.status(r["request"], wait_s=120)
+    assert done["state"] == "done" and done["studies"]["s"]["reliable"], done.get("studies")
+    rows = FA.read_usage()
+    assert any(x.get("type") == "request" and x["request"] == Path(r["request"]).name for x in rows)
+    assert any(x.get("type") == "session" and x["requests"] == 1 for x in rows)
+
+
+def test_another_accounts_request_holds_the_raman(fac):
     runner.write_json(runner.lock_path(), {"request": "x", "pid": os.getpid(), "time": time.time(),
                                            "user": "LAB\\other"})
-    with pytest.raises(SS.Refused) as e:
-        SS.Session(port=0, serve=False)
-    assert "LAB\\other's request is running" in str(e.value)
+    try:
+        with pytest.raises(sessions.Refused) as e:
+            FS._session(None, "127.0.0.1")
+        assert "LAB\\other's request is running on the Raman" in str(e.value)
+    finally:
+        runner.lock_path().unlink()
+
+
+def test_the_longest_session_waits_for_a_running_request(sess):
+    now = time.time()
+    sess.expires = now - 1
+    f = config.out_dir() / "run_29991231_235959_long"
+    f.mkdir(parents=True)
+    (f / "request.json").write_text("{}")
+    (f / "state.json").write_text(json.dumps({"state": "running", "pid": os.getpid()}))
+    (f / "runner.json").write_text(json.dumps({"time": now, "pid": os.getpid()}))          # its runner's heartbeat
+    runner.write_json(runner.lock_path(), {"request": str(f), "pid": os.getpid(), "time": now, "user": ME})
+    assert sess.tick(now) is None and sess.own_running()                # held open by this account's request
     runner.lock_path().unlink()
-    # not allowed
-    pol = json.loads(FA.policy_path().read_text())
-    pol["users"][ME]["allowed"] = False
-    FA.policy_path().write_text(json.dumps(pol))
-    with pytest.raises(SS.Refused) as e:
-        SS.Session(port=0, serve=False)
-    assert "not allowed" in str(e.value)
+    (f / "state.json").write_text(json.dumps({"state": "done"}))
+    assert sess.tick(now + 1) is None and sess.grace_until == pytest.approx(now + 1 + sessions.GRACE_S)
+    assert sess.tick(now + sessions.GRACE_S + 5) == "the longest session for this account ended"
 
 
 def test_admin_ends_the_session(sess, monkeypatch):
@@ -202,84 +246,9 @@ def test_admin_ends_the_session(sess, monkeypatch):
         time.sleep(0.1)
     assert sess.ended.startswith("ended by the admin")
     assert _call(sess, "jobs", token=tok)[0] == 401
-    assert SS.current() is None
+    assert FA.session() is None
     rows = [r for r in FA.read_usage() if r.get("type") == "session"]
-    assert rows and rows[0]["outcome"].startswith("ended by the admin")
-
-
-def test_the_longest_session_waits_for_a_running_request(sess):
-    now = time.time()
-    sess.expires = now - 1
-    # this account's request runs: the session stays
-    f = config.out_dir() / "run_29991231_235959_long"
-    f.mkdir(parents=True)
-    (f / "request.json").write_text("{}")
-    (f / "state.json").write_text(json.dumps({"state": "running", "pid": os.getpid()}))
-    runner.write_json(runner.lock_path(), {"request": str(f), "pid": os.getpid(), "time": now, "user": ME})
-    assert sess.tick(now) is None and "running request ends" in sess.info()["until"]
-    # it ends: a grace period to fetch the results, then the session ends
-    runner.lock_path().unlink()
-    (f / "state.json").write_text(json.dumps({"state": "done"}))
-    assert sess.tick(now + 1) is None and sess.grace_until == pytest.approx(now + 1 + SS.GRACE_S)
-    assert sess.tick(now + 10) is None
-    assert sess.tick(now + SS.GRACE_S + 5) == "the longest session for this account ended"
-
-
-def test_runs_within_the_session_and_outliving_it(sess):
-    tok = _pair(sess)
-    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
-          "acquire": {"center_cm1": 520.7, "exposure_s": 0.2}}
-    series = {"kind": "series", "sample": {"name": "Si"}, "setup": dict(SETUP),
-              "acquire": {"center_cm1": 520.7, "exposure_s": 30, "accumulations": 10},
-              "series": {"count": 10, "interval_s": 0}}
-    # without unsupervised runs: a request past the session's end is refused
-    sess.expires = time.time() + 60
-    st, r = _call(sess, "run_studies", {"studies": {"long": series}, "wait_s": 0}, token=tok)
-    assert r["ok"] is False and "facility session" in json.dumps(r) and "unsupervised" in json.dumps(r), r
-    # a short one runs, and its runner outlives the session (ended at once)
-    sess.expires = time.time() + 3600
-    st, r = _call(sess, "run_studies", {"studies": {"s": sp}, "wait_s": 0}, token=tok)
-    assert st == 200 and r.get("request"), r
-    sess.end("ended at the Raman")
-    assert _call(sess, "study_status", {"request": r["request"]}, token=tok)[0] == 401
-    done = api.status(r["request"], wait_s=120)
-    assert done["state"] == "done" and done["studies"]["s"]["reliable"], done.get("studies")
-    rows = FA.read_usage()
-    assert any(x.get("type") == "request" and x["request"] == Path(r["request"]).name for x in rows)
-    assert any(x.get("type") == "session" and x["requests"] == 1 for x in rows)
-
-
-def test_the_window_logic_with_a_stand_in_tk(sess):
-    """No display here: tkinter replaced by mocks, to run the window's code (layout, refresh, answers, codes)."""
-    from unittest import mock
-    from labspec_translator import sessionui as SU
-    tk, ttk = mock.MagicMock(), mock.MagicMock()
-    w = SU.SessionWindow(tk, ttk, sess)
-    w.refresh()
-    w.new_code()
-    assert w.line_var.set.call_args[0][0] == sess.line()
-    w.answer("yes")                                           # no question waiting: refused, said in the window
-    w.copy()
-    w.root.clipboard_append.assert_called_with(sess.line())
-    import importlib.util
-    if importlib.util.find_spec("segno") is not None:
-        assert tk.PhotoImage.called                               # the QR code (segno)
-
-
-def test_console_session(fac, tmp_path):
-    """`ls6t session --no-window`: the line in the console; stdin closed ends the session (and its usage line)."""
-    import subprocess
-    import sys
-    root = Path(__file__).resolve().parents[1]
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join([str(root)] + [p for p in sys.path if p])
-    p = subprocess.run([sys.executable, "-m", "labspec_translator.cli", "session", "--no-window", "--port", "0",
-                        "--network-host", "raman-pc.lab.example"], input="", capture_output=True, text=True,
-                       env=env, cwd=str(root), timeout=60)
-    assert p.returncode == 0, p.stdout + p.stderr
-    assert "Type this line in the chat" in p.stdout and "raman-pc.lab.example:" in p.stdout, p.stdout
-    assert "do not log off" in p.stdout and "The session ended" in p.stdout
-    assert SS.current() is None
+    assert rows and rows[-1]["outcome"].startswith("ended by the admin")
 
 
 def test_a_user_sees_no_other_accounts_details(sess):
@@ -288,103 +257,92 @@ def test_a_user_sees_no_other_accounts_details(sess):
     tok = _pair(sess)
     runner.write_json(runner.lock_path(), {"request": r"C:\Users\other\ls6t_runs\run_x", "pid": os.getpid(),
                                            "time": time.time(), "user": "LAB\\other"})
-    api.log_rejected("run_studies", {"x": 1}, ["mine"])
-    rows = Path(config.home() / "rejected_log.jsonl")
-    with open(rows, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"tool": "run_studies", "errors": ["theirs"], "user": "LAB\\other"}) + "\n")
-    j = _call(sess, "jobs", token=tok)[1]
-    assert j["instrument_busy"] == "another account's request (LAB\\other)" and "instrument_actions" not in j
-    assert [r["errors"] for r in j["rejected_calls"]] == [["mine"]]
-    st = _call(sess, "study_format", token=tok)[1]["status"]
-    assert "other\\ls6t_runs" not in json.dumps(st) and "LAB\\\\other" in json.dumps(st)
-    runner.lock_path().unlink()
+    try:
+        api.log_rejected("run_studies", {"x": 1}, ["mine"])
+        rows = Path(config.home() / "rejected_log.jsonl")
+        with open(rows, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"tool": "run_studies", "errors": ["theirs"], "user": "LAB\\other"}) + "\n")
+        j = _call(sess, "jobs", token=tok)[1]
+        assert j["instrument_busy"] == "another account's request (LAB\\other)" and "instrument_actions" not in j
+        assert ["theirs"] not in [r["errors"] for r in j["rejected_calls"]] and ["mine"] in \
+            [r["errors"] for r in j["rejected_calls"]]
+        st = _call(sess, "study_format", token=tok)[1]["status"]
+        assert "other\\ls6t_runs" not in json.dumps(st) and "LAB\\\\other" in json.dumps(st)
+    finally:
+        runner.lock_path().unlink()
 
 
-def test_the_python_client(sess, tmp_path, monkeypatch):
-    """`ls6t client` (stdio, as the chat app runs it): only pair before pairing; a wrong fingerprint sends no code;
-    pairing, the PC's tools listed and forwarded; the token kept across a restart; a 401 drops it; an unreachable PC
-    is one plain message."""
-    from labspec_translator import client as CL
-    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
-    host, code, fp = sess.line().split()
-    cl = CL.Client()
-    names = [t["name"] for t in cl.tools()]                        # the PC's tools are listed before pairing too
-    assert names[:2] == ["pair", "check_connection"] and "study_format" in names, names
-    r = json.loads(cl.call("jobs", {})["content"][0]["text"])
-    assert r["error"].startswith("pair first")
-    wrong = ("0" if fp[0] != "0" else "1") + fp[1:]
-    r = cl.pair(host, code, wrong)
-    assert not r["ok"] and "NOT sent" in r["error"] and sess.code_left_s() > 0       # the code still unused
-    r = cl.pair(host, code.lower(), fp)
-    assert r["ok"] and r["user"] == ME, r
-    names = [t["name"] for t in cl.tools()]
-    assert names[0] == "pair" and "run_studies" in names and names.count("pair") == 1
-    assert (tmp_path / "client" / "tools.json").exists()            # kept for the next start
-    res = cl.call("jobs", {})
-    assert not res["isError"] and "requests" in json.loads(res["content"][0]["text"])
-    cl2 = CL.Client()                                              # an app restart: the token is kept
-    assert cl2.paired() and not cl2.call("jobs", {})["isError"]
-    assert (tmp_path / "client" / "pins.json").exists()
+def test_a_request_that_outlived_its_session_says_so(sess):
+    """T9.53, 2 Dec: the runner keeps the session it started in; at its end, when that session is gone, the request's
+    state and each study's result say when it ended and how (from labt's session record)."""
+    from labspec_translator import runner_core as RC
+    se0 = RC._session_now()
+    assert se0 and se0["id"] == sess.id and se0["pid"] == os.getpid() and se0["started_at"], se0
+    assert RC._session_outlived(se0) is None                     # still open
     sess.end("ended at the Raman")
-    res = cl2.call("jobs", {})
-    assert res["isError"] and "pair again" in res["content"][0]["text"] and not cl2.paired()
-    bad = CL.Client()
-    r = bad.pair("127.0.0.1:1", code, fp)
-    assert not r["ok"] and r["error"].startswith("cannot reach the Raman PC at 127.0.0.1:1: on campus or VPN?")
+    o = RC._session_outlived(se0)
+    assert o and o["how"] == "ended at the Raman" and o["ended"], o
+    assert o["note"].startswith("the session this request started in ended at ") and "ran on to its end" in o["note"]
 
 
-def test_the_client_over_stdio(sess, tmp_path):
+class _Source:
+    def __init__(self, st):
+        self.st, self.acts = st, []
+
+    def get(self):
+        return self.st
+
+    def act(self, a):
+        self.acts.append(a)
+        return {"ok": True}
+
+
+def test_the_session_windows_ls6t_part():
+    """labt's window shows ls6t's rows, the request with its question (answerable where the question was asked in an
+    answer-file window) and STOP (facility_session.Panel, on the operator panel's state)."""
+    idle = _Source({"instrument": {"laser_nm": 532, "laser_shutter_label": "closed", "grating": "1200",
+                                   "filter": "10%", "objective": "x100"},
+                    "bridge": {"running": False}, "warnings": ["the bridge is not running", "detector warm"]})
+    v = FS.Panel(idle).view()
+    assert [r[0] for r in v["rows"]] == ["Laser", "Set-up", "Bridge"] and v["request"] == {}
+    assert "532 nm" in v["rows"][0][1] and "NOT running" in v["rows"][2][1] and v["warnings"] == ["detector warm"]
+    busy = _Source({"instrument": {}, "bridge": {"running": True},
+                    "request": {"request": "run_x", "state": "running", "study": "s", "active": True},
+                    "question": {"text": "Open the shutter?", "seq": 4, "remote": True, "verb": "confirm"}})
+    p = FS.Panel(busy)
+    v = p.view()
+    assert v["request"]["question"] == "Open the shutter?" and v["request"]["can_answer"] and v["request"]["can_stop"]
+    p.answer("run_x", True)
+    p.stop("run_x")
+    assert busy.acts == [{"op": "answer", "answer": "yes", "seq": 4, "by": "session"}, {"op": "stop", "by": "session"}]
+    busy.st["question"] = {"text": "Bridge notice", "seq": 5, "remote": False, "verb": "notice"}
+    assert not p.view()["request"]["can_answer"]                 # asked in LabSpec's own dialog: answered there
+    p.answer("run_x", False)
+    assert busy.acts[-1]["answer"] == "cancel"
+    p.close()
+
+
+def test_console_session(fac, tmp_path):
+    """`ls6t session --no-window`: labt's console session with ls6t's tools; stdin closed ends it (its usage line)."""
     import subprocess
     import sys
     root = Path(__file__).resolve().parents[1]
-    env = dict(os.environ, LS6T_CLIENT_DIR=str(tmp_path / "c2"))
+    env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join([str(root)] + [p for p in sys.path if p])
-    host, code, fp = sess.line().split()
-    p = subprocess.Popen([sys.executable, "-m", "labspec_translator.cli", "client"], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, text=True, env=env, cwd=str(root))
-
-    def ask(mid, method, params=None):
-        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": mid, "method": method, "params": params or {}}) + "\n")
-        p.stdin.flush()
-        while True:
-            m = json.loads(p.stdout.readline())
-            if m.get("id") == mid:
-                return m
-
-    init = ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t"}})
-    assert init["result"]["serverInfo"]["name"] == "ls6t-client"
-    assert [t["name"] for t in ask(2, "tools/list")["result"]["tools"]][:2] == ["pair", "check_connection"]
-    r = ask(3, "tools/call", {"name": "pair", "arguments": {"address": host, "code": code, "fingerprint": fp}})
-    assert json.loads(r["result"]["content"][0]["text"])["ok"]
-    assert "study_format" in [t["name"] for t in ask(4, "tools/list")["result"]["tools"]]
-    p.stdin.close()
-    p.wait(10)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    p = subprocess.run([sys.executable, "-m", "labspec_translator.cli", "session", "--no-window", "--port", str(port),
+                        "--network-host", "raman-pc.lab.example"], input="", capture_output=True, text=True,
+                       env=env, cwd=str(root), timeout=90)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "Type this line in the chat" in p.stdout and f"raman-pc.lab.example:{port}" in p.stdout, p.stdout
+    assert "session ended" in p.stdout
+    assert FA.session() is None
+    assert any(r.get("type") == "session" for r in FA.read_usage())
 
 
-def test_the_shipped_tool_list_is_the_sessions():
-    """client_tools.json (what the client lists before pairing) is the session's own list: regenerate it with
-    sessions.tool_list() when a tool changes."""
-    from labspec_translator import client as CL
-    shipped = json.loads(CL.SHIPPED_TOOLS.read_text(encoding="utf-8"))
-    assert shipped == [t for t in SS.tool_list() if t["name"] not in ("pair", "check_connection")]
-
-
-def test_check_connection_needs_no_code(sess, tmp_path, monkeypatch):
-    """check_connection (and `python -m labspec_translator.client check ADDRESS`): the PC's fingerprint as the window
-    shows it, and a wrong one refused with nothing sent; the code stays unused (T9.46 without editing a line)."""
-    from labspec_translator import client as CL
-    monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
-    host, code, fp = sess.line().split()
-    cl = CL.Client()
-    r = json.loads(cl.call("check_connection", {"address": host})["content"][0]["text"])
-    assert r["ok"] and r["fingerprint"] == fp and r["wrong_fingerprint_refused"], r
-    assert r["sent_with_the_wrong_fingerprint"] == "nothing" and r["wrong_fingerprint_tried"] != fp
-    assert sess.code_left_s() > 0 and not cl.paired()
-    assert CL.main(["check", host]) == 0
-    r = cl.check("127.0.0.1:1")
-    assert not r["ok"] and "Is 'ls6t session' running there?" in r["error"]
-
-
+# ---- the old ls6t client (until labt-client replaces it: ADOPTING_LABT step 10)
 def test_a_refusal_says_why():
     """The PC's reason, not "unexpected answer (HTTP 401)"; the network panel answering instead of a session is
     named (2026-12-02: the panel held port 8643)."""
@@ -397,9 +355,6 @@ def test_a_refusal_says_why():
 
 
 def test_a_silent_pc_after_pairing_says_pair_again(tmp_path, monkeypatch):
-    """An ended session closes its port and the PC's firewall stays silent: with a token held, the client says the
-    session has probably ended and to pair again, after a short connection timeout (T9.46, 2 Dec: "on campus or
-    VPN?" after a full timeout)."""
     from labspec_translator import client as CL
     monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
     assert CL.CONNECT_S <= 10
@@ -410,36 +365,7 @@ def test_a_silent_pc_after_pairing_says_pair_again(tmp_path, monkeypatch):
     assert cl.paired()                                  # kept: a network blip must not unpair the chat
 
 
-def test_a_session_refuses_a_port_in_use(fac, monkeypatch):
-    """A session does not start on a port something else listens on: it says who has it (T9.46, 2 Dec)."""
-    import socket
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    s.listen(1)
-    try:
-        with pytest.raises(SS.Refused) as ei:
-            SS.Session(s.getsockname()[1])
-    finally:
-        s.close()
-    assert "is in use by another program" in str(ei.value) and "close it first" in str(ei.value)
-
-
-def test_a_request_that_outlived_its_session_says_so(sess):
-    """T9.53, 2 Dec: a series ran on after its session ended and nothing in the result said so. The runner keeps the
-    session it started in; at its end, when that session is gone, the request's state and each study's result say
-    when it ended and how (from the usage log)."""
-    from labspec_translator import runner_core as RC
-    se0 = RC._session_now()
-    assert se0 and se0["pid"] == os.getpid() and se0["started_at"], se0
-    assert RC._session_outlived(se0) is None                     # still open
-    sess.end("ended at the Raman")
-    o = RC._session_outlived(se0)
-    assert o and o["how"] == "ended at the Raman" and o["ended"], o
-    assert o["note"].startswith("the session this request started in ended at ") and "ran on to its end" in o["note"]
-
-
 def test_a_name_that_does_not_resolve_is_the_network(tmp_path, monkeypatch):
-    """T9.53, 2 Dec: [Errno 8] (the PC's name not resolved) led with "the session has probably ended"."""
     from labspec_translator import client as CL
     monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
     cl = CL.Client()
@@ -449,7 +375,6 @@ def test_a_name_that_does_not_resolve_is_the_network(tmp_path, monkeypatch):
 
 
 def test_an_older_cached_tool_list_gains_the_new_tools(tmp_path, monkeypatch):
-    """T9.55, 2 Dec: the paired-before client listed its cached tools without reanalyse until it paired again."""
     from labspec_translator import client as CL
     monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
     (tmp_path / "client").mkdir()
@@ -458,85 +383,28 @@ def test_an_older_cached_tool_list_gains_the_new_tools(tmp_path, monkeypatch):
     assert names[0] == "study_format" and "reanalyse" in names and names.count("study_format") == 1
 
 
-def test_the_admins_end_has_a_file_of_its_own(sess, monkeypatch):
-    """Audit, 3 Dec: `end_requested` written into session.json could be lost when the session rewrote that file
-    between its own read and write. The admin page (and the installer) write session_end.json, which only the session
-    reads and removes; a stale one for another session is ignored and cleared; the older way still works."""
-    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
-    assert AP.act({"op": "end_session", "stop_request": False})["ok"]
-    e = json.loads(SS.end_request_path().read_text())
-    assert e["pid"] == os.getpid() and e["by"] == ME
-    assert "end_requested" not in json.loads(SS.session_path().read_text())
-    sess._write()                                            # the session's own rewrite no longer drops it
-    assert sess.tick() and sess.ended.startswith(f"ended by the admin {ME}") and not SS.end_request_path().exists()
+def test_the_shipped_tool_list_is_the_sessions():
+    """client_tools.json (what the old client lists before pairing) is what labt's session serves (its waits capped,
+    its notes for a facility user)."""
+    from labspec_translator import client as CL
+    shipped = json.loads(CL.SHIPPED_TOOLS.read_text(encoding="utf-8"))
+    served = INSTRUMENT.tools.list()
+    assert shipped == json.loads(json.dumps(served, sort_keys=True))     # regenerate it when a tool changes
 
 
-def test_a_stale_end_request_is_not_for_a_new_session(fac):
-    SS.request_end("LAB\\admin", pid=999999)                  # left by an earlier session's end
-    s = SS.Session(port=0, link_host="127.0.0.1")
-    try:
-        assert not SS.end_request_path().exists() and s.tick() is None
-        SS.request_end("LAB\\admin", pid=999999)              # another session's: ignored
-        assert s.tick() is None
-        # the older way (an admin page or installer of an earlier version): end_requested in session.json
-        cur = json.loads(SS.session_path().read_text())
-        cur["end_requested"] = {"by": "(the ls6t installer, for an update)"}
-        SS.session_path().write_text(json.dumps(cur))
-        assert s.tick() == "ended by the admin (the ls6t installer, for an update)"
-    finally:
-        s.close()
-
-
-def test_malformed_calls_get_an_answer(sess):
-    """Audit, 3 Dec: /mcp is reachable before any token; params or arguments that are not objects got a dropped
-    connection (an AttributeError), not a JSON-RPC error."""
-    ctx = ssl.create_default_context(cafile=sess.server.tls["cert"])
-    for msg in ({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": []},
-                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": "x"},
-                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "pair", "arguments": []}},
-                {"jsonrpc": "2.0", "id": 4, "method": 5}):
-        c = http.client.HTTPSConnection("127.0.0.1", sess.port, context=ctx, timeout=10)
-        c.request("POST", "/mcp", body=json.dumps(msg).encode(),
-                  headers={"Host": f"127.0.0.1:{sess.port}", "Content-Type": "application/json"})
-        r = c.getresponse()
-        body = json.loads(r.read())
-        c.close()
-        assert r.status == 200 and body["error"]["code"] == -32602 and body["id"] == msg["id"], body
-    # a negative length is refused, not read until the connection closes
-    c = http.client.HTTPSConnection("127.0.0.1", sess.port, context=ctx, timeout=10)
-    c.putrequest("POST", "/mcp", skip_host=True)
-    for k, v in (("Host", f"127.0.0.1:{sess.port}"), ("Content-Type", "application/json"), ("Content-Length", "-1")):
-        c.putheader(k, v)
-    c.endheaders()
-    assert c.getresponse().status == 400
-    c.close()
-
-
-def test_a_wrong_code_does_not_hold_the_session(sess):
-    """Audit, 3 Dec: the half-second pause after a wrong code was taken while holding the session's lock: every
-    token check waited. It now waits outside it."""
-    import threading
-    bad = ("A" if sess.code[0] != "A" else "B") + sess.code[1:]
-    th = threading.Thread(target=sess.pair, args=(bad,))
-    th.start()
-    time.sleep(0.05)
-    t0 = time.time()
-    assert sess.token_ok("nope") is False and sess.code_left_s() > 0
-    assert time.time() - t0 < 0.2
-    th.join()
-
-
-def test_the_client_says_a_bad_address_and_pins_by_host_and_port(sess, tmp_path, monkeypatch):
-    """Audit, 3 Dec: an address with a port that is not a number raised a ValueError out of pair and check; the pins
-    were kept under the address as typed (https://pc:8643/ and pc:8643 twice)."""
+def test_the_old_client_pairs_with_labts_session(sess, tmp_path, monkeypatch):
+    """Until step 10 the installed ls6t client still pairs with the session (labt speaks the same /mcp and pair)."""
     from labspec_translator import client as CL
     monkeypatch.setenv("LS6T_CLIENT_DIR", str(tmp_path / "client"))
-    cl = CL.Client()
-    assert "not an address" in cl.pair("raman-pc:abc", "K7QM3XRA", "3AF9C046B2BF E618")["error"]
-    assert "not an address" in cl.check("raman-pc:abc")["error"]
     host, code, fp = sess.line().split()
-    r = cl.pair(f"https://{host}/", code, fp)
-    assert r["ok"], r
-    pins = json.loads((tmp_path / "client" / "pins.json").read_text())
-    assert list(pins) == [host.lower()], pins
-    assert cl.check(host)["pinned_here"] is True
+    cl = CL.Client()
+    wrong = ("0" if fp[0] != "0" else "1") + fp[1:]
+    r = cl.pair(host, code, wrong)
+    assert not r["ok"] and "NOT sent" in r["error"]
+    r = cl.pair(host, code.lower(), fp)
+    assert r["ok"] and r["user"] == ME, r
+    res = cl.call("jobs", {})
+    assert not res["isError"], res
+    sess.end("ended at the Raman")
+    res = cl.call("jobs", {})
+    assert res["isError"] and "pair again" in res["content"][0]["text"]

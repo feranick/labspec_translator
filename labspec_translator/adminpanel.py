@@ -98,20 +98,19 @@ def data(since: str | None = None, until: str | None = None, user: str | None = 
 
 
 def _session() -> dict | None:
-    from . import sessions as SS
-    return SS.current()
+    return FA.session()
 
 
 def _end_session(stop_request: bool) -> dict:
     """Asks the running session to end (session_end.json; it sees it within a second or two and revokes its token)."""
-    from . import sessions as SS
+    from lab_translator.sessions import Files
     if not FA.is_windows_admin() or FA.forced_user():
         return {"ok": False, "error": f"only a Windows Administrator (elevated) ends a session: {FA.NOT_ADMIN}"}
-    cur = SS.current()
+    cur = FA.session()
     if not cur:
         return {"ok": False, "error": "no session is running"}
-    # a file of its own, not session.json, which the session rewrites (audit, 3 Dec)
-    SS.request_end(FA.current_user(), bool(stop_request), cur.get("pid"))
+    # a file of its own, not session.json, which the session rewrites (audit, 3 Dec): labt's, naming the session's id
+    Files(FA.FAC).request_end(FA.current_user(), bool(stop_request))
     try:
         with open(FA.policy_path().with_name("policy_log.jsonl"), "a", encoding="utf-8") as fh:
             fh.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "by": FA.current_user(),

@@ -84,7 +84,7 @@ def test_the_extension_pairs_and_forwards(sess, tmp_path):  # noqa: F811
     try:
         wrong = ("0" if fp[0] != "0" else "1") + fp[1:]
         r = x.call("pair", {"address": host, "code": code, "fingerprint": wrong})
-        assert not r["ok"] and "NOT sent" in r["error"] and sess.code_left_s() > 0        # the code still unused
+        assert not r["ok"] and "NOT sent" in r["error"] and sess.code_state()["live"]        # the code still unused
         assert not (cdir / "session.json").exists()
         r = x.call("pair", {"address": f"https://{host}/", "code": code.lower(), "fingerprint": fp})
         assert r["ok"] and r["user"] == ME and "token" not in r and r["paired_with"] == f"https://{host}/", r
@@ -191,7 +191,7 @@ def test_the_cli_check(sess, tmp_path):  # noqa: F811
     p = subprocess.run([NODE, str(INDEX), "check", host], capture_output=True, text=True, env=env, timeout=60)
     assert p.returncode == 0, p.stdout + p.stderr
     assert json.loads(p.stdout)["fingerprint"] == fp
-    assert sess.code_left_s() > 0
+    assert sess.code_state()["live"]
 
 
 def test_the_mcpb(tmp_path):

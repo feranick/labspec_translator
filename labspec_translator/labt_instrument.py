@@ -79,6 +79,19 @@ def _system() -> str:
         return "XploRA Plus"
 
 
+# Said to a facility session's chat, after a tool's own description.
+SESSION_NOTES = {
+    "instrument": "In a facility session only action 'status' answers: change the set-up through studies.",
+    "jobs": "In a facility session: this account's requests; another account's is named by its account only.",
+    "study_status": "In a facility session: this account's requests only.",
+    "get_file": "In a facility session: files of this account's requests only.",
+    "get_image": "In a facility session: images of this account's requests only.",
+    "cancel": "In a facility session: this account's requests only.",
+    "reanalyse": "In a facility session: this account's requests only.",
+    "study_format": "In a facility session status.facility gives this account's limits and allowed kinds.",
+}
+
+
 class _LazyTools:
     """The MCP server's tools, imported when a session first lists them (importing this never imports the MCP SDK)."""
 
@@ -93,7 +106,17 @@ class _LazyTools:
         return self._t
 
     def list(self) -> list:
-        return self._get().list()
+        """The tools as a session serves them: the waits as capped there (sessions.TOOL_WAIT_S) and what a facility
+        user's chat may do (the old ls6t session's own descriptions said so: 2026.12.09.6 keeps that)."""
+        from lab_translator.sessions import TOOL_WAIT_S
+        cap = f"{TOOL_WAIT_S:g}"
+        out = []
+        for t in self._get().list():
+            d = " ".join((t.get("description") or "").split())
+            d = d.replace("(<= 50) s", f"(<= {cap}) s").replace("up to about 90 s", f"up to about {cap} s")
+            note = SESSION_NOTES.get(t.get("name"))
+            out.append({**t, "description": f"{d} {note}" if note else d})
+        return out
 
     def call(self, name: str, args: dict) -> dict:
         return self._get().call(name, args)

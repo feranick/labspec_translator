@@ -190,9 +190,8 @@ def _session_now() -> dict | None:
     try:
         from . import facility as _FA
         se = _FA.session() or {}
-        if se and not se.get("ended") and pid_alive(se.get("pid")) is not False and \
-                _FA.norm(se.get("user")) == _FA.norm(_FA.current_user()):
-            return {k: se.get(k) for k in ("pid", "user", "started", "started_at")}
+        if se and _FA.norm(se.get("user")) == _FA.norm(_FA.current_user()):
+            return {k: se.get(k) for k in ("id", "pid", "user", "started", "started_at")}
     except Exception:  # noqa: BLE001 - a note only
         pass
     return None
@@ -204,14 +203,12 @@ def _session_outlived(se0: dict | None) -> dict | None:
         return None
     try:
         from . import facility as _FA
-        now_ = _FA.session() or {}
-        if now_ and now_.get("pid") == se0.get("pid") and not now_.get("ended") and \
-                pid_alive(now_.get("pid")) is not False:
+        info = _FA.session_ended(se0.get("started_at"), se0.get("id"))
+        if info is None:
             return None                         # still the same session
-        row = next((r_ for r_ in _FA.read_usage(user=se0.get("user")) if r_.get("type") == "session"
-                    and str(r_.get("start")) == str(se0.get("started_at"))), None)
-        end_ = (row or {}).get("end")
-        how_ = (row or {}).get("outcome") or "ended"
+        how_ = (info or {}).get("how") or "ended"
+        t_ = (info or {}).get("ended_at")
+        end_ = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(float(t_))) if t_ else None
         note = ("the session this request started in ended" + (f" at {str(end_)[11:16]}" if end_ else "")
                 + f" ({how_}); the request ran on to its end")
         return {"session_started": se0.get("started_at"), "ended": end_, "how": how_, "note": note}
@@ -223,8 +220,7 @@ def _session_running() -> bool:
     """A facility session is open (its window answers questions too)."""
     try:
         from . import facility as _FA
-        se = _FA.session() or {}
-        return bool(se) and not se.get("ended") and pid_alive(se.get("pid")) is not False
+        return _FA.session() is not None
     except Exception:  # noqa: BLE001 - only the wording of a question
         return False
 

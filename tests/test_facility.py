@@ -336,6 +336,22 @@ def test_the_facility_folders_permissions_plan(tmp_path):
     assert not r["ok"] and r["failed"][0]["cmd"].startswith(f"icacls {root / 'policy.json'}")
 
 
+def test_the_installers_permission_step_reads_labts_steps(tmp_path, monkeypatch, capsys):
+    """CI, 9 Dec (.09.5): the installer's permission step read ls6t's old step key ('rc'): on Windows a KeyError, the
+    setup step failed and the installer exited 2. Here with labt's steps ({cmd, exit} and {cmd, error})."""
+    from labspec_translator import winsetup as W
+    monkeypatch.setattr(config, "facility_active", lambda: True)
+    monkeypatch.setattr(config, "facility_dir", lambda: tmp_path)
+    monkeypatch.setattr(FA, "apply_acls", lambda root: {"ok": False, "steps": [
+        {"cmd": "icacls a /grant x", "exit": 0}, {"cmd": "icacls b /grant y", "error": "OSError: no"}],
+        "failed": [{"cmd": "icacls b /grant y", "error": "OSError: no"}]})
+    log = W.Log(None)
+    W.facility_acls(log)
+    out = capsys.readouterr().out
+    assert "permissions: icacls a /grant x -> 0" in out and "icacls b /grant y -> not run (OSError: no)" in out
+    assert log.warnings and "were not set" in log.warnings[0]
+
+
 def test_the_per_machine_installers_facility_step(tmp_path, monkeypatch):
     """Step 4: `winsetup install --machine --admins ...` (elevated) makes the facility folder from this account's data
     (as `ls6t admin init`) and adds the admins: this account and the ones named, once; admins already there kept."""

@@ -1,208 +1,466 @@
 [
  {
-  "description": "The study format (kinds, keys, units, an example), this instrument's choices and limits, and 'status' (the bridge, who holds the instrument, and status.facility: this account's limits and allowed kinds).",
+  "description": "The study format (kinds, keys, units, conventions, an example), this instrument's choices and limits from its profile, and 'status' (versions, whether the LabSpec bridge is running, which request holds the instrument). In a facility session status.facility gives this account's limits and allowed kinds.",
   "inputSchema": {
    "properties": {},
-   "required": [],
+   "title": "study_formatArguments",
    "type": "object"
   },
   "name": "study_format"
  },
  {
-  "description": "Static checks of {name: study} with this account's facility limits: per study ok, errors (each says the fix), warnings, the time estimate. studies may also be its JSON text.",
+  "description": "Static checks of {name: study}: per study ok, errors (each says the fix), warnings, the time estimate (minutes, points, detector windows) and the acquisition range in nm. studies may also be its JSON text.",
   "inputSchema": {
    "properties": {
     "studies": {
      "anyOf": [
       {
+       "additionalProperties": true,
        "type": "object"
       },
       {
        "type": "string"
       }
-     ]
+     ],
+     "title": "Studies"
     }
    },
    "required": [
     "studies"
    ],
+   "title": "validate_studiesArguments",
    "type": "object"
   },
   "name": "validate_studies"
  },
  {
-  "description": "Starts a request (validated first, with this account's limits) and returns after at most wait_s (<= 40) s: {request, state, done, studies, pending, progress, next}. Studies run in the order of the keys, or `order`.",
+  "description": "Starts a request (validated first) and returns after at most wait_s (<= 40) s: {request, state, done, studies: {name: result}, pending, progress: {name: {stage, point, points, eta_min}}, next}. studies is an object {name: study} (its JSON text is accepted too). Studies run in the order of the keys; give `order` (every name once) when the order matters, since some apps sort an object's keys; the answer's 'studies' lists the order used.",
   "inputSchema": {
    "properties": {
     "order": {
-     "type": "array"
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Order"
     },
     "studies": {
      "anyOf": [
       {
+       "additionalProperties": true,
        "type": "object"
       },
       {
        "type": "string"
       }
-     ]
+     ],
+     "title": "Studies"
     },
     "wait_s": {
-     "default": 40,
+     "default": 45,
+     "title": "Wait S",
      "type": "number"
     }
    },
    "required": [
     "studies"
    ],
+   "title": "run_studiesArguments",
    "type": "object"
   },
   "name": "run_studies"
  },
  {
-  "description": "One Raman spectrum from flat arguments (all optional), waiting up to about 40 s: laser_nm, center_cm1 (one window) or from_cm1 + to_cm1, exposure_s, accumulations, grating, filter, objective, peak_cm1 (the peak to fit, e.g. 520.7 for silicon), sample, hole_um. If it is still running, call study_status with its request.",
+  "description": "Measures one Raman spectrum and waits for it (up to about 40 s), returning the result in a few numbers. All arguments are optional: laser_nm (638 is taken as 637.75, 785 as 785.04), center_cm1 (one detector window centred there) or from_cm1 + to_cm1 (a range), exposure_s, accumulations, grating, filter (never above 10%; default the laser's own, else 1%), objective, peak_cm1 (the peak to fit, e.g. 520.7 for silicon; left out: the strongest peaks are found), sample (its name), hole_um (the confocal hole; left out: 100 at x100, the same as calibrate_si: a calibration holds for its own hole). If the answer says it is still running, call study_status with its request.",
   "inputSchema": {
    "properties": {
     "accumulations": {
      "default": 2,
+     "title": "Accumulations",
      "type": "integer"
     },
     "center_cm1": {
-     "type": "number"
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Center Cm1"
     },
     "exposure_s": {
      "default": 1.0,
+     "title": "Exposure S",
      "type": "number"
     },
     "filter": {
-     "type": "string"
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Filter"
     },
     "from_cm1": {
-     "type": "number"
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "From Cm1"
     },
     "grating": {
      "default": 1200,
+     "title": "Grating",
      "type": "number"
     },
     "hole_um": {
-     "type": "number"
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Hole Um"
     },
     "laser_nm": {
      "default": 637.75,
+     "title": "Laser Nm",
      "type": "number"
     },
     "objective": {
      "default": "x100_VIS",
+     "title": "Objective",
      "type": "string"
     },
     "peak_cm1": {
-     "type": "number"
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Peak Cm1"
     },
     "sample": {
      "default": "sample",
+     "title": "Sample",
      "type": "string"
     },
     "to_cm1": {
-     "type": "number"
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "To Cm1"
     }
    },
-   "required": [],
+   "title": "measure_spectrumArguments",
    "type": "object"
   },
   "name": "measure_spectrum"
  },
  {
-  "description": "Calibrates the spectral zero on silicon (520.7 cm-1) for this laser and grating, waiting up to about 40 s (then study_status with its request). The correction holds for its objective, confocal hole and window.",
+  "description": "A quick laser health check: one short silicon spectrum (the shutter held), compared with the last good state. Answers verdict healthy | mode_change | multimode | low_signal with the reasons and what to do next. Use it before calibrating, or when results look off. The sample must be the silicon wafer. hole_um: the confocal hole (left out: 100 at x100). It measures at the calibration's own window ('window' says which and why), so calibrate_si after it needs no spectrometer move; center_cm1 for another window. laser_health.drift_pairs: whether the laser is steady enough to start a pair of calibrations for the zero's drift and, if not, what it waits for (more healthy checks, until when).",
   "inputSchema": {
    "properties": {
     "center_cm1": {
-     "type": "number"
-    },
-    "from_cm1": {
-     "type": "number"
-    },
-    "grating": {
-     "default": 1200,
-     "type": "number"
-    },
-    "hole_um": {
-     "type": "number"
-    },
-    "laser_nm": {
-     "default": 637.75,
-     "type": "number"
-    },
-    "refocus": {
-     "default": false,
-     "type": "boolean"
-    },
-    "repeats": {
-     "default": 5,
-     "type": "integer"
-    },
-    "to_cm1": {
-     "type": "number"
-    }
-   },
-   "required": [],
-   "type": "object"
-  },
-  "name": "calibrate_si"
- },
- {
-  "description": "A quick laser health check on the silicon wafer, compared with the last good state (verdict healthy | mode_change | multimode | low_signal), waiting up to about 40 s. It measures at the calibration's own window (no spectrometer move before calibrate_si); center_cm1 for another. laser_health.drift_pairs says whether the laser is steady enough to start a pair of calibrations for the zero's drift, and if not, what it waits for.",
-  "inputSchema": {
-   "properties": {
-    "center_cm1": {
-     "type": "number"
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Center Cm1"
     },
     "grating": {
      "default": 1200,
+     "title": "Grating",
      "type": "number"
     },
     "hole_um": {
-     "type": "number"
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Hole Um"
     },
     "laser_nm": {
      "default": 637.75,
+     "title": "Laser Nm",
      "type": "number"
     }
    },
-   "required": [],
+   "title": "laser_checkArguments",
    "type": "object"
   },
   "name": "laser_check"
  },
  {
-  "description": "A request's results and progress (this account's requests only), after waiting up to wait_s (<= 40) s.",
+  "description": "Calibrates the spectral zero on silicon (520.7 cm-1) for this laser and grating and waits for it (up to about 40 s; then call study_status with its request): ls6t then corrects later spectra. All arguments optional (laser_nm 638 is taken as 637.75). To measure later at another window, give the same center_cm1 (or from_cm1 and to_cm1) here: the zero differs between windows. The correction holds for its objective and confocal hole only: hole_um (left out: 100 at x100); measure with the same hole (measure_spectrum uses the same default). refocus=True runs a Raman focus scan before the calibration repeats.",
+  "inputSchema": {
+   "properties": {
+    "center_cm1": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Center Cm1"
+    },
+    "from_cm1": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "From Cm1"
+    },
+    "grating": {
+     "default": 1200,
+     "title": "Grating",
+     "type": "number"
+    },
+    "hole_um": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Hole Um"
+    },
+    "laser_nm": {
+     "default": 637.75,
+     "title": "Laser Nm",
+     "type": "number"
+    },
+    "refocus": {
+     "default": false,
+     "title": "Refocus",
+     "type": "boolean"
+    },
+    "repeats": {
+     "default": 5,
+     "title": "Repeats",
+     "type": "integer"
+    },
+    "to_cm1": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "To Cm1"
+    }
+   },
+   "title": "calibrate_siArguments",
+   "type": "object"
+  },
+  "name": "calibrate_si"
+ },
+ {
+  "description": "A request's results and the progress of its unfinished studies, after waiting up to wait_s (<= 40) s for it to finish. In a facility session: this account's requests only.",
   "inputSchema": {
    "properties": {
     "request": {
+     "title": "Request",
      "type": "string"
     },
     "wait_s": {
      "default": 30,
+     "title": "Wait S",
      "type": "number"
     }
    },
    "required": [
     "request"
    ],
+   "title": "study_statusArguments",
    "type": "object"
   },
   "name": "study_status"
  },
  {
-  "description": "The person's own answer to the question a request waits for (study_status awaiting_confirmation): show the question word for word and call this only with the answer they gave (yes or no; ok or cancel), never on your own.",
+  "description": "Stops a request: the acquisition or move in progress stops, no further study starts. Partial results stay (marked unreliable, complete: false). In a facility session: this account's requests only.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "title": "Request",
+     "type": "string"
+    }
+   },
+   "required": [
+    "request"
+   ],
+   "title": "cancelArguments",
+   "type": "object"
+  },
+  "name": "cancel"
+ },
+ {
+  "description": "Recent requests with their state, and the request that holds the instrument now (if any). In a facility session: this account's requests; another account's is named by its account only.",
+  "inputSchema": {
+   "properties": {
+    "active": {
+     "default": false,
+     "title": "Active",
+     "type": "boolean"
+    },
+    "limit": {
+     "default": 20,
+     "title": "Limit",
+     "type": "integer"
+    }
+   },
+   "title": "jobsArguments",
+   "type": "object"
+  },
+  "name": "jobs"
+ },
+ {
+  "description": "status: the bridge's version and the instrument's state now (laser, grating, filter, objective, stage, detector temperature, live_video, the active camera, laser_open). set: change the set-up now without measuring, setup {laser_nm, grating, filter, objective, hole_um, slit_um, illumination} (any of them, named as people say them: objective \"x100\", filter \"10%\", illumination \"bright\" or \"dark\": set even when LabSpec already shows it, since LabSpec has shown bright field with the light in dark field; it is set again by itself after an objective change or a video restart); the filter stays within the caps; the objective turret is manual on this instrument: LabSpec asks the operator to change the lens by hand and confirm (LabSpec's objective is a record, not a reading: say so when it matters); a refused request changes nothing; each move waits for its motor; nothing fires the laser; returns what LabSpec read back. laser_on (seconds, up to the profile's limit; default 30): the laser shutter open so the beam shows on the camera, after the operator's Yes in LabSpec; the bridge closes it when the time is up, at laser_off, at a halt, or before any other command. laser_off. shutter_verify (Si under the objective, in focus): proves the laser shutter blocks the laser; with setup {laser_nm, filter...} that set-up is set first, so the laser verified is the one asked for. camera_on / camera_off (camera: a number, or a name in study_format's profile.cameras such as \"top\"; none: the active one): LabSpec's live view; for a picture use snapshot. Another camera than the active one is switched only where the profile allows it (a video restart, checked); otherwise, and whenever an answer refuses, it says what the operator does: relay it, do not retry. end_bridge: ends the bridge cleanly (before the operator uses LabSpec's video buttons, which end a running script); a person starts it again. video_scale (um = the stage move in \u00b5m; default 0.4 x the field's smaller side, ~23 \u00b5m with the x100, ~240 with the x10; over half the field's width or height refused; a result whose pixel aspect or rotation disagrees with another objective on the same camera is stored but flagged in 'warnings'; no laser; a lit view with visible structure): measures the video's \u00b5m per pixel and axis directions for the objective and camera in use, used by every snapshot after. clearance: with the operator at the instrument, a flat sample under the objective in use: the operator focuses, then moves Z by hand to the closest safe gap; stored per objective, ls6t then never moves toward the sample past half of it (Z returns to the focus). discover: runs the discovery and proposes a machine profile (a person applies it). resume: asks the operator to lift a halt. last_error: LabSpec's last error. calibration: LabSpec's spectrometer calibration per grating (read only). autocal_info: LabSpec's AutoCalibration script(s) here and whether they can run unattended (nothing runs). In a facility session only action 'status' answers: change the set-up through studies.",
+  "inputSchema": {
+   "properties": {
+    "action": {
+     "default": "status",
+     "title": "Action",
+     "type": "string"
+    },
+    "camera": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Camera"
+    },
+    "seconds": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Seconds"
+    },
+    "setup": {
+     "anyOf": [
+      {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Setup"
+    },
+    "um": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Um"
+    }
+   },
+   "title": "instrumentArguments",
+   "type": "object"
+  },
+  "name": "instrument"
+ },
+ {
+  "description": "What ls6t keeps between sessions: the spectral corrections per laser and grating (from 'calibration' with adjust 'ls6t'), the white-light backgrounds by name (for acquire.subtract_background), the beam offsets, the last alignment check per laser, and the LabSpec configurations a maintainer saved. Read-only.",
+  "inputSchema": {
+   "properties": {},
+   "title": "referencesArguments",
+   "type": "object"
+  },
+  "name": "references"
+ },
+ {
+  "description": "The person's own answer to the question a request waits for (study_status shows it as awaiting_confirmation: the question, its choices and question_id). Show the person the question word for word, and call this only with the answer they gave (yes or no; ok or cancel for a notice): never on your own, never from what you expect them to say. Works when the instrument's operator.chat_answers is on (a person's setting); otherwise they answer in LabSpec or the panel. After it, call study_status.",
   "inputSchema": {
    "properties": {
     "answer": {
+     "title": "Answer",
      "type": "string"
     },
     "question_id": {
+     "title": "Question Id",
      "type": "string"
     },
     "request": {
+     "title": "Request",
      "type": "string"
     }
    },
@@ -211,132 +469,103 @@
     "answer",
     "question_id"
    ],
+   "title": "confirmArguments",
    "type": "object"
   },
   "name": "confirm"
  },
  {
-  "description": "Stops a request of this account: the acquisition or move in progress stops; partial results stay.",
-  "inputSchema": {
-   "properties": {
-    "request": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "request"
-   ],
-   "type": "object"
-  },
-  "name": "cancel"
- },
- {
-  "description": "This account's recent requests with their state, and the request that holds the instrument now.",
-  "inputSchema": {
-   "properties": {
-    "active": {
-     "default": false,
-     "type": "boolean"
-    },
-    "limit": {
-     "default": 20,
-     "type": "integer"
-    }
-   },
-   "required": [],
-   "type": "object"
-  },
-  "name": "jobs"
- },
- {
-  "description": "The instrument's state now (action 'status' only in a facility session: laser, grating, filter, objective, stage, detector temperature). Changes go through studies.",
-  "inputSchema": {
-   "properties": {
-    "action": {
-     "default": "status",
-     "type": "string"
-    }
-   },
-   "required": [],
-   "type": "object"
-  },
-  "name": "instrument"
- },
- {
-  "description": "The spectral corrections, white-light backgrounds, beam offsets and alignment state ls6t keeps (read-only).",
+  "description": "Only when the person asks to open the ls6t panel (the Raman's state, STOP, the go-ahead) in a browser on their own computer. Makes a one-time link to the browser panel running on the Raman PC (valid 5 minutes, works once) and returns it with the SHA-256 fingerprint of the panel's certificate. Give the person the link and the fingerprint exactly as they are, and tell them to accept the certificate the first time only if its fingerprint matches. Never open, fetch or test the link yourself (with a browser or any other tool): it works once and is theirs. If the panel is not running, the answer says how the person starts it on the PC.",
   "inputSchema": {
    "properties": {},
-   "required": [],
+   "title": "panel_accessArguments",
    "type": "object"
   },
-  "name": "references"
+  "name": "panel_access"
  },
  {
-  "description": "A file of this account's requests (spectrum, map data), as base64.",
+  "description": "A file written by a request (spectrum, map data, LabSpec file, discovery dump) as base64. In a facility session: files of this account's requests only.",
   "inputSchema": {
    "properties": {
     "max_mb": {
      "default": 20,
+     "title": "Max Mb",
      "type": "number"
     },
     "path": {
+     "title": "Path",
      "type": "string"
     }
    },
    "required": [
     "path"
    ],
+   "title": "get_fileArguments",
    "type": "object"
   },
   "name": "get_file"
  },
  {
-  "description": "One of this account's finished requests analysed again with this version (nothing on the instrument; learned data unchanged; the new result next to the original): the original's and the new outcomes side by side. correction: \"as used\" (default) or \"current\"; tolerance_cm1: the zero tolerance for this re-analysis only.",
+  "description": "A finished request's saved spectra analysed again with this version's code (nothing on the instrument; what ls6t has learned is not changed). Writes the new result next to the original (<study>/reanalysis/...) and returns, per study, the original's and the new main outcomes side by side (reliable, positions, bad fits, jumps, plateaus, uncertainty) and which changed. correction: \"as used\" (the run's own zero correction, the default: only the code differs) or \"current\" (the one stored now). Kinds: spectrum, series, calibration (nothing stored), ls6t's own maps. tolerance_cm1: the zero tolerance for this re-analysis only (default the profile's checks.si_tol_cm1; the stored profile is not changed). In a facility session: this account's requests only.",
   "inputSchema": {
    "properties": {
     "correction": {
      "default": "as used",
+     "title": "Correction",
      "type": "string"
     },
     "request": {
+     "title": "Request",
      "type": "string"
     },
     "study": {
-     "type": "string"
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Study"
     },
     "tolerance_cm1": {
-     "type": "number"
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Tolerance Cm1"
     }
    },
    "required": [
     "request"
    ],
+   "title": "reanalyseArguments",
    "type": "object"
   },
   "name": "reanalyse"
  },
  {
-  "description": "An image written by one of this account's studies, as an image.",
+  "description": "An image written by a study or a snapshot (results images.<name>.path, a snapshot's frame.marked.png or LabSpec's own snapshot files), as an image you can see and show; images over about 1 MB or in other formats come as a reduced copy (also saved next to it as <name>.view.png/.jpg). In a facility session: images of this account's requests only.",
   "inputSchema": {
    "properties": {
     "path": {
+     "title": "Path",
      "type": "string"
     }
    },
    "required": [
     "path"
    ],
+   "title": "get_imageArguments",
    "type": "object"
   },
   "name": "get_image"
- },
- {
-  "description": "Only when the person asks to open the ls6t panel in a browser on their own computer: a one-time link (5 minutes, one use) to this session's panel and the certificate's fingerprint. Give both to the person as they are; never open the link yourself.",
-  "inputSchema": {
-   "properties": {},
-   "required": [],
-   "type": "object"
-  },
-  "name": "panel_access"
  }
 ]

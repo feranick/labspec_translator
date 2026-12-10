@@ -20,9 +20,10 @@ import time
 
 def main() -> int:
     os.environ.setdefault("LS6T_MODE", "sim")
-    os.environ.setdefault("LS6T_CLIENT_DIR", tempfile.mkdtemp(prefix="ls6t-client-"))
-    from labspec_translator import __version__, config, facility as FA, sessions as SS
-    from labspec_translator import client as CL
+    os.environ.setdefault("LABT_CLIENT_DIR", tempfile.mkdtemp(prefix="labt-client-"))
+    # labt's session serving ls6t's tools, and labt-client (2026.12.09.6: the move onto labt)
+    from lab_translator import client as CL
+    from labspec_translator import __version__, config, facility as FA, facility_session as FS
     out: dict = {"version": __version__, "facility": str(config.facility_dir()), "user": FA.current_user(),
                  "access": FA.access().get("mode"), "steps": {}}
     ok = True
@@ -37,7 +38,7 @@ def main() -> int:
         print(json.dumps(out))
         return 1
     try:
-        s = SS.Session()
+        s = FS._session(None, None)
     except Exception as exc:  # noqa: BLE001
         step("session_started", False, f"{type(exc).__name__}: {exc}")
         print(json.dumps(out))

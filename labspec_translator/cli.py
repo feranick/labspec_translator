@@ -443,11 +443,10 @@ def main(argv=None) -> int:
             return 1
         return AP.serve(AP.LocalAdmin(), a.port, not a.no_browser)
     elif a.cmd == "session":
+        from . import facility_session as FS        # labt's session and window, ls6t's panel (2026.12.09.6)
         if a.no_window:
-            from . import netpanel as NP, sessions as SS
-            return SS.run_console(a.port if a.port is not None else NP.DEFAULT_PORT, a.network_host)
-        from . import sessionui
-        return sessionui.main(a.port, a.network_host)
+            return FS.console(a.port, a.network_host)
+        return FS.main(a.port, a.network_host)
     elif a.cmd == "client":
         from . import client
         return client.main(a.client_args)

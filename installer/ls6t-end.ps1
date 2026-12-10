@@ -60,7 +60,9 @@ function Get-RunnerPid([string]$folder) {
 }
 
 # ---- 0. a facility session: asked to end, as the admin page does
-$sessFile = Join-Path $FacilityDir 'session.json'
+# labt keeps it in live\ (2026.12.09.6); older versions in the folder itself
+$sessFile = Join-Path (Join-Path $FacilityDir 'live') 'session.json'
+if (-not (Test-Path -LiteralPath $sessFile)) { $sessFile = Join-Path $FacilityDir 'session.json' }
 $sess = Read-Json $sessFile
 if ($sess -and $sess.pid -and (Get-Process -Id ([int]$sess.pid) -ErrorAction SilentlyContinue)) {
     Say "ending the session of $($sess.user) (pid $($sess.pid)) as the admin page does: its end is recorded in the usage log"
@@ -68,7 +70,7 @@ if ($sess -and $sess.pid -and (Get-Process -Id ([int]$sess.pid) -ErrorAction Sil
         # session_end.json, a file of its own (2026.12.03.13; session.json is rewritten by the session itself), and
         # end_requested in session.json for a session of an older version
         $req = [pscustomobject]@{ by = '(the ls6t installer, for an update)'; time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds();
-                                   stop_request = $false; pid = [int]$sess.pid }
+                                   stop_request = $false; pid = [int]$sess.pid; id = [string]$sess.id }
         $endFile = Join-Path $FacilityDir 'session_end.json'
         # UTF-8 without a BOM (Windows PowerShell's -Encoding UTF8 writes one, which Python's JSON reader refuses)
         [IO.File]::WriteAllText("$endFile.tmp", ($req | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))
@@ -82,9 +84,10 @@ if ($sess -and $sess.pid -and (Get-Process -Id ([int]$sess.pid) -ErrorAction Sil
             Start-Sleep -Milliseconds 500
             if (-not (Test-Path -LiteralPath $sessFile)) { break }
             $s2 = Read-Json $sessFile
-            if (-not $s2 -or [int]$s2.pid -ne [int]$sess.pid) { break }
+            if (-not $s2 -or [int]$s2.pid -ne [int]$sess.pid -or $s2.ended) { break }   # labt marks it ended
         } while (((Get-Date) - $t0).TotalSeconds -lt $SessionWaitS)
-        if (Test-Path -LiteralPath $sessFile) { Say "the session did not end within $SessionWaitS s: its process is ended next" }
+        $s3 = Read-Json $sessFile
+        if ($s3 -and [int]$s3.pid -eq [int]$sess.pid -and -not $s3.ended) { Say "the session did not end within $SessionWaitS s: its process is ended next" }
         else { Say "the session ended (recorded in the usage log)" }
     } catch { Say "could not ask the session to end: $_" }
 }

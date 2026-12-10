@@ -170,8 +170,37 @@ def _full_tool(*a, **k):
     return server.tool(*a, **k)
 
 
+def _flat_wait() -> dict:
+    """The flat tools' wait: in a facility session at most sessions.TOOL_WAIT_S (then study_status)."""
+    cap = _session_cap()
+    return {"wait_total_s": cap} if cap is not None else {}
+
+
+def _in_session() -> bool:
+    """This process serves a facility session (labt's): its tools answer within sessions.TOOL_WAIT_S (40 s;
+    labt-client gives up after 70 s, and progress notices do not reach the chat through /mcp)."""
+    try:
+        from lab_translator import sessions
+        s = sessions.active()
+        return s is not None and not s.ended
+    except ImportError:
+        return False
+
+
+def _session_cap() -> float | None:
+    if _in_session():
+        from lab_translator.sessions import TOOL_WAIT_S
+        return float(TOOL_WAIT_S)
+    return None
+
+
 def _wait(w) -> float:
-    return min(max(float(w), 0.0), 50.0)
+    cap = _session_cap()
+    try:
+        w = float(w)
+    except (TypeError, ValueError):
+        w = 30.0
+    return min(max(w, 0.0), cap if cap is not None else 50.0)
 
 
 @server.tool()
@@ -213,7 +242,7 @@ async def measure_spectrum(ctx: Context, laser_nm: float = 637.75, center_cm1: f
     its own hole). If the answer says it is still running, call study_status with its request."""
     return await _keepalive(ctx, functools.partial(api.measure_spectrum, laser_nm, center_cm1, from_cm1, to_cm1,
                                                    exposure_s, accumulations, grating, filter, objective, peak_cm1,
-                                                   sample, hole_um=hole_um), msg=api.flat_progress)
+                                                   sample, hole_um=hole_um, **_flat_wait()), msg=api.flat_progress)
 
 
 @server.tool()
@@ -227,7 +256,7 @@ async def laser_check(ctx: Context, laser_nm: float = 637.75, grating: float = 1
     the laser is steady enough to start a pair of calibrations for the zero's drift and, if not, what it waits for
     (more healthy checks, until when)."""
     return await _keepalive(ctx, functools.partial(api.laser_check, laser_nm, grating, hole_um=hole_um,
-                                                   center_cm1=center_cm1),
+                                                   center_cm1=center_cm1, **_flat_wait()),
                             msg=api.flat_progress)
 
 
@@ -244,7 +273,7 @@ async def calibrate_si(ctx: Context, laser_nm: float = 637.75, grating: float = 
     refocus=True runs a Raman focus scan before the calibration repeats."""
     return await _keepalive(ctx, functools.partial(api.calibrate_si, laser_nm, grating, repeats,
                                                    center_cm1=center_cm1, from_cm1=from_cm1, to_cm1=to_cm1,
-                                                   hole_um=hole_um, refocus=refocus),
+                                                   hole_um=hole_um, refocus=refocus, **_flat_wait()),
                             msg=api.flat_progress)
 
 
@@ -414,6 +443,10 @@ def panel_access() -> dict:
     exactly as they are, and tell them to accept the certificate the first time only if its fingerprint matches.
     Never open, fetch or test the link yourself (with a browser or any other tool): it works once and is theirs. If
     the panel is not running, the answer says how the person starts it on the PC."""
+    if _in_session():
+        from lab_translator import sessions
+        from .facility import FAC
+        return sessions.panel_link(FAC)     # the session's own browser panel (labt)
     from . import netpanel
     return netpanel.access()
 
@@ -441,12 +474,15 @@ def reanalyse(request: str, study: str | None = None, correction: str = "as used
 
 
 @server.tool()
-def get_image(path: str) -> Image:
+def get_image(path: str):
     """An image written by a study or a snapshot (results images.<name>.path, a snapshot's frame.marked.png or LabSpec's
     own snapshot files), as an image you can see and show; images over about 1 MB or in other formats come as a
     reduced copy (also saved next to it as <name>.view.png/.jpg)."""
-    data, fmt, _ = api.image_for_view(path)
-    return Image(data=data, format=fmt)
+    import json
+    data, fmt, info = api.image_for_view(path)
+    # the image and a line of text: a facility session passes the server's content through as it is (labt)
+    return [Image(data=data, format=fmt), json.dumps({"path": str(path), **(info if isinstance(info, dict) else {})},
+                                                     default=str)]
 
 
 def main() -> None:

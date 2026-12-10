@@ -696,15 +696,15 @@ def start(studies: dict, inline: bool = False, order: list | None = None) -> dic
         studies = {n: studies[n] for n in order}
     v, fr = _validate(studies)
     bad = {n: r["errors"] for n, r in v.items() if not r["ok"]}
-    sess = facility.SESSION
-    if not bad and sess is not None and not getattr(sess, "unsupervised", True):
+    sess = facility.active_session()                # labt's session served by this process, if any
+    if sess is not None and sess.ended:
+        sess = None
+    if not bad and sess is not None:
         # a facility session without unsupervised runs: the request must end within the session (the brief)
         total = sum((r.get("estimate") or {}).get("minutes", 0) or 0 for r in v.values())
-        if time.time() + total * 60 > sess.expires:
-            left = max(0.0, (sess.expires - time.time()) / 60)
-            bad = {"_": [f"facility session: the request takes about {total:.0f} min and the session ends in "
-                         f"{left:.0f} min ({time.strftime('%H:%M', time.localtime(sess.expires))}); {fr['user']} "
-                         f"is not allowed unsupervised runs: shorten it, or {facility.NOT_ADMIN}"]}
+        why = sess.check_request(round(total, 1))
+        if why:
+            bad = {"_": [f"facility session: {why}"]}
     if bad:
         log_rejected("run_studies", {"studies": list(studies)}, bad)
         return {"ok": False, "errors": bad, "next": "fix every error (validate_studies), then run again"}
@@ -718,6 +718,9 @@ def start(studies: dict, inline: bool = False, order: list | None = None) -> dic
         # to the next request, not this one). labt's, from the full profile (ADOPTING_LABT section 7: given the
         # account's already lowered profile, the policy's own limits would read as above it)
         req["policy"] = facility.policy_for_request()
+    if sess is not None:
+        # the request names its session: the admin page joins a request that outlived it to its session's line
+        req["session"] = {"id": sess.id, "started_at": sess.started, "user": sess.user, "pid": os.getpid()}
     runner.write_json(folder / "request.json", req)
     runner.write_json(folder / "studies.json", studies)
     runner.write_json(folder / "validation.json", v)
@@ -731,6 +734,11 @@ def start(studies: dict, inline: bool = False, order: list | None = None) -> dic
     else:
         how = _spawn(folder)
         runner.write_json(folder / "request.json", dict(req, runner_started=how))
+    if sess is not None:
+        try:
+            sess.note_request(folder.name)
+        except Exception:  # noqa: BLE001 - the session's record only
+            pass
     out = {"ok": True, "request": str(folder), "studies": list(studies),
            "estimate_min": round(sum(req["estimate_min"].values()), 2)}
     try:
@@ -1065,6 +1073,12 @@ def instrument(action: str = "status", camera=None, setup: dict | None = None, s
     import <profile.proposed.json>`). resume: asks the operator in LabSpec to lift a halt. Every action but the
     reads goes to LS6T_HOME/instrument_log.jsonl (shown by jobs)."""
     action = str(action or "status").strip().replace("-", "_")      # shutter-verify as written in the docs
+    if action != "status" and (facility.access()["mode"] == "user" or facility.active_session() is not None):
+        # a facility user, and any chat through a facility session: the state only; changes go through studies,
+        # which the policy checks (the session's own rule until 2026.12.09.6, now ls6t's, keyed on the account)
+        log_rejected("instrument", {"action": action}, "a facility user or session: status only")
+        return {"ok": False, "error": f"instrument {action!r} is not available to a facility user or in a facility "
+                                      "session (status only): measure and move with studies"}
     t0 = time.time()
     r = _instrument(action, camera, setup, seconds, um)
     if action not in QUIET_ACTIONS:

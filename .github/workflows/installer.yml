@@ -270,11 +270,11 @@ jobs:
                   'json.dump({"state": "cancelled", "pid": os.getpid()}, open(os.path.join(f, "state.json"), "w"))'
           Set-Content "$env:TEMP\dummy_runner.py" $code
           $runner = Start-Process "$dir\python\python.exe" -ArgumentList "`"$env:TEMP\dummy_runner.py`" `"$req`"" -PassThru -WindowStyle Hidden
-          $sess = Start-Process "$dir\python\python.exe" -ArgumentList '-c "import time; from labspec_translator import sessions as S; s = S.Session(8644); [s.tick() or time.sleep(1) for _ in range(900)]"' -PassThru -WindowStyle Hidden
+          $sess = Start-Process "$dir\python\python.exe" -ArgumentList '-c "import time; from labspec_translator import facility_session as FS; s = FS._session(8644, None); [s.tick() or time.sleep(1) for _ in range(900)]"' -PassThru -WindowStyle Hidden
           $np = Start-Process "$dir\python\python.exe" -ArgumentList '-m labspec_translator.cli panel --web --network --no-browser' -PassThru -WindowStyle Hidden
           Start-Sleep -Seconds 10
           if ($dummy.HasExited -or $runner.HasExited -or $sess.HasExited) { throw "the dummy ls6t processes did not start" }
-          if (-not (Test-Path "$fac\session.json")) { throw "the session did not write session.json" }
+          if (-not (Test-Path "$fac\live\session.json")) { throw "the session did not write live\session.json" }
           $p2 = Start-Process $exe.FullName -ArgumentList "/S" -Wait -PassThru
           if (Test-Path "$dir\install.log") { Get-Content "$dir\install.log" -Tail 30 }
           if ($p2.ExitCode -ne 0) { throw "installing over running ls6t processes failed: exit code $($p2.ExitCode)" }
@@ -293,8 +293,8 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          # a plain local account: it may change the instrument's data and add its own usage file; it may not
-          # change the policy nor read another account's usage
+          # a plain local account: it may change the instrument's data (live\) and add its own usage file; it may not
+          # change the policy, the folder's root or the LabSpec scripts, nor read another account's usage
           $dir = "$env:ProgramFiles\ls6t"
           $fac = "$env:ProgramData\ls6t"
           $pw = "Ls6t-" + [guid]::NewGuid().ToString("N").Substring(0, 12) + "!a1"
@@ -311,7 +311,9 @@ jobs:
                   out[name] = "refused: " + type(e).__name__
           t("write_policy", lambda: open(f / "policy.json", "a").write(" "))
           t("delete_policy", lambda: (f / "policy.json").unlink())
-          t("write_learned_data", lambda: (f / "ci_second_account.json").write_text("{}"))
+          t("write_learned_data", lambda: (f / "live" / "ci_second_account.json").write_text("{}"))
+          t("write_folder_root", lambda: (f / "ci_second_account.json").write_text("{}"))
+          t("write_labspec_script", lambda: open(f / "vbs" / "ls6t_bridge.vbs", "a").write(" "))
           t("own_usage", lambda: open(f / "usage" / "ls6tci.jsonl", "a").write("{}\n"))
           others = [p for p in (f / "usage").glob("*.jsonl") if p.name != "ls6tci.jsonl"]
           t("read_other_usage", lambda: others[0].read_text() if others else (_ for _ in ()).throw(OSError("none")))
@@ -325,7 +327,9 @@ jobs:
           $r | ConvertTo-Json | Write-Host
           net user ls6tci /delete | Out-Null
           if ($r.write_policy -eq "allowed" -or $r.delete_policy -eq "allowed") { throw "a user could change the policy" }
-          if ($r.write_learned_data -ne "allowed") { throw "a user could not write the instrument's data" }
+          if ($r.write_learned_data -ne "allowed") { throw "a user could not write the instrument's data (live\)" }
+          if ($r.write_folder_root -eq "allowed") { throw "a user could write the facility folder's root (only live\)" }
+          if ($r.write_labspec_script -eq "allowed") { throw "a user could change the LabSpec script every account runs" }
           if ($r.own_usage -ne "allowed") { throw "a user could not add their usage file" }
           if ($r.read_other_usage -eq "allowed") { throw "a user could read another account's usage" }
           if ($r.access -ne "user") { throw "the second account is not in user mode: $($r.access)" }

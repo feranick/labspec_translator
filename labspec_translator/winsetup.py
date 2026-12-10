@@ -235,7 +235,8 @@ def facility_acls(log: Log) -> None:
         return
     r = FA.apply_acls(config.facility_dir())
     for s in r.get("steps", []):
-        log(f"permissions: {s['cmd']} -> {s['rc']}" + (f" ({s['said']})" if s.get("said") else ""))
+        # labt's steps: {cmd, exit} or {cmd, error} (2026.12.09.6: the installer read ls6t's old 'rc' and stopped)
+        log(f"permissions: {s.get('cmd')} -> " + (f"{s['exit']}" if "exit" in s else f"not run ({s.get('error')})"))
     if not r["ok"]:
         log.warn("some permissions of the facility folder were not set (above): other accounts may not be able to "
                  "use ls6t, or may change the policy")
