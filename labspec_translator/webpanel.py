@@ -135,10 +135,10 @@ document.getElementById("stop").onclick = async () => {
   const r = await post("stop"); document.getElementById("msg").textContent = r.ok ? "STOP sent" : (r.error || "not sent");
 };
 async function answer(a){
-  // the question answered is named by its seq: here as seq, and on labt's server (which passes on only the request
-  // and yes) as "<request>#<seq>", so a click never answers a newer question than the one shown
+  // the question answered is named by its seq (here and on labt's server, which passes the body on): a click never
+  // answers a newer question than the one shown
   const req = (S && S.request && S.request.request) || "";
-  const r = await post("answer", {answer: a, seq: qseq, yes: (a === "yes" || a === "ok"), request: req + "#" + (qseq || "")});
+  const r = await post("answer", {answer: a, seq: qseq, yes: (a === "yes" || a === "ok"), request: req});
   document.getElementById("qnote").textContent = r.ok ? ("answered: " + a) : (r.error || "not sent");
 }
 document.getElementById("yes").onclick = () => answer(S && S.question && S.question.verb === "notice" ? "ok" : "yes");
@@ -241,12 +241,6 @@ def serve(source, port: int = 0, open_browser: bool = True) -> int:
 
 # ---------------------------------------------------------------- for other computers (labt's HTTPS server)
 
-def _split_answer(request) -> tuple[str, str]:
-    """The page's "<request>#<seq>" (labt passes on only the request and yes): (request, seq)."""
-    r, _, seq = str(request or "").rpartition("#")
-    return (r, seq) if _ else (str(request or ""), "")
-
-
 class NetPanel:
     """ls6t's browser panel for labt's server (lab_translator.netpanel): page(), view(query), stop(request),
     answer(request, yes), over a panel source (panel.LocalSource): the same state and actions as the local page, the
@@ -264,19 +258,20 @@ class NetPanel:
     def view(self, query: dict | None = None) -> dict:
         return self.source.get() or {}
 
-    def stop(self, request=None) -> dict:
+    def stop(self, request=None, body: dict | None = None) -> dict:
         return self.source.act({"op": "stop"})
 
-    def answer(self, request, yes: bool) -> dict:
-        """The question shown on the page (its seq from the page): yes or no (ok or cancel for a notice). A click on
-        an older question, or one without its seq, is refused by the source (the question "is no longer" waiting)."""
-        _, seq = _split_answer(request)
+    def answer(self, request, yes: bool, body: dict | None = None) -> dict:
+        """The question the page showed (its seq, in the body labt passes on since labt .24): yes or no (ok or cancel
+        for a notice). A click without its seq, or on a question no longer waiting, is refused by the source, and the
+        page shows why."""
+        seq = (body or {}).get("seq")
         q = (self.source.get() or {}).get("question") or {}
         if q.get("verb") == "notice":
             a = "ok" if yes else "cancel"
         else:
             a = "yes" if yes else "no"
-        return self.source.act({"op": "answer", "answer": a, "seq": seq or None})
+        return self.source.act({"op": "answer", "answer": a, "seq": str(seq) if seq else None})
 
     def close(self) -> None:
         try:

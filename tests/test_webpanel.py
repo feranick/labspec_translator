@@ -406,19 +406,20 @@ class _Src:
 
 
 def test_the_network_page_names_the_question_it_answers():
-    """labt's server passes on only (request, yes): the page sends "<request>#<seq>" so a click answers the question
-    it showed (the source refuses another seq); a notice is ok / cancel; the page polls labt's /view."""
-    assert WP._split_answer("run_x#12") == ("run_x", "12") and WP._split_answer("run_x") == ("run_x", "")
+    """The page sends the seq of the question it showed; labt (.24) passes the body on: the panel answers that question
+    only (the source refuses another seq); a notice is ok / cancel; the page polls labt's /view."""
     src = _Src({"question": {"seq": "12", "verb": "confirm"}})
     p = WP.NetPanel(src)
-    p.answer("run_x#12", True)
-    p.answer("run_x#12", False)
+    p.answer("run_x", True, {"request": "run_x", "yes": True, "seq": "12"})
+    p.answer("run_x", False, {"seq": 12})
     src.st = {"question": {"seq": "13", "verb": "notice"}}
-    p.answer("run_x#13", True)
-    p.stop("run_x")
+    p.answer("run_x", True, {"seq": "13"})
+    p.answer("run_x", True)                                     # no body (an older labt): no seq, so refused
+    p.stop("run_x", {"request": "run_x"})
     assert src.acts == [{"op": "answer", "answer": "yes", "seq": "12"}, {"op": "answer", "answer": "no", "seq": "12"},
-                        {"op": "answer", "answer": "ok", "seq": "13"}, {"op": "stop"}]
-    assert 'const STATE = "view"' in p.page() and 'const STATE = "state"' in WP.page()
+                        {"op": "answer", "answer": "ok", "seq": "13"}, {"op": "answer", "answer": "ok", "seq": None},
+                        {"op": "stop"}]
+    assert 'const STATE = "view"' in p.page() and 'const STATE = "state"' in WP.page() and "#" + '"' not in p.page()
     assert p.view({"have": "x"}) == src.st
 
 
@@ -511,14 +512,14 @@ def test_a_yes_from_the_page_for_other_computers_reaches_the_request(net):
         time.sleep(0.2)
     assert q and q["seq"] and q["panel_answers"], q
     hdr = {"X-Ls6t": "1"}
-    # another question's seq (the page showed an older one): not taken
-    assert _https(net, "POST", "/answer", {"request": f"{f.name}#0", "yes": True}, cookie=cookie,
-                  headers=hdr)[0].status == 200
+    # another question's seq (the page showed an older one): not taken, and the page is told why (labt .24)
+    r, raw = _https(net, "POST", "/answer", {"request": f.name, "yes": True, "seq": "0"}, cookie=cookie, headers=hdr)
+    assert r.status == 200 and json.loads(raw)["ok"] is False and "no longer" in json.loads(raw)["error"], raw
     time.sleep(1.0)
     assert not got
-    r, _ = _https(net, "POST", "/answer", {"request": f"{f.name}#{q['seq']}", "yes": True}, cookie=cookie,
-                  headers=hdr)
-    assert r.status == 200
+    r, raw = _https(net, "POST", "/answer", {"request": f.name, "yes": True, "seq": q["seq"]}, cookie=cookie,
+                    headers=hdr)
+    assert r.status == 200 and json.loads(raw)["ok"], raw
     th.join(10)
     assert got.get("answer") == "yes" and got.get("answered_in") == "the ls6t panel", got
     api.profile_set("operator.panel_answers", "false")

@@ -42,22 +42,26 @@ class Panel:
                 "request": r.get("request"),
                 "line": f"{r.get('request')}: {r.get('state')} · {r.get('study') or ''} {r.get('stage') or ''}".strip(),
                 "question": q.get("text") or "",
+                "seq": q.get("seq"),            # the question shown: labt's window passes this dict back with a click
+                "verb": q.get("verb"),
                 # answerable here only when asked where an answer file is read (LabSpec's non-blocking window): one
                 # asked in LabSpec's own dialog is answered there (the bridge waits inside it)
                 "can_answer": bool(q.get("seq")) and bool(q.get("remote")),
                 "can_stop": bool(r.get("active"))}
         return out
 
-    def stop(self, request: str) -> dict:
+    def stop(self, request=None, body: dict | None = None) -> dict:
         """STOP at once, no question first (T9.53)."""
         return self.source.act({"op": "stop", "by": WHERE})
 
-    def answer(self, request: str, yes: bool) -> dict:
-        q = (self.source.get() or {}).get("question") or {}
+    def answer(self, request, yes: bool, body: dict | None = None) -> dict:
+        """The question the window showed (its seq, in the request dict labt's window passes back since labt .24): a
+        question that changed since is refused (the source: "no longer the one waiting"), and the window says so."""
+        shown = body or {}
         a = "yes" if yes else "no"
-        if q.get("verb") == "notice":
+        if shown.get("verb") == "notice":
             a = "ok" if yes else "cancel"
-        return self.source.act({"op": "answer", "answer": a, "seq": q.get("seq"), "by": WHERE})
+        return self.source.act({"op": "answer", "answer": a, "seq": shown.get("seq"), "by": WHERE})
 
     def close(self) -> None:
         ev = getattr(self.source, "_stop", None)          # PN.LocalSource's refresh thread

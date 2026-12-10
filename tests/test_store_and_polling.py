@@ -121,9 +121,12 @@ def test_panel_state_reuses_collect_heartbeat_and_lock(tmp_path, monkeypatch):
     hb_calls = 0
     orig_hb = bridge.Bridge.heartbeat
 
+    me = threading.get_ident()
+
     def counting_hb(self):
         nonlocal hb_calls
-        hb_calls += 1
+        if threading.get_ident() == me:     # this test's reads only (a panel's refresh thread may still run)
+            hb_calls += 1
         return orig_hb(self)
 
     monkeypatch.setattr(bridge.Bridge, "heartbeat", counting_hb)

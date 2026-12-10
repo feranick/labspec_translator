@@ -126,7 +126,7 @@ The 637.75 nm laser is multimode for now: steps 1 and 2 wait until it is stable 
 
 Step 0 (2026-12-09): the inventory. labt itself is never changed from here: what it lacks goes to labt's chat.
 
-**Pin:** labt 2026.12.09.22 (step 6; .21 added `panel_link` without a facility folder and `request_usage` with epoch
+**Pin:** labt 2026.12.09.24 (item 8: the panel's body and reply; step 6 on .22; .21 added `panel_link` without a facility folder and `request_usage` with epoch
 `created` and `kinds=`; .22 phnt's tool list and `MCPTools.list` with `inspect.cleandoc`).
 
 **Calls into the facility layer from the rest of ls6t** (`grep facility.|sessions.|netpanel.|http_util|...`):
@@ -218,3 +218,5 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
   server (a session's, or `ls6t panel --web --network`); web.json and the codes in live\\ (facility) or home\\panel;
   netpanel.py and http_util.py deleted, the local panel and the admin page on lab_translator.web. The answer names its
   question as `<request>#<seq>` until labt passes the body on (feedback item 8).
+  2026.12.09.10 (labt .24): labt passes the body on and returns the panel's reply; the seq is sent in its own key, and
+  the session window's clicks carry the question it showed.

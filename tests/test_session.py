@@ -57,6 +57,7 @@ def fac(tmp_path, monkeypatch):
     if s is not None:
         s.end("test over")
         s.close(wait=False)
+        _close_panel(s)
 
 
 @pytest.fixture
@@ -68,6 +69,14 @@ def sess(fac):
     if not s.ended:
         s.end("test over")
     s.close(wait=False)
+    _close_panel(s)
+
+
+def _close_panel(s):
+    """The session's browser panel's refresh thread (its LocalSource), which a session's process ends with."""
+    p = getattr(getattr(s, "server", None), "panel", None)
+    if p is not None:
+        p.close()
 
 
 def _rpc(s, method, params=None, token=None, mid=1):
@@ -357,13 +366,25 @@ def test_the_session_windows_ls6t_part():
     p = FS.Panel(busy)
     v = p.view()
     assert v["request"]["question"] == "Open the shutter?" and v["request"]["can_answer"] and v["request"]["can_stop"]
-    p.answer("run_x", True)
-    p.stop("run_x")
+    shown = v["request"]
+    assert shown["seq"] == 4
+    # labt .24's window: Yes, No and STOP with the request dict it showed (the seq of the question on screen), through
+    # labt's own helpers, which return the line the window shows
+    from lab_translator import sessionui
+    sessionui.answer(p, "run_x", True, shown)
+    sessionui.stop_request(p, "run_x", shown)
     assert busy.acts == [{"op": "answer", "answer": "yes", "seq": 4, "by": "session"}, {"op": "stop", "by": "session"}]
+    # the question changed after the window drew it: the click still names the one shown (the source refuses it)
     busy.st["question"] = {"text": "Bridge notice", "seq": 5, "remote": False, "verb": "notice"}
-    assert not p.view()["request"]["can_answer"]                 # asked in LabSpec's own dialog: answered there
-    p.answer("run_x", False)
-    assert busy.acts[-1]["answer"] == "cancel"
+    sessionui.answer(p, "run_x", False, shown)
+    assert busy.acts[-1] == {"op": "answer", "answer": "no", "seq": 4, "by": "session"}
+    v = p.view()
+    assert not v["request"]["can_answer"]                        # asked in LabSpec's own dialog: answered there
+    p.answer("run_x", False, v["request"])
+    assert busy.acts[-1]["answer"] == "cancel" and busy.acts[-1]["seq"] == 5
+    # a refusal is what the window shows
+    busy.act = lambda a: {"ok": False, "error": "that question is no longer the one waiting: look again"}
+    assert "no longer" in sessionui.answer(p, "run_x", True, shown)
     p.close()
 
 
