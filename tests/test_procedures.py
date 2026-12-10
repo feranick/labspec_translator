@@ -4459,6 +4459,46 @@ def test_a_cancel_mid_series_says_where_it_came_from_and_who_closed_the_shutter(
     assert so["from"] == "the chat (cancel)" and so["asked_at"] and so["acted_at"] and 0 <= so["acted_after_s"] < 5, so
 
 
+def test_a_stop_during_an_acquisition_labspec_holds_is_said_in_the_result(tmp_path):
+    """T9.73, 10 Dec: STOP in the session window during a 15 x 2 s acquisition; LabSpec's Acq held the bridge for 33.5 s,
+    the spectrum was complete, and the result said 'done' without a word about the STOP. It still ends 'done' (nothing
+    ran after the stop; the data are complete), and the request and its study say when the stop came, where from, and
+    why it could not act."""
+    import threading
+    bdir = config.active_bridge_dir()
+    S.ensure(bdir)
+    (bdir / "sim_acq_blocks").write_text("1")
+    (bdir / "sim_time_scale").write_text("1")          # real time: the acquisition lasts about 4 s
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": SETUP,
+          "acquire": {"center_cm1": 520.7, "exposure_s": 1.5, "accumulations": 2}}
+
+    def stop_during_the_acquisition():
+        t0 = time.time()
+        while time.time() - t0 < 60:
+            for f_ in config.out_dir().glob("run_*/runner.log"):
+                if "-> acquire" in f_.read_text(errors="ignore"):
+                    time.sleep(0.3)
+                    api.cancel(str(f_.parent), by="STOP in the ls6t session window")
+                    return
+            time.sleep(0.05)
+    th = threading.Thread(target=stop_during_the_acquisition, daemon=True)
+    th.start()
+    try:
+        st = run_inline({"s": sp})
+    finally:
+        (bdir / "sim_acq_blocks").unlink()
+        (bdir / "sim_time_scale").unlink()
+    th.join(5)
+    assert (Path(st["request"]) / "cancel").exists()               # the STOP came during the acquisition
+    assert st["state"] == "done" and st["studies"]["s"]["complete"], st.get("state")
+    late = st.get("stop_came_late") or json.loads((Path(st["request"]) / "state.json").read_text())["stop_came_late"]
+    assert late["from"] == "STOP in the ls6t session window" and late["asked_at"], late
+    assert "cannot stop it midway" in late["note"] and "the results are complete" in late["note"]
+    s = st["studies"]["s"]
+    assert s["stop_came_late"]["from"] == "STOP in the ls6t session window"
+    assert any("cannot stop it midway" in w for w in s["warnings"]), s["warnings"]
+
+
 def test_the_landing_tolerance_grows_with_the_laser_lines_scatter():
     """T9.51, 2 Dec: with the laser line jittering 0.4-0.6 cm-1, a landing of +1.35 with Si at +0.97 (0.38 apart) was
     refused at the 0.3 floor. The tolerance is now also twice the line's scatter over the plateau's spectra / sqrt(n),

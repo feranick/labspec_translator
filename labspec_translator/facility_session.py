@@ -40,7 +40,10 @@ class Panel:
         if r:
             out["request"] = {
                 "request": r.get("request"),
-                "line": f"{r.get('request')}: {r.get('state')} · {r.get('study') or ''} {r.get('stage') or ''}".strip(),
+                # the study and stage only when there are some (T9.73, 10 Dec: "cancelled ·" for a finished request)
+                "line": " · ".join([f"{r.get('request')}: {r.get('state')}"]
+                                   + ([" ".join(x for x in (r.get("study"), r.get("stage")) if x)]
+                                      if r.get("study") or r.get("stage") else [])),
                 "question": q.get("text") or "",
                 "seq": q.get("seq"),            # the question shown: labt's window passes this dict back with a click
                 "verb": q.get("verb"),

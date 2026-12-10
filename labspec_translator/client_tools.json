@@ -335,7 +335,7 @@
   "name": "study_status"
  },
  {
-  "description": "Stops a request: the acquisition or move in progress stops, no further study starts. Partial results stay (marked unreliable, complete: false). In a facility session: this account's requests only.",
+  "description": "Stops a request: no further spectrum, point or study starts, and a move or wait in progress stops. An acquisition LabSpec is in the middle of ends first (on this instrument LabSpec returns from it only when it is done): a STOP during the last one leaves complete results, and the result says so (stop_came_late). Partial results stay (marked unreliable, complete: false). In a facility session: this account's requests only.",
   "inputSchema": {
    "properties": {
     "request": {

@@ -5,7 +5,7 @@ r"""cli.py — the command line. Every command prints JSON; '-' reads the studie
   ls6t validate studies.json         static checks
   ls6t run studies.json [--wait S]   start a request (a detached runner) and wait up to S seconds
   ls6t inputs studies.json NAME      the bridge commands of one study, without running
-  ls6t cancel REQUEST                stop a request (the current acquisition or move stops)
+  ls6t cancel REQUEST                stop a request (between spectra and during moves; an acquisition ends first)
   ls6t jobs [--limit N] [--active]   recent requests
   ls6t bench [NAMES...]              the benchmarks (on the simulator)
   ls6t instrument status|discover|resume|last-error|end-bridge|camera-on|camera-off [--camera N] | laser-on [--seconds S] | laser-off

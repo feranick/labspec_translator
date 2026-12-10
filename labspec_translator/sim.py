@@ -1292,7 +1292,14 @@ class SimLabSpec:
             acc_run = acc
         windows = max(1, int(math.ceil(nm.size / PIXELS)))
         t_w = time.monotonic()
-        who = self._wait(windows * acc_run * (exp + 0.5) + (2.0 * windows if windows > 1 else 0))
+        acq_s = windows * acc_run * (exp + 0.5) + (2.0 * windows if windows > 1 else 0)
+        if (self.dir / "sim_acq_blocks").exists():
+            # LabSpec's Acq holding the script until the spectrum is taken (the XploRA, T9.73, 10 Dec: Acq returned
+            # after 33.5 s of a 15 x 2 s acquisition): a stop asked meanwhile is seen only afterwards
+            time.sleep(acq_s * self._scale())
+            who = None
+        else:
+            who = self._wait(acq_s)
         if who:
             return {**self._stopped(who), "cancelled": 1}
         offset = 0.0 if dark == 2 else 300.0

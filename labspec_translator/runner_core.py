@@ -917,6 +917,26 @@ def _host() -> str:
         return "?"
 
 
+def _stop_came_late(state: dict, ctx, folder: Path, studies) -> None:
+    """STOP asked while LabSpec held the bridge in the request's last step (T9.73, 10 Dec: STOP in the session window
+    during a 15 x 2 s acquisition; LabSpec's Acq returned only after 33.5 s, and the result said 'done' without a
+    word about it). Nothing ran after the stop and the results are complete: the state stays 'done', and the request
+    and its last study say when the stop came, where from, and why it could not act."""
+    info = ctx.cancel_info() if ctx is not None else {}
+    note = (f"STOP ({info.get('from') or 'a cancel'}) came while LabSpec was busy with this request's last step (an "
+            "acquisition: LabSpec returns from it only when it ends, so the bridge cannot stop it midway); it ended "
+            "first, nothing ran after the stop, and the results are complete")
+    state["stop_came_late"] = dict(info, note=note)
+    last = list(studies)[-1:] if studies else []
+    for name_ in last:
+        f_ = folder / name_ / f"{name_}.json"
+        rj_ = read_json(f_) if f_.exists() else None
+        if isinstance(rj_, dict):
+            rj_["stop_came_late"] = state["stop_came_late"]
+            rj_.setdefault("warnings", []).append(note)
+            write_json(f_, rj_)
+
+
 def lock_alive(d: dict) -> bool:
     """Whether the instrument lock's holder still runs: a request (its runner's heartbeat), or a direct action
     (`instrument set`, shutter_verify, laser_on...: its process, from any ls6t process on this PC; from another host,
@@ -1116,6 +1136,8 @@ def run_request(folder: Path | str) -> dict:
                      why=stopped.why if stopped else None, stopped_by=stopped.by if stopped else None,
                      **({"stopped_from": ctx.cancelled_by(), "stop": ctx.cancel_info()}
                         if stopped and stopped.by == "cancel" else {}))
+        if not stopped and (folder / "cancel").exists():
+            _stop_came_late(state, ctx, folder, studies)
         outlived = _session_outlived(getattr(ctx, "session0", None))
         if outlived:
             # the request ran on after its session ended (T9.53, 2 Dec: nothing in the result said so)

@@ -8,7 +8,7 @@ Tools (all JSON):
   calibrate_si      a Si calibration from flat arguments, waiting for it
 LS6T_TOOLS=measure (ls6t connect APP --tools measure): only the measurement and read-only tools; instrument status.
   study_status      a request's results, or its progress while it runs
-  cancel            stops a request (the current acquisition or move stops)
+  cancel            stops a request (at once between spectra and during moves; an acquisition ends first)
   jobs              recent requests and which one holds the instrument
   instrument        the bridge and the instrument now (status), the discovery dump (discover), resume after a halt
   snapshot          a video frame now, with the laser position marked (optionally with the beam showing)
@@ -286,8 +286,10 @@ def study_status(request: str, wait_s: float = 30) -> dict:
 
 @server.tool()
 def cancel(request: str) -> dict:
-    """Stops a request: the acquisition or move in progress stops, no further study starts. Partial results stay
-    (marked unreliable, complete: false)."""
+    """Stops a request: no further spectrum, point or study starts, and a move or wait in progress stops. An
+    acquisition LabSpec is in the middle of ends first (on this instrument LabSpec returns from it only when it is
+    done): a STOP during the last one leaves complete results, and the result says so (stop_came_late). Partial
+    results stay (marked unreliable, complete: false)."""
     return api.cancel(request)
 
 

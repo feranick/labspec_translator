@@ -368,6 +368,9 @@ def test_the_session_windows_ls6t_part():
     p = FS.Panel(busy)
     v = p.view()
     assert v["request"]["question"] == "Open the shutter?" and v["request"]["can_answer"] and v["request"]["can_stop"]
+    assert v["request"]["line"] == "run_x: running · s"
+    done = FS.Panel(_Source({"request": {"request": "run_y", "state": "cancelled"}})).view()
+    assert done["request"]["line"] == "run_y: cancelled" and not done["request"]["can_stop"]
     shown = v["request"]
     assert shown["seq"] == 4
     # labt .24's window: Yes, No and STOP with the request dict it showed (the seq of the question on screen), through
