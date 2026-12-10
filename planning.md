@@ -133,7 +133,7 @@ modules, sessions.py, sessionui.py, netpanel.py, http_util.py, adminpanel.py and
 13 (TESTING.md U0-U11 and T9.74, T9.76, T9.77 at the Raman) remain. labt was changed from here once, at Nicola's
 request (labt 2026.12.10.3, feedback item 9).
 
-**Pin:** labt 2026.12.10.4 (step 10, white paper 2026.12.10.4; .10.3 item 9: a reused pid; item 8 in .24: the panel's body and reply; step 6 on .22; .21 added `panel_link` without a facility folder and `request_usage` with epoch
+**Pin:** labt 2026.12.10.9 (section 11 parts 1-3 in ls6t 2026.12.10.8; step 10 on .10.4, white paper 2026.12.10.4; .10.3 item 9: a reused pid; item 8 in .24: the panel's body and reply; step 6 on .22; .21 added `panel_link` without a facility folder and `request_usage` with epoch
 `created` and `kinds=`; .22 phnt's tool list and `MCPTools.list` with `inspect.cleandoc`).
 
 **Calls into the facility layer from the rest of ls6t** (`grep facility.|sessions.|netpanel.|http_util|...`):
@@ -225,6 +225,17 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
   server (a session's, or `ls6t panel --web --network`); web.json and the codes in live\\ (facility) or home\\panel;
   netpanel.py and http_util.py deleted, the local panel and the admin page on lab_translator.web. The answer names its
   question as `<request>#<seq>` until labt passes the body on (feedback item 8).
+
+**Section 11 (labt's request machinery, optional):** parts 1-3 adopted in 2026.12.10.8 (the runner's start, the
+setup's helpers, the instrument lock with ls6t's queue and its direct actions). Parts 4-5 not adopted, on purpose (labt agrees: white paper 11.2, 11.4, labt 2026.12.10.9):
+- *The request folder* (`requests.RequestStore`): ls6t's folders already carry its own names that every tool, the
+  panels, reanalysis, the bench and 166 procedure tests read (`<study>/<study>.json`, the `cancel` file, `runner.json`
+  with the runner.log age); labt's would rename them (`result.json`, `cancel.json`) for no change a user sees. Worth
+  doing only with a reason (a shared tool that reads any translator's requests).
+- *The go-ahead* (`goahead`): ls6t's question is asked by the bridge inside LabSpec (its dialog, or the non-blocking
+  window that reads the answer file with its seq), because the operator answers at LabSpec; the chat, the panels and
+  the session window already answer the question that is still waiting (its seq: feedback item 8). labt's go-ahead
+  is a question in the request folder that Python waits on: adopting it would move the question out of LabSpec.
   2026.12.09.10 (labt .24): labt passes the body on and returns the panel's reply; the seq is sent in its own key, and
   the session window's clicks carry the question it showed.
 - Step 7 (2026.12.10.1): `ls6t admin` / `admin-feed` are labt's page and feed on FAC; adminpanel.py deleted. The For users

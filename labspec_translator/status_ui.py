@@ -104,10 +104,10 @@ def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
         out["restart_note"] = runner.labspec_restart_note()
     except Exception:  # noqa: BLE001
         out["restart_note"] = None
-    lock = runner.read_json(runner.lock_path(), None)
+    lock = runner.current_lock()          # labt's lock: only a live holder (2026.12.10.8)
     holder = None
     if lock:
-        alive = runner.lock_alive(lock)
+        alive = True
         holder = {"request": lock.get("request"), "action": lock.get("action"), "pid": lock.get("pid"),
                   "host": lock.get("host"), "alive": alive}
     out["holder"] = holder

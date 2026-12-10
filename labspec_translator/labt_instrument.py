@@ -36,7 +36,8 @@ DEFAULT_KINDS = ("spectrum", "calibration")
 LIVE_NAMES = ("*.json", "*.jsonl", "*.lock", "bridge", "panel", "configs", "testing", "shutter_verify",
               "discovery_*.txt")
 LIVE_EXCLUDE = ("profile.proposed.json",)
-INIT_SKIP = ("instrument.lock",)            # a single-mode lock is never carried over
+# a single-mode lock (its record and labt's operating-system lock): never carried over
+INIT_SKIP = ("instrument.lock", "instrument.lock.lock")
 
 
 def _kinds() -> tuple:
@@ -47,10 +48,11 @@ def _kinds() -> tuple:
 def _holder() -> dict | None:
     """The request holding the instrument lock now, or None (a lock left by a process that is gone holds nothing)."""
     from . import runner
-    lk = runner.read_json(runner.lock_path(), None)
-    if not lk or not lk.get("request") or not runner.lock_alive(lk):
+    lk = runner.current_lock()                  # labt's lock: only a live holder (2026.12.10.8)
+    if not lk or not lk.get("request"):
         return None
-    return {"request": Path(str(lk["request"])).name, "user": lk.get("user"), "since": lk.get("time"),
+    return {"request": Path(str(lk["request"])).name, "user": lk.get("user"),
+            "since": lk.get("since") or lk.get("time"),
             "pid": lk.get("pid")}
 
 

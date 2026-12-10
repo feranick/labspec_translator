@@ -27,99 +27,34 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
 from pathlib import Path
+
+# labt's setup helpers (ADOPTING_LABT 11.1, item 2: the same functions ls6t, phnt and dsxt each had); ls6t's own
+# steps (the facility folder, the LabSpec scripts, the LLM apps) stay below
+from lab_translator.winsetup import (Log, add_to_path, check_imports, exit_code, path_add,  # noqa: F401
+                                     path_remove, remove_from_path)  # path_add/path_remove: for the tests
 
 from . import clients as C
 
-
-def _norm(p) -> str:
-    return os.path.normcase(os.path.normpath(str(p))).rstrip("\\/")
-
-
-def path_add(current: str, d: str) -> tuple[str, bool]:
-    """The PATH string with d appended (once). Returns (new, changed)."""
-    parts = [p for p in (current or "").split(";") if p]
-    if any(_norm(os.path.expandvars(p)) == _norm(d) for p in parts):
-        return current or "", False
-    return ";".join(parts + [str(d)]), True
-
-
-def path_remove(current: str, d: str) -> tuple[str, bool]:
-    parts = [p for p in (current or "").split(";") if p]
-    keep = [p for p in parts if _norm(os.path.expandvars(p)) != _norm(d)]
-    return ";".join(keep), len(keep) != len(parts)
-
-
-# --------------------------------------------------------------------------------------------- the machine
-
-MACHINE_ENV = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
-
-
-def _env_key(machine: bool):
-    import winreg
-    return (winreg.HKEY_LOCAL_MACHINE, MACHINE_ENV) if machine else (winreg.HKEY_CURRENT_USER, "Environment")
-
-
-def _user_path(machine: bool = False) -> tuple[str, int]:
-    import winreg
-    with winreg.OpenKey(*_env_key(machine)) as k:
-        try:
-            v, t = winreg.QueryValueEx(k, "Path")
-            return v, t
-        except FileNotFoundError:
-            return "", winreg.REG_EXPAND_SZ
-
-
-def _set_user_path(value: str, kind: int, machine: bool = False):
-    import ctypes
-    import winreg
-    with winreg.OpenKey(*_env_key(machine), 0, winreg.KEY_SET_VALUE) as k:
-        winreg.SetValueEx(k, "Path", 0, kind or winreg.REG_EXPAND_SZ, value)
-    # tell open programs (Explorer: new terminals) that the environment changed
-    res = ctypes.c_ulong()
-    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000, ctypes.byref(res))
-
-
-class Log:
-    def __init__(self, logfile: Path | None):
-        self.file = logfile
-        self.warnings: list[str] = []
-
-    def __call__(self, msg: str):
-        print(msg, flush=True)
-        if self.file:
-            try:
-                with open(self.file, "a", encoding="utf-8") as fh:
-                    fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
-            except OSError:
-                pass
-
-    def warn(self, msg: str):
-        self.warnings.append(msg)
-        self("WARNING: " + msg)
+MODULES = ("numpy", "scipy", "matplotlib", "mcp", "labspec_translator", "lab_translator", "cryptography", "segno",
+           "filelock")
 
 
 def check(log: Log) -> bool:
-    ok = True
-    for mod in ("numpy", "scipy", "matplotlib", "mcp", "labspec_translator", "lab_translator", "cryptography", "segno"):
-        try:
-            m = __import__(mod)
-            log(f"{mod} {getattr(m, '__version__', '')}".rstrip())
-        except Exception as exc:  # noqa: BLE001
-            log(f"FAILED: {mod}: {type(exc).__name__}: {exc}")
-            ok = False
-    if ok:
-        try:
-            import matplotlib
-            matplotlib.use("Agg")
-            import matplotlib.pyplot  # noqa: F401
-            from labspec_translator import mcp_server  # noqa: F401
-            log("the MCP server and the plots load")
-        except Exception as exc:  # noqa: BLE001
-            log(f"FAILED: {type(exc).__name__}: {exc}")
-            ok = False
-    return ok
+    """Every package imports (labt's check_imports), then the plots and the MCP server load: the line the installer's
+    log has always had ("the MCP server and the plots load")."""
+    if not check_imports(MODULES, log):
+        return False
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot  # noqa: F401
+        from labspec_translator import mcp_server  # noqa: F401
+        log("the MCP server and the plots load")
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log(f"FAILED: {type(exc).__name__}: {exc}")
+        return False
 
 
 def report(reps: list, log: Log):
@@ -163,7 +98,7 @@ def end_running_bridge(log: Log) -> dict:
                     + (f", {hb['verb']}" if hb.get("verb") else "") + f") is {hb.get('age_s', 0):.0f} s old, so it "
                     "takes no commands" + (f" ({note})" if note else "") + ". If an ls6t bridge window is still open "
                     "in LabSpec, end it there (Halt, then End bridge) before starting the new ls6t_bridge.vbs")
-        elif runner.read_json(runner.lock_path(), None):
+        elif runner.current_lock():
             rec["ended"] = "no: a request holds the instrument"
             log.warn("a request holds the instrument: the running bridge was left as it is; end it "
                      "(ls6t instrument end-bridge) once the request is done, then start the new ls6t_bridge.vbs")
@@ -301,14 +236,8 @@ def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, c
         log.warn(f"the LabSpec scripts were not written ({exc}): run `ls6t bridge install` later")
     if add_path:
         try:
-            cur, kind = _user_path(machine)
-            new, changed = path_add(cur, str(bindir))
-            if changed:
-                _set_user_path(new, kind, machine)
-                log(f"PATH: added {bindir} ({'every account; ' if machine else ''}new terminals see it)")
-            else:
-                log(f"PATH: {bindir} already there")
-        except Exception as exc:  # noqa: BLE001
+            add_to_path(bindir, machine=machine, log=log)          # labt's: logged, a failure a warning
+        except Exception as exc:  # noqa: BLE001 - not Windows (no registry)
             log.warn(f"PATH not changed ({exc}): use the Start menu's 'ls6t PowerShell'")
     found = C.detect()
     for c in C.CLIENTS:
@@ -320,23 +249,19 @@ def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, c
         log("no LLM app connected: run `ls6t connect` once one is installed")
     if machine:
         facility_acls(log)
-    return 2 if log.warnings else 0
+    return exit_code(True, log)
 
 
 def uninstall(python: Path, bindir: Path, log: Log, machine: bool = False) -> int:
     for m_ in ([True, False] if machine else [False]):
         try:
-            cur, kind = _user_path(m_)
-            new, changed = path_remove(cur, str(bindir))
-            if changed:
-                _set_user_path(new, kind, m_)
-                log(f"PATH: removed {bindir}" + (" (every account)" if m_ else ""))
-        except Exception as exc:  # noqa: BLE001
+            remove_from_path(bindir, machine=m_, log=log)           # labt's
+        except Exception as exc:  # noqa: BLE001 - not Windows (no registry)
             log.warn(f"PATH not changed ({exc})")
     report(C.disconnect(list(C.CLIENTS), str(python)), log)
     log("kept: the profile, the bridge folder, the LabSpec scripts and the results (LS6T_HOME, LS6T_OUT)"
         + ("; the facility folder (policy, usage) in ProgramData" if machine else ""))
-    return 2 if log.warnings else 0
+    return exit_code(True, log)
 
 
 def main(argv=None) -> int:

@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from helpers import SETUP, run_inline
+from helpers import SETUP, hold_lock, run_inline
 from labspec_translator import api, config, runner
 from labspec_translator import profile as P
 from labspec_translator import sim as S
@@ -24,7 +24,7 @@ def _request_waiting(text="ls6t: about to expose ... Continue?"):
     (f / "waiting.json").write_text(json.dumps({"for": "operator", "verb": "confirm", "text": text,
                                                 "since": time.time(), "answer_in": "the chat or LabSpec",
                                                 "choices": ["yes", "no"]}))
-    runner.write_json(runner.lock_path(), {"request": str(f), "pid": os.getpid(), "since": time.time()})
+    hold_lock(f)                     # the request holds the instrument (labt's lock; conftest releases it)
     (config.active_bridge_dir() / "sim_remote_wait").write_text("1")      # the sim operator is away from LabSpec
     got = {}
     th = threading.Thread(target=lambda: got.update(Bridge().call("confirm", timeout_s=60, remote=1, text=text,

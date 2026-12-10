@@ -310,7 +310,24 @@ def shutter_args(prof: dict) -> dict:
 
 
 def lock_path() -> Path:
+    """The instrument lock's record (who holds it); labt's operating-system lock is `<this name>.lock` beside it."""
     return (config.out_dir() / "sim_instrument.lock") if config.mode() == "sim" else (config.home() / "instrument.lock")
+
+
+def _lock():
+    """labt's InstrumentLock (ADOPTING_LABT 11.1, item 3; 2026.12.10.8): an operating-system lock held by the process
+    that owns the instrument, freed by the system however that process ends, and the record saying who."""
+    from lab_translator.lock import InstrumentLock
+    return InstrumentLock(lock_path())
+
+
+def current_lock() -> dict | None:
+    """Who holds the instrument now (a request: its folder in 'request'; a direct action: 'action', 'request' None),
+    or None. A record left by a process that is gone is not a holder."""
+    h = _lock().holder()
+    if not h:
+        return None
+    return dict(h, request=None) if h.get("action") else h
 
 
 # --------------------------------------------------------------------------------------------- the request
@@ -422,13 +439,7 @@ class Ctx:
     def _beat(self, now: float):
         self.last_beat = now
         write_json(self.folder / "runner.json", {"pid": os.getpid(), "time": now, "version": __version__})
-        if getattr(self, "owns_lock", False):
-            # only the holder keeps the lock fresh (2026-11-25: a queued request's beat kept a dead runner's
-            # lock fresh, and every request after it queued forever)
-            try:
-                os.utime(lock_path(), None)
-            except OSError:
-                pass
+        # the lock needs no freshening: labt's operating-system lock is held as long as this process runs
 
     # the laser-on time (T9.49, 2 Dec: a held series kept the beam on 165 s and nothing said so): every hold
     # counted from the shutter's opening to its release, wherever it is set or cleared
@@ -891,18 +902,18 @@ def holder_alive(holder) -> bool:
 
 
 def free_lock_of(folder: Path) -> bool:
-    """Removes the instrument lock if this request holds it (a request that ended without its runner)."""
-    lp = lock_path()
-    if read_json(lp, {}).get("request") == str(folder):
+    """The instrument lock of a request that ended without its runner: released when this process holds it for that
+    request; else its record removed when nobody holds the lock (the operating-system lock went with the process)."""
+    lk = _lock()
+    if lk.held_here() == str(folder):
+        return lk.release(str(folder))
+    if lk.record().get("request") == str(folder) and lk.holder() is None:
         try:
-            lp.unlink()
+            lock_path().unlink()
             return True
         except OSError:
             return False
     return False
-
-
-ACTION_LOCK_MAX_S = 7200.0     # a direct action's lock (instrument set, shutter_verify...) older than this is free
 
 
 class InstrumentBusy(Exception):
@@ -938,121 +949,76 @@ def _stop_came_late(state: dict, ctx, folder: Path, studies) -> None:
 
 
 def lock_alive(d: dict) -> bool:
-    """Whether the instrument lock's holder still runs: a request (its runner's heartbeat), or a direct action
-    (`instrument set`, shutter_verify, laser_on...: its process, from any ls6t process on this PC; from another host,
-    or when the process cannot be seen, its age)."""
-    holder = d.get("request")
-    if holder and (Path(str(holder)) / "request.json").exists():
-        return holder_alive(holder)
-    age = time.time() - float(d.get("time") or 0)
-    if age > ACTION_LOCK_MAX_S:
+    """Whether d (a lock record) is who holds the instrument now: labt's lock decides (its holder's process holds the
+    operating-system lock), so a record whose process is gone, or one an earlier holder left, is not alive."""
+    h = current_lock()
+    if not h or not d:
         return False
-    if d.get("host") not in (None, _host()):
-        return True
-    return pid_alive(d.get("pid")) is not False
+    if d.get("action") or h.get("action"):
+        return d.get("action") == h.get("action") and d.get("pid") == h.get("pid")
+    return str(d.get("request") or "") == str(h.get("request") or "")
 
 
 def other_lock() -> dict | None:
-    """The instrument lock when another request or process holds it (not this process's own direct action)."""
-    d = read_json(lock_path(), None)
-    if not d:
+    """Who holds the instrument when it is another request or process (not this process's own direct action)."""
+    h = current_lock()
+    if not h:
         return None
-    if d.get("action") and d.get("pid") == os.getpid() and d.get("host") in (None, _host()):
+    if h.get("action") and str(_lock().held_here() or "").startswith("action:"):
         return None
-    return d
+    return h
 
 
 class instrument_action:
     """The instrument lock held by a direct action (Nicola, 2026-12-01: two ls6t MCP servers, the desktop app's and
     one over SSH, share LS6T_HOME): requests and other direct actions wait or are refused meanwhile. Re-entrant
-    within one process."""
+    within one process. labt's lock (2026.12.10.8): the action's process holds it, so no age limit is needed."""
 
     def __init__(self, what: str):
         self.what, self.mine = what, False
 
     def __enter__(self):
-        lp = lock_path()
-        lp.parent.mkdir(parents=True, exist_ok=True)
-        for _ in range(5):
-            try:
-                fd = os.open(lp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            except FileExistsError:
-                d = read_json(lp, {}) or {}
-                if d.get("action") and d.get("pid") == os.getpid() and d.get("host") in (None, _host()):
-                    return self                       # this process already holds it (a nested action)
-                if d and lock_alive(d):
-                    who = d.get("request") or d.get("action")
-                    raise InstrumentBusy(f"the instrument is busy with {who}"
-                                         + (f" (ls6t process {d.get('pid')} on {d.get('host')})" if d.get("action")
-                                            else "") + ": wait or cancel it")
-                try:
-                    lp.unlink()
-                except OSError:
-                    pass
-                continue
-            with os.fdopen(fd, "w") as fh:
-                fh.write(json.dumps({"request": None, "action": self.what, "pid": os.getpid(), "host": _host(),
-                                     "time": time.time()}))
-            self.mine = True
-            return self
-        raise InstrumentBusy("the instrument lock could not be taken")
+        lk = _lock()
+        if str(lk.held_here() or "").startswith("action:"):
+            return self                               # this process already holds it (a nested action)
+        busy = lk.take(f"action:{self.what}", extra={"action": self.what, "time": time.time()})
+        if busy:
+            who = busy.get("action") or busy.get("request") or "another ls6t process"
+            raise InstrumentBusy(f"the instrument is busy with {who}"
+                                 + (f" (ls6t process {busy.get('pid')} on {busy.get('host')})" if busy.get("action")
+                                    else "") + ": wait or cancel it")
+        self.mine = True
+        return self
 
     def __exit__(self, *exc):
         if self.mine:
-            d = read_json(lock_path(), {}) or {}
-            if d.get("pid") == os.getpid() and d.get("action") == self.what:
-                try:
-                    lock_path().unlink()
-                except OSError:
-                    pass
+            _lock().release(f"action:{self.what}")
         return False
 
 
+QUEUE_MAX_S = 7 * 24 * 3600.0          # a queued request waits for the instrument at most this long
+
+
 def _acquire_lock(folder: Path, ctx_beat) -> None:
-    lp = lock_path()
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    while True:
-        try:
-            fd = os.open(lp, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            with os.fdopen(fd, "w") as fh:
-                lk_ = {"request": str(folder), "pid": os.getpid(), "time": time.time()}
-                if config.facility_active():        # who has the instrument (a facility session shows it)
-                    from .facility import current_user
-                    lk_["user"] = current_user()
-                fh.write(json.dumps(lk_))
-            return
-        except FileExistsError:
-            try:
-                age = time.time() - lp.stat().st_mtime
-                d_ = read_json(lp, {}) or {}
-                holder = d_.get("request") or d_.get("action")
-            except OSError:
-                continue
-            # a direct action (instrument set, shutter_verify...) is judged by its process, not by the request's
-            # heartbeat: until 2026.12.01.1 a request took `instrument set`'s lock for a dead one and removed it
-            stale_ = (age > LOCK_STALE_S and not d_.get("action")) or not lock_alive(d_)
-            if holder == str(folder) or stale_:
-                try:
-                    lp.unlink()
-                except OSError:
-                    pass
-                continue
-            write_json(folder / "state.json", {"state": "queued", "reason": f"the instrument is busy with {holder}",
-                                               "time": time.time()})
-            from . import lifecycle
-            if (folder / "cancel").exists() or lifecycle.stop_for_update(folder):
-                raise Stop("cancelled while queued", "cancel")
-            ctx_beat()
-            time.sleep(2)
+    """The instrument for this request: labt's lock, waiting in the queue while another holds it (ADOPTING_LABT
+    11.4): the queued state says who, and a STOP (or the installer's request to end) ends the wait."""
+    from . import lifecycle
+
+    def queued(holder: dict) -> None:
+        who = holder.get("action") or holder.get("request")
+        write_json(folder / "state.json", {"state": "queued", "reason": f"the instrument is busy with {who}",
+                                           "time": time.time()})
+        if (folder / "cancel").exists() or lifecycle.stop_for_update(folder):
+            raise Stop("cancelled while queued", "cancel")
+        ctx_beat()
+    busy = _lock().take(str(folder), extra={"time": time.time()}, wait_s=QUEUE_MAX_S, poll_s=2,
+                        while_waiting=queued)
+    if busy:
+        raise Stop(f"the instrument stayed busy with {busy.get('action') or busy.get('request')}", "busy")
 
 
 def _release_lock(folder: Path):
-    lp = lock_path()
-    if read_json(lp, {}).get("request") == str(folder):
-        try:
-            lp.unlink()
-        except OSError:
-            pass
+    _lock().release(str(folder))
 
 
 def run_request(folder: Path | str) -> dict:

@@ -77,7 +77,7 @@ def state(read_status: bool = True, last_status: dict | None = None) -> dict:
     """What every panel shows (read only)."""
     from .status_ui import collect
     c = collect(read_status=read_status, last_status=last_status)
-    lock = c["_lock"] if "_lock" in c else runner.read_json(runner.lock_path(), None)
+    lock = c["_lock"] if "_lock" in c else runner.current_lock()
     req = c["_active_req"] if "_active_req" in c else _active_request(lock)
     if "_hb" in c:
         hb = c["_hb"]
@@ -147,7 +147,7 @@ def act(cmd: dict) -> dict:
     """STOP (as `ls6t cancel`) or an answer to the question the request waits for ({"op": "answer", "answer", "seq",
     "by": "panel" (default) or "chat"}: each needs its own setting, operator.panel_answers / chat_answers)."""
     op = str((cmd or {}).get("op") or "")
-    lock = runner.read_json(runner.lock_path(), None)
+    lock = runner.current_lock()
     req = _active_request(lock)
     if op == "stop":
         if req is None:

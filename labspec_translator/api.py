@@ -9,7 +9,6 @@ import os
 import platform
 import re
 import secrets
-import subprocess
 import sys
 import threading
 import time
@@ -293,27 +292,12 @@ def _new_folder() -> Path:
     return f
 
 
-def _spawn(folder: Path):
-    cmd = [sys.executable, "-m", "labspec_translator.cli", "run-request", str(folder)]
-    log = open(folder / "runner.log", "ab")
-    env = dict(os.environ)
-    here = str(Path(__file__).resolve().parents[1])     # the package's parent: also works from a source checkout
-    env["PYTHONPATH"] = here + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    kw = dict(stdin=subprocess.DEVNULL, stdout=log, stderr=log, close_fds=True, cwd=str(folder), env=env)
-    if os.name == "nt":
-        detached, group, breakaway, nowin = 0x00000008, 0x00000200, 0x01000000, 0x08000000
-        try:   # outlive the MCP server's job object when Windows allows it
-            subprocess.Popen(cmd, creationflags=detached | group | breakaway, **kw)
-            how = "detached (outside the app's job)"
-        except OSError:
-            subprocess.Popen(cmd, creationflags=detached | group | nowin, **kw)
-            how = ("detached, but inside the app's job: Windows ends it with the MCP server if the app ends that "
-                   "process")
-    else:
-        subprocess.Popen(cmd, start_new_session=True, **kw)
-        how = "detached (own session)"
-    log.close()
-    return how
+def _spawn(folder: Path) -> str:
+    """The request's runner in its own process, detached (labt's procs.spawn_detached, ADOPTING_LABT 11.1: the same
+    lines ls6t had): stdout and stderr to runner.log, outside the chat app's job on Windows when allowed. Returns how."""
+    from lab_translator import procs
+    return procs.spawn_detached([sys.executable, "-m", "labspec_translator.cli", "run-request", str(folder)], folder,
+                                pythonpath=Path(__file__).resolve().parents[1])
 
 
 def log_rejected(tool: str, args, errors) -> None:
@@ -830,8 +814,16 @@ def confirm(request: str, answer: str, question_id: str) -> dict:
     awaiting_confirmation). Only with operator.chat_answers (a person's setting); only the request holding the
     instrument; question_id must name the question still waiting."""
     folder = _resolve(request)
+    # on a facility PC a chat answers only its own account's go-ahead (labt's rule: goahead.chat_refusal). _resolve
+    # already keeps a chat to its own account's output folder; this does not depend on how the folders are set up.
+    # The chat_answers setting is checked below (panel.act), with ls6t's own words.
+    from lab_translator.goahead import chat_refusal
+    owner = (runner.read_json(folder / "request.json", {}) or {}).get("user")
+    why = chat_refusal(True, owner, facility.current_user(), config.facility_active())
+    if why:
+        return {"ok": False, "error": why, "request": str(folder)}
     from . import panel as PN
-    lock = runner.read_json(runner.lock_path(), None)
+    lock = runner.current_lock()                 # labt's lock: only a live holder (2026.12.10.8)
     active = PN._active_request(lock)
     if active is None or Path(active).resolve() != folder.resolve():
         return {"ok": False, "error": f"{folder.name} is not the request holding the instrument: nothing of it waits "

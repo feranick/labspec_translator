@@ -23,3 +23,22 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("LS6T_CONFIRM", "request")
     yield
     S.stop_all()
+    _release_held_locks()
+
+
+def _release_held_locks():
+    """An instrument lock a test left held by this process (labt's lock, 2026.12.10.8: held until released, so a
+    test that took one for a fake request and did not release it must not keep it into the next test)."""
+    try:
+        from lab_translator import lock as L
+    except ImportError:
+        return
+    with L._GUARD:
+        held = list(L._HELD.values())
+        L._HELD.clear()
+    for fl, _request in held:
+        if fl is not None:
+            try:
+                fl.release()
+            except OSError:
+                pass

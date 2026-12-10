@@ -25,6 +25,58 @@ def run_inline(studies, wait=120):
     return api.status(s["request"], wait_s=wait)
 
 
+class hold_lock:
+    """The instrument lock (labt's, 2026.12.10.8) held by this process for `request`, as a runner holds it: a real
+    holder, where tests used to write a lock record (a record alone is no holder now). A context manager, or call
+    .release()."""
+
+    def __init__(self, request, **extra):
+        self.request = str(request)
+        busy = runner._lock().take(self.request, extra=dict({"time": time.time()}, **extra))
+        assert busy is None, busy
+
+    def release(self):
+        runner._lock().release(self.request)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+        return False
+
+
+class lock_held_elsewhere:
+    """The instrument lock held by another process (another ls6t's direct action or request) until the block ends:
+    a real holder of labt's operating-system lock."""
+
+    CODE = ("import json, sys\nfrom lab_translator.lock import InstrumentLock\n"
+            "busy = InstrumentLock(sys.argv[1]).take(sys.argv[2], extra=json.loads(sys.argv[3]))\n"
+            "print('busy' if busy else 'held', flush=True)\nsys.stdin.read()\n")
+
+    def __init__(self, request, **extra):
+        import subprocess
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT)] + [p for p in sys.path if p]))
+        self.p = subprocess.Popen([sys.executable, "-c", self.CODE, str(runner.lock_path()), str(request),
+                                   json.dumps(dict({"time": time.time()}, **extra))],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+        line = self.p.stdout.readline().strip()
+        assert line == "held", line
+        self.pid = self.p.pid
+
+    def release(self):
+        if self.p.poll() is None:
+            self.p.stdin.close()
+            self.p.wait(10)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+        return False
+
+
 def _profile_with_shutter(tmp_path, **limits):
     sim = S.ensure(config.active_bridge_dir())
     b = bridge.Bridge()
@@ -55,4 +107,4 @@ def _flake_map(engine):
                   "process": {"peaks": [{"name": "G", "near_cm1": 1585}]}}}
 
 
-__all__ = ["ROOT", "EXAMPLES", "SETUP", "run_inline", "_profile_with_shutter", "_flake_map", "api", "bridge", "config", "plan", "runner", "spectra", "F", "P", "S", "np", "pytest", "json", "os", "re", "sys", "time", "Path"]
+__all__ = ["ROOT", "EXAMPLES", "SETUP", "run_inline", "hold_lock", "lock_held_elsewhere", "_profile_with_shutter", "_flake_map", "api", "bridge", "config", "plan", "runner", "spectra", "F", "P", "S", "np", "pytest", "json", "os", "re", "sys", "time", "Path"]

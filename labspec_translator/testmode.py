@@ -314,7 +314,7 @@ def call(verb: str, params: dict | None = None, step_id: str | None = None, time
         return {"ok": False, "error": "quit ends the bridge: the maintainer stops it in LabSpec when a test says so"}
     if verb not in VERBS:
         return {"ok": False, "error": f"verb {verb!r}: one of {', '.join(VERBS)}"}
-    if runner.read_json(runner.lock_path(), None):
+    if runner.current_lock():
         return {"ok": False, "error": "a request holds the instrument: wait for it or cancel it"}
     prof = P.load()
     if verb == "move" and str(p.get("motor", "")).lower() in prof["motors"] and prof["motors"].get(

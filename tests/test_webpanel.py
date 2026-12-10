@@ -498,8 +498,8 @@ def test_a_yes_from_the_page_for_other_computers_reaches_the_request(net):
     (f / "runner.json").write_text(json.dumps({"time": time.time(), "pid": os.getpid()}))
     # the request holds the instrument while it waits (as a real one does): the panel's refresh then reads no status,
     # which would queue behind the question in the bridge
-    from labspec_translator import runner
-    runner.write_json(runner.lock_path(), {"request": str(f), "pid": os.getpid(), "time": time.time()})
+    from helpers import hold_lock
+    held = hold_lock(f)
     (config.active_bridge_dir() / "sim_remote_wait").write_text("1")      # the sim operator is away from LabSpec
     got = {}
     th = threading.Thread(target=lambda: got.update(Bridge().call("confirm", timeout_s=60, remote=1,
@@ -524,7 +524,7 @@ def test_a_yes_from_the_page_for_other_computers_reaches_the_request(net):
     th.join(10)
     assert got.get("answer") == "yes" and got.get("answered_in") == "the ls6t panel", got
     api.profile_set("operator.panel_answers", "false")
-    runner.lock_path().unlink()
+    held.release()
 
 
 def test_panel_access_when_nothing_serves_the_page():

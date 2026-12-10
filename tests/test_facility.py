@@ -460,3 +460,29 @@ def test_reanalyse_runs_in_a_process_of_its_own():
     assert (config.home, config.out_dir, xcal.get, xcal.age_min, xcal.age_h, RC.labspec_started_time) == before
     bad = R.reanalyse_isolated(Path(folder), correction="nope")
     assert not bad["ok"] and "correction" in bad["error"]
+
+
+def test_a_users_chat_answers_only_its_own_accounts_go_ahead(fac, tmp_path, monkeypatch):
+    """labt's rule (white paper 11.2 / goahead.chat_refusal): on a facility PC a chat answers only its own account's
+    go-ahead. Another account's requests are outside this account's output folder (confirm cannot name them); and a
+    request of another account found inside it (a shared LS6T_OUT) is refused by its owner, before anything else."""
+    _as_user(monkeypatch, allowed=True, kinds=["spectrum"])
+    # another account's request, in its own folder: not reachable at all
+    theirs = tmp_path / "other_account_runs" / "run_29991231_235959_x"
+    theirs.mkdir(parents=True)
+    (theirs / "request.json").write_text(json.dumps({"user": "LAB\\other"}))
+    with pytest.raises(ValueError, match="not a request under"):
+        api.confirm(str(theirs), "yes", "1")
+    # one inside this account's output folder, but another account's: refused for its owner
+    shared = config.out_dir() / "run_29991231_235959_y"
+    shared.mkdir(parents=True)
+    (shared / "request.json").write_text(json.dumps({"user": "LAB\\other"}))
+    r = api.confirm(str(shared), "yes", "1")
+    assert not r["ok"] and "another account's" in r["error"], r
+    # this account's own: the rule lets it through (then the usual checks: here, no question is waiting)
+    mine = config.out_dir() / "run_29991231_235959_z"
+    mine.mkdir(parents=True)
+    (mine / "request.json").write_text(json.dumps({"user": ME.upper()}))         # accounts match whatever the case
+    r = api.confirm(str(mine), "yes", "1")
+    assert not r["ok"] and "another account's" not in r["error"], r
+    assert "no question is waiting" in r["error"] or "not the request holding" in r["error"], r

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from helpers import SETUP
+from helpers import SETUP, hold_lock
 from labspec_translator import api, config, facility as FA, facility_session as FS
 from labspec_translator import profile as P, runner
 from labspec_translator import sim as S
@@ -261,14 +261,10 @@ def test_runs_within_the_session_and_outliving_it(sess):
 
 def test_another_accounts_request_holds_the_raman(fac):
     _need_mcp()
-    runner.write_json(runner.lock_path(), {"request": "x", "pid": os.getpid(), "time": time.time(),
-                                           "user": "LAB\\other"})
-    try:
+    with hold_lock("x", user="LAB\\other"):          # another account's request holds the instrument
         with pytest.raises(sessions.Refused) as e:
             FS._session(None, "127.0.0.1")
         assert "LAB\\other's request is running on the Raman" in str(e.value)
-    finally:
-        runner.lock_path().unlink()
 
 
 def test_the_longest_session_waits_for_a_running_request(sess):
@@ -279,9 +275,9 @@ def test_the_longest_session_waits_for_a_running_request(sess):
     (f / "request.json").write_text("{}")
     (f / "state.json").write_text(json.dumps({"state": "running", "pid": os.getpid()}))
     (f / "runner.json").write_text(json.dumps({"time": now, "pid": os.getpid()}))          # its runner's heartbeat
-    runner.write_json(runner.lock_path(), {"request": str(f), "pid": os.getpid(), "time": now, "user": ME})
+    held = hold_lock(f, user=ME)
     assert sess.tick(now) is None and sess.own_running()                # held open by this account's request
-    runner.lock_path().unlink()
+    held.release()
     (f / "state.json").write_text(json.dumps({"state": "done"}))
     assert sess.tick(now + 1) is None and sess.grace_until == pytest.approx(now + 1 + sessions.GRACE_S)
     assert sess.tick(now + sessions.GRACE_S + 5) == "the longest session for this account ended"
@@ -311,8 +307,7 @@ def test_a_user_sees_no_other_accounts_details(sess):
     """jobs and study_format: another account's request is named by its account, not its folder; only this
     account's refused calls; no instrument action log."""
     tok = _pair(sess)
-    runner.write_json(runner.lock_path(), {"request": r"C:\Users\other\ls6t_runs\run_x", "pid": os.getpid(),
-                                           "time": time.time(), "user": "LAB\\other"})
+    held = hold_lock(r"C:\Users\other\ls6t_runs\run_x", user="LAB\\other")
     try:
         api.log_rejected("run_studies", {"x": 1}, ["mine"])
         rows = Path(config.home() / "rejected_log.jsonl")
@@ -325,7 +320,7 @@ def test_a_user_sees_no_other_accounts_details(sess):
         st = _call(sess, "study_format", token=tok)[1]["status"]
         assert "other\\ls6t_runs" not in json.dumps(st) and "LAB\\\\other" in json.dumps(st)
     finally:
-        runner.lock_path().unlink()
+        held.release()
 
 
 def test_a_request_that_outlived_its_session_says_so(sess):

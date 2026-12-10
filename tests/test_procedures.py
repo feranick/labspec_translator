@@ -2016,13 +2016,11 @@ def test_unsettled_repeats_store_nothing_and_laser_off_cancels_the_running_reque
     monkeypatch.undo()
     # laser_off while a request holds the instrument: it is cancelled so it does not re-hold
     live = _fake_request("run_20261125_152000_live02", "running", beat_age_s=1)
-    lp = runner.lock_path()
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    lp.write_text(json.dumps({"request": str(live), "pid": os.getpid(), "time": time.time()}))
+    held = hold_lock(live)                         # it holds the instrument (labt's lock)
     S.ensure(config.active_bridge_dir())
     o = api.instrument("laser_off")
     assert o.get("cancelled_request") == str(live) and (live / "cancel").exists()
-    lp.unlink()
+    held.release()
 
 
 def test_live_runner_is_not_called_interrupted():
@@ -4066,16 +4064,16 @@ def test_xy_mode_unknown_raw_and_the_instrument_lock_shared_with_direct_actions(
     st = api.instrument("status")["status"]
     assert st["xy_coordinates_raw"] == "unknown" and st["xy_coordinates"].startswith("absolute"), st
     # another live process's direct action holds the lock: this one's direct actions and requests are refused / wait
+    # (labt's lock, 2026.12.10.8: a real holder of the operating-system lock in another process)
     lp = R.lock_path()
-    lp.parent.mkdir(parents=True, exist_ok=True)
-    other = {"request": None, "action": "shutter_verify", "pid": _os.getppid(), "host": R._host(), "time": time.time()}
-    lp.write_text(json.dumps(other))
-    r = api.set_instrument({"hole_um": 300})
-    assert not r["ok"] and "busy with shutter_verify" in r["error"], r
-    assert R.lock_alive(json.loads(lp.read_text()))
-    # a dead process's lock is free
-    lp.write_text(json.dumps(dict(other, pid=999999)))
-    assert not R.lock_alive(json.loads(lp.read_text()))
+    with lock_held_elsewhere("action:shutter_verify", action="shutter_verify") as other:
+        r = api.set_instrument({"hole_um": 300})
+        assert not r["ok"] and "busy with shutter_verify" in r["error"], r
+        rec = json.loads(lp.read_text())
+        assert rec["pid"] == other.pid and R.lock_alive(dict(rec, request=None))
+    # its process gone, its record left behind: no holder, whatever the record's pid says
+    lp.write_text(json.dumps(dict(rec, pid=_os.getpid())))
+    assert not R.lock_alive(dict(rec, request=None)) and R.current_lock() is None
     assert api.set_instrument({"hole_um": 300})["ok"]
     assert not lp.exists()                      # released after the action
     # nested direct actions in one process (instrument -> set_instrument) do not refuse themselves
@@ -4152,12 +4150,9 @@ def test_status_ui_collect_and_window_without_a_display():
     assert c["bridge"]["running"] and c["status"]["laser_nm"] and c["holder"] is None, c
     assert c["request"]["state"] == "done" and c["spectrum"] and len(c["spectrum"]["x"]) > 10
     # while something holds the instrument: no bridge read, the last status shown again
-    lp = RC.lock_path()
-    lp.write_text(json.dumps({"request": None, "action": "shutter_verify", "pid": os.getppid(), "host": RC._host(),
-                              "time": time.time()}))
-    c2 = U.collect(read_status=True, last_status={"laser_nm": 532})
+    with lock_held_elsewhere("action:shutter_verify", action="shutter_verify"):
+        c2 = U.collect(read_status=True, last_status={"laser_nm": 532})
     assert c2["holder"]["action"] == "shutter_verify" and "not read while" in c2["status_from"], c2["status_from"]
-    lp.unlink()
 
     # the window's code on a stand-in tkinter (no display here)
     class Var:
