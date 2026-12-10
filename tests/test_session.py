@@ -178,12 +178,23 @@ def test_panel_access_in_a_session_is_labts(sess, monkeypatch):
     assert M.panel_access() == {"ok": True, "link": "x"} and seen == [FA.FAC]
 
 
+def _png(w=8, h=8, rgb=(200, 10, 10)) -> bytes:
+    """A small PNG with the standard library (Pillow is not a dependency: the client job has none)."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
 def test_get_image_is_the_image_and_a_line_of_text(sess, tmp_path):
-    from PIL import Image as PImage
     f = config.out_dir() / "run_29991231_235959_img"
     f.mkdir(parents=True)
     (f / "request.json").write_text("{}")
-    PImage.new("RGB", (8, 8), (200, 10, 10)).save(f / "a.png")
+    (f / "a.png").write_bytes(_png())
     tok = _pair(sess)
     st, r = _call(sess, "get_image", {"path": str(f / "a.png")}, token=tok)
     assert st == 200 and not r["_isError"], r
