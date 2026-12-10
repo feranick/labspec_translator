@@ -1783,17 +1783,18 @@ def labspec_started_time() -> tuple[str | None, float | None]:
     return str(started), _parse_ts(started)
 
 
-def labspec_restart_note() -> str | None:
+def labspec_restart_note(sc: dict | None = None) -> str | None:
     """LabSpec started again since ls6t last saw it: Z then reads from a new zero (Nicola, 2026-11-27: Z read 0 after a
     restart with the stage still at the focus), so Z positions kept from before may no longer hold. Said until a focus
     is found in the new session. LabSpec's start comes from its windows (this Windows session) or from the bridge
     (inside LabSpec); when neither can tell, a bridge restart counts as a possible LabSpec restart (Nicola,
     2026-12-01: over SSH nothing was said, and the Z guard did not apply)."""
-    try:
-        from .bridge import session_context
-        sc = session_context()
-    except Exception:  # noqa: BLE001
-        sc = {}
+    if sc is None:
+        try:
+            from .bridge import session_context
+            sc = session_context()
+        except Exception:  # noqa: BLE001
+            sc = {}
     started, bs = sc.get("labspec_started"), sc.get("bridge_started")
     # a bridge that is not running tells what was (Nicola, 4 Dec: its 8 h old heartbeat gave LabSpec's start of the
     # afternoon, read as a "restart" back from the evening's start, and written over it): neither its LabSpec start

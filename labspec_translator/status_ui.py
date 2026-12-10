@@ -36,7 +36,7 @@ def _tail_jsonl(p: Path, n: int = 1) -> list:
     return tail_jsonl(p, n)
 
 
-def _request_view(folder: Path) -> dict:
+def _request_view(folder: Path, include_spectrum: bool = True) -> dict:
     """A request's state, its studies, the one running (stage, point / points, estimate) and its newest spectrum."""
     st = runner.read_json(folder / "state.json", {}) or {}
     names = list(runner.read_json(folder / "studies.json", {}) or {})
@@ -56,33 +56,47 @@ def _request_view(folder: Path) -> dict:
         if prog.get("started"):
             out["running_min"] = round((time.time() - float(prog["started"])) / 60, 1)
     # the newest spectrum written by any study of the request
-    newest = None
-    for n in names:
-        sp_dir = folder / n / "spectra"
-        if sp_dir.exists():
-            for f in sp_dir.glob("p*.txt"):
-                if newest is None or f.stat().st_mtime > newest.stat().st_mtime:
-                    newest = f
-    if newest is not None:
-        out["latest_spectrum"] = str(newest)
+    if include_spectrum:
+        newest, newest_mt = None, -1.0
+        for n in names:
+            sp_dir = folder / n / "spectra"
+            if sp_dir.exists():
+                for f in sp_dir.glob("p*.txt"):
+                    try:
+                        mt = f.stat().st_mtime
+                    except OSError:
+                        continue
+                    if mt > newest_mt:
+                        newest, newest_mt = f, mt
+        if newest is not None:
+            out["latest_spectrum"] = str(newest)
     return out
+
+
+_SPEC_CACHE: dict = {"key": None, "value": None}
 
 
 def _spectrum_xy(path: str, laser_nm) -> dict | None:
     try:
+        st = Path(path).stat()
+        key = (path, st.st_mtime_ns, st.st_size, None if laser_nm is None else float(laser_nm))
+        if _SPEC_CACHE["key"] == key:
+            return _SPEC_CACHE["value"]
         sp = spectra.read(path)
         x = sp["x"]
         unit = sp["meta"].get("x_unit", "nm")
         if laser_nm:
             x, unit = spectra.to_shift(x, unit, float(laser_nm))
         xs, ys = spectra.sort_xy(x, sp["y"])
-        return {"x": [float(v) for v in xs], "y": [float(v) for v in ys], "unit": unit, "file": Path(path).name,
-                "time": time.strftime("%H:%M:%S", time.localtime(Path(path).stat().st_mtime))}
+        res = {"x": [float(v) for v in xs], "y": [float(v) for v in ys], "unit": unit, "file": Path(path).name,
+               "time": time.strftime("%H:%M:%S", time.localtime(st.st_mtime))}
+        _SPEC_CACHE["key"], _SPEC_CACHE["value"] = key, res
+        return res
     except Exception:  # noqa: BLE001 - a half-written file: next refresh
         return None
 
 
-def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
+def collect(read_status: bool = True, last_status: dict | None = None, include_spectrum: bool = True) -> dict:
     """Everything the window shows, read only. read_status: read the instrument's set-up from the bridge (only when
     nothing holds the instrument); otherwise last_status is shown again, marked as such."""
     from .bridge import Bridge, hb_alive, session_context
@@ -101,7 +115,10 @@ def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
     except Exception:  # noqa: BLE001
         out["session"] = {}
     try:
-        out["restart_note"] = runner.labspec_restart_note()
+        try:
+            out["restart_note"] = runner.labspec_restart_note(out["session"])
+        except TypeError:
+            out["restart_note"] = runner.labspec_restart_note()
     except Exception:  # noqa: BLE001
         out["restart_note"] = None
     lock = runner.current_lock()          # labt's lock: only a live holder (2026.12.10.8)
@@ -124,7 +141,7 @@ def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
                 break
         if req_dir is None and runs:
             req_dir = runs[0]
-    out["request"] = _request_view(req_dir) if req_dir is not None else None
+    out["request"] = _request_view(req_dir, include_spectrum=include_spectrum) if req_dir is not None else None
     # the set-up
     status, status_from = last_status, "the last read"
     # only with the bridge idle: a status read queued behind a command (an operator question, a long move) would
@@ -144,7 +161,7 @@ def collect(read_status: bool = True, last_status: dict | None = None) -> dict:
     out["status"] = status
     out["status_from"] = status_from if status else "not read yet"
     laser_nm = (status or {}).get("laser_nm")
-    if out["request"] and out["request"].get("latest_spectrum"):
+    if include_spectrum and out["request"] and out["request"].get("latest_spectrum"):
         out["spectrum"] = _spectrum_xy(out["request"]["latest_spectrum"], laser_nm)
     active_req = None
     try:

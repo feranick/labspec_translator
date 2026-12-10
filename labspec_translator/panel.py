@@ -76,7 +76,7 @@ def question(req: Path | None, hb: dict | None) -> dict | None:
 def state(read_status: bool = True, last_status: dict | None = None) -> dict:
     """What every panel shows (read only)."""
     from .status_ui import collect
-    c = collect(read_status=read_status, last_status=last_status)
+    c = collect(read_status=read_status, last_status=last_status, include_spectrum=False)
     lock = c["_lock"] if "_lock" in c else runner.current_lock()
     req = c["_active_req"] if "_active_req" in c else _active_request(lock)
     if "_hb" in c:
@@ -225,10 +225,15 @@ def feed(inp=None, out=None, interval: float = 1.0, max_lines: int | None = None
         done.set()
 
     threading.Thread(target=reader, daemon=True).start()
-    last, n = None, 0
+    last, n, next_status, was_held = None, 0, 0.0, False
     while not done.is_set():
         try:
-            s = state(read_status=True, last_status=last)
+            now = time.monotonic()
+            want_status = last is None or was_held or now >= next_status
+            s = state(read_status=want_status, last_status=last)
+            if want_status and str(s.get("status_from") or "").startswith("read at"):
+                next_status = now + 5.0
+            was_held = bool(s.get("holder"))
             last = s.get("_status") or last
             send({"state": page_state(s)})
         except (BrokenPipeError, OSError):
@@ -255,9 +260,15 @@ class LocalSource:
         threading.Thread(target=self._loop, daemon=True).start()
 
     def _loop(self):
+        next_status, was_held = 0.0, False
         while not self._stop.is_set():
             try:
-                s = state(read_status=True, last_status=self._last)
+                now = time.monotonic()
+                want_status = self._last is None or was_held or now >= next_status
+                s = state(read_status=want_status, last_status=self._last)
+                if want_status and str(s.get("status_from") or "").startswith("read at"):
+                    next_status = now + 5.0
+                was_held = bool(s.get("holder"))
                 self._last = s.get("_status") or self._last
                 self._state = dict(page_state(s), connection={"ok": True, "where": "this PC"})
             except Exception as exc:  # noqa: BLE001

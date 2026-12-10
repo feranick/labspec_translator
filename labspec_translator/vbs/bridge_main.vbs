@@ -79,11 +79,12 @@ Set gViews = CreateObject("Scripting.Dictionary")
 
 ' ---------------------------------------------------------------- heartbeat and operator
 Sub Beat(state, force)
-    Dim ts
+    Dim tmp, ts
     If Not force And Elapsed(gLastBeat) < 0.8 Then Exit Sub
     gLastBeat = Timer
     On Error Resume Next
-    Set ts = fso.CreateTextFile(gHb, True, True)
+    tmp = gHb & ".tmp"
+    Set ts = fso.CreateTextFile(tmp, True, True)
     ts.WriteLine "state=" & state
     ts.WriteLine "verb=" & gVerb
     ts.WriteLine "blocking=" & gBlocking        ' the motor of a blocking LabSpec move in progress: no beats meanwhile
@@ -104,6 +105,8 @@ Sub Beat(state, force)
     If CStr(gLabSpecPid) <> "" Then ts.WriteLine "labspec_pid=" & gLabSpecPid
     If gBridgeStarted <> "" Then ts.WriteLine "bridge_started=" & gBridgeStarted
     ts.Close
+    If fso.FileExists(gHb) Then fso.DeleteFile gHb, True
+    fso.MoveFile tmp, gHb
     Err.Clear
     On Error GoTo 0
 End Sub
