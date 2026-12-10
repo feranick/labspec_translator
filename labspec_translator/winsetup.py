@@ -208,7 +208,9 @@ def facility_setup(admins: list, log: Log) -> bool:
         return False
     log(f"facility folder: {r['facility']} ({'made' if r['made'] else 'already there'}; policy "
         f"{'made: nobody is allowed yet' if r['policy_made'] else 'kept'})"
-        + (f"; copied from your ls6t folder: {', '.join(r['copied'])}" if r.get("copied") else ""))
+        + (f"; copied from your ls6t folder: {r['copied']} file(s)" if r.get("copied") else "")
+        + (f", {r['copied_to_live']} into live\\" if r.get("copied_to_live") else "")
+        + (f"; moved into live\\: {', '.join(r['moved_to_live'])}" if r.get("moved_to_live") else ""))
     pol, errs = FA.load_policy()
     want = [FA.current_user()] + [a.strip() for a in admins if a and a.strip()]
     if pol is not None:
@@ -283,7 +285,7 @@ def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, c
             # folders, so starting it works the same (audit, 3 Dec)
             api.install_bridge(old_vbs)
             log(f"LabSpec scripts also rewritten in {old_vbs} (they now use the facility folder; prefer "
-                f"{_cfg.home() / 'vbs'} in LabSpec's script list)")
+                f"{_cfg.install_home() / 'vbs'} in LabSpec's script list)")
         from . import profile as P
         prof = P.load()               # makes the profile from the bridge's last inventory, if there is one
         if prof.get("auto"):

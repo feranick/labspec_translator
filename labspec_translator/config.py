@@ -55,8 +55,18 @@ def home() -> Path:
     """The instrument's folder: the facility folder in facility mode (LS6T_HOME is then ignored: every account must
     share the lock, the profile and the learned data), else LS6T_HOME (~/ls6t). Requests stay per account (out_dir)."""
     if facility_active():
-        return facility_dir()
+        # labt (2026.12.09.5): what changes while the Raman runs, written by whoever measures, is in the facility
+        # folder's live\, the one folder users may write; the profile stays in the folder itself (profile_path)
+        return facility_dir() / "live"
     return account_home()
+
+
+def install_home() -> Path:
+    """Where the LabSpec scripts (vbs\) are written: the facility folder itself on a facility PC (users read them, only
+    Administrators change them: a script anyone could change would run in the next account's LabSpec), else home()."""
+    if facility_active():
+        return facility_dir()
+    return home()
 
 
 def out_dir() -> Path:
@@ -71,7 +81,7 @@ def bridge_dir() -> Path:
     LS6T_HOME: an LLM app's entry, or an older per-user one, must not point one account's ls6t at another folder
     than the bridge's; audit of 2026-12-03)."""
     if facility_active():
-        return facility_dir() / "bridge"
+        return home() / "bridge"                 # live\bridge (2026.12.09.5, labt)
     return _path("LS6T_BRIDGE_DIR", home() / "bridge")
 
 

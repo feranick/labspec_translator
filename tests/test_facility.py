@@ -29,22 +29,24 @@ def fac(tmp_path, monkeypatch):
     P.save(P.load())
     (home / "xcal.json").write_text("{}")
     monkeypatch.setenv("LS6T_FACILITY", str(tmp_path / "facility"))
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
     r = FA.init()
     assert r["ok"] and r["made"] and r["policy_made"], r
-    assert "profile.json" in r["copied"] and "xcal.json" in r["copied"]
-    assert config.home() == tmp_path / "facility" and config.facility_active()
+    # labt (2026.12.09.5): the profile into the folder, the learned data into live\ (users write only there)
+    f = tmp_path / "facility"
+    assert (f / "profile.json").exists() and (f / "live" / "xcal.json").exists() and not (f / "xcal.json").exists()
+    assert config.home() == f / "live" and config.profile_path() == f / "profile.json" and config.facility_active()
     return tmp_path / "facility"
 
 
 def _as_user(monkeypatch, **mine):
     """This account as a facility user (not elevated, not in admins), with these settings of its own."""
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
     pol = json.loads(FA.policy_path().read_text())
     pol["admins"] = []
     pol["users"] = {ME.upper(): mine} if mine else {}           # accounts match whatever their case
     assert FA.save_policy(pol, "test")["ok"]
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: False)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: False)
     assert FA.access()["mode"] == "user"
 
 
@@ -77,7 +79,7 @@ def test_init_and_modes(fac, monkeypatch):
     _as_user(monkeypatch, allowed=True, kinds=["spectrum"])
     assert "policy_entry" not in api.tool_status()["facility"]
     # an admin's status says the instrument's own limits and all kinds apply (T9.46)
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
     st = api.tool_status()["facility"]
     assert st["mode"] == "admin" and st["kinds"] == "all" and "instrument's own" in st["limits"], st
 
@@ -100,7 +102,8 @@ def test_effective_limits_are_the_lowest(fac):
     assert not other["allowed"] and other["kinds"] == ["spectrum"] and other["session_hours_max"] == 4
     p2 = FA.apply_limits(prof, e["limits"])
     assert p2["limits"]["max_filter_pct"] == 25 and p2["limits"]["max_exposure_s"] == 120
-    assert all(las["max_filter_pct"] <= 25 for las in p2["lasers"].values())
+    # each laser's usable cap is the lowest of its own and the global one (labt lowers the global; 2026.12.09.5)
+    assert all(min(las["max_filter_pct"], p2["limits"]["max_filter_pct"]) <= 25 for las in p2["lasers"].values())
     assert p2["limits"]["max_minutes"] == min(prof["limits"]["max_minutes"], 2 * 60)    # its longest request
     assert prof["limits"]["max_filter_pct"] != 25                          # the profile itself is untouched
 
@@ -111,8 +114,8 @@ def test_policy_checks(fac):
     bad = {"version": 1, "limits": {"acq_s_max": mx["acq_s_max"] + 1, "watts": 3}, "defaults": {"kinds": ["x-ray"]},
            "users": {"a": {"allowed": "yes", "email": "nope"}}, "admins": "me"}
     errs = " | ".join(FA.check_policy(bad, prof))
-    for frag in ("above the instrument's own maximum", "limits.watts", "unknown ['x-ray']", "allowed: bool",
-                 "email: an address", "admins: a list"):
+    for frag in ("above the instrument's own", "limits.watts", "x-ray not a kind", "allowed: true or false",
+                 "email: not an address", "admins: a list"):
         assert frag in errs, (frag, errs)
 
 
@@ -179,7 +182,7 @@ def test_admin_only_writes(fac, monkeypatch):
     assert r["ok"], r
     assert json.loads(FA.policy_path().read_text())["limits"] == {"laser_power_pct_max": 40, "acq_s_max": 60}
     r = AP.act({"op": "set_limits", "limits": {"acq_s_max": 1e9}})
-    assert not r["ok"] and "above the instrument's own maximum" in r["errors"][0]
+    assert not r["ok"] and "above the instrument's own" in r["errors"][0]
     r = AP.act({"op": "set_user", "user": "LAB\\jdoe", "settings": {"allowed": True, "kinds": ["spectrum"],
                                                                      "limits": {"laser_power_pct_max": "", "acq_s_max": "30"},
                                                                      "email": "jdoe@lab.example", "request_hours_max": ""}})
@@ -190,7 +193,7 @@ def test_admin_only_writes(fac, monkeypatch):
     assert json.loads(FA.policy_path().read_text())["users"] == {}
     assert [x["change"][:6] for x in FA.policy_log()][:3] == ["user l", "user L", "limits"]
     # listed as admin but not elevated: reads, cannot write
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: False)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: False)
     d = AP.data()
     assert d["ok"] and d["writable"] is False
     r = AP.act({"op": "set_limits", "limits": {"acq_s_max": 10}})
@@ -313,37 +316,24 @@ def test_ls6t_access_user_only_lowers_rights(fac, monkeypatch):
 
 
 def test_the_facility_folders_permissions_plan(tmp_path):
-    """Step 4 (the brief's table): every account changes the instrument's data; usage: each account its own file
-    (CREATOR OWNER), Administrators read all; the policy, its log and facility.json: users read only. Well-known
-    SIDs (any Windows language); what is there already takes it (reset)."""
+    """labt's plan (2026.12.09.5; its own tests check every command): users read the folder (the profile, the bridge
+    scripts), write only live\\ (the lock, the bridge folder, the learned data) and their own usage file; the policy,
+    its log and facility.json: users read only."""
     root = tmp_path / "ls6t"
-    plan = FA.acl_plan(root)
-    cmds = [" ".join(c) for c in plan]
-    assert cmds[0] == (f"icacls {root} /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F "
-                       "*S-1-5-32-545:(OI)(CI)M")
-    assert any(c.startswith(f"icacls {root / '*'} /reset /T") for c in cmds)
+    cmds = [" ".join(c) for c in FA.acl_plan(root)]
+    assert cmds[0].startswith(f"icacls {root} /inheritance:r") and cmds[0].endswith("*S-1-5-32-545:(OI)(CI)RX")
+    live = next(c for c in cmds if c.startswith(f"icacls {root / 'live'} "))
+    assert live.endswith("*S-1-5-32-545:(OI)(CI)M")
     usage = next(c for c in cmds if c.startswith(f"icacls {root / 'usage'} "))
-    assert "*S-1-3-0:(OI)(IO)M" in usage and "*S-1-5-32-545:(RD,WD,AD,X,RA,REA,RC)" in usage
-    assert "(OI)" not in usage.split("*S-1-5-32-545:")[1].split()[0]           # users: this folder only
+    assert "*S-1-3-0:(OI)(IO)M" in usage
     for n in ("policy.json", "policy_log.jsonl", "facility.json"):
         c = next(c for c in cmds if c.startswith(f"icacls {root / n} "))
-        assert c.endswith("*S-1-5-32-544:F *S-1-5-18:F *S-1-5-32-545:R") and "/inheritance:r" in c
-    # the order: the root first, its reset, then usage and the policy files (the reset would undo them)
-    assert cmds.index(usage) > 1 and cmds[-1].startswith(f"icacls {root / 'facility.json'}")
+        assert c.endswith("*S-1-5-32-545:R")
     # run through a stand-in: every command reported, a failure named
     (root / "policy.json").parent.mkdir(parents=True)
     (root / "policy.json").write_text("{}")
-    calls = []
-
-    class R:
-        def __init__(self, rc):
-            self.returncode, self.stdout, self.stderr = rc, "", "Access is denied." if rc else ""
-
-    r = FA.apply_acls(root, run=lambda c: calls.append(c) or R(5 if c[1].endswith("policy.json") else 0))
-    assert not r["ok"] and r["failed"][0]["said"] == "Access is denied." and len(calls) == 4, r
-    # files not there are skipped (policy_log.jsonl, facility.json), and so is an empty usage folder's reset
-    assert not any(c[1].endswith("facility.json") for c in calls)
-    assert not any(c[1] == str(root / "usage" / "*") for c in calls) and any(c[1] == str(root / "*") for c in calls)
+    r = FA.apply_acls(root, run=lambda c: 5 if c[1].endswith("policy.json") else 0)
+    assert not r["ok"] and r["failed"][0]["cmd"].startswith(f"icacls {root / 'policy.json'}")
 
 
 def test_the_per_machine_installers_facility_step(tmp_path, monkeypatch):
@@ -354,7 +344,7 @@ def test_the_per_machine_installers_facility_step(tmp_path, monkeypatch):
     home.mkdir(parents=True, exist_ok=True)
     P.save(P.load())
     monkeypatch.setenv("LS6T_FACILITY", str(tmp_path / "facility"))
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
     log = W.Log(None)
     assert W.facility_setup(["LAB\\second", " "], log) and not log.warnings, log.warnings
     pol, _ = FA.load_policy()
@@ -366,9 +356,9 @@ def test_the_per_machine_installers_facility_step(tmp_path, monkeypatch):
     assert FA.load_policy()[0]["admins"] == [ME, "LAB\\second", "LAB\\kept"]
     # no Administrator: refused, said, nothing made
     monkeypatch.setenv("LS6T_FACILITY", str(tmp_path / "other"))
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: False)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: False)
     log = W.Log(None)
-    assert not W.facility_setup([], log) and "needs a Windows Administrator" in log.warnings[0]
+    assert not W.facility_setup([], log) and "needs an Administrator" in log.warnings[0]
 
 
 def test_one_bridge_folder_for_every_account(fac, monkeypatch, tmp_path):
@@ -377,7 +367,7 @@ def test_one_bridge_folder_for_every_account(fac, monkeypatch, tmp_path):
     account with an old %USERPROFILE%\\ls6t, watched that account's folder. Both now use the facility folder."""
     monkeypatch.setenv("LS6T_BRIDGE_DIR", str(tmp_path / "elsewhere" / "bridge"))
     monkeypatch.setenv("LS6T_PROFILE", str(tmp_path / "elsewhere" / "profile.json"))
-    assert config.bridge_dir() == fac / "bridge" and config.profile_path() == fac / "profile.json"
+    assert config.bridge_dir() == fac / "live" / "bridge" and config.profile_path() == fac / "profile.json"
     s = config.settings()
     assert set(s["ignored_on_this_facility_pc"]) >= {"LS6T_BRIDGE_DIR", "LS6T_PROFILE", "LS6T_HOME"}, s
     vbs = api.compose_vbs(config.bridge_dir(), config.home())["ls6t_bridge.vbs"]
@@ -395,7 +385,7 @@ def test_one_bridge_folder_for_every_account(fac, monkeypatch, tmp_path):
 
 def test_the_usage_csv_name_has_only_dates(fac, monkeypatch):
     """Audit, 3 Dec: the dates from the address went into Content-Disposition as given (a CR/LF could add headers)."""
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
     srv = AP.AdminServer(AP.LocalAdmin(), 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:

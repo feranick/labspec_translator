@@ -85,6 +85,8 @@ def panel_dir() -> Path:
 
 
 def tls_dir() -> Path:
+    if config.facility_active():
+        return config.facility_dir() / "tls"     # labt's place, made by `ls6t admin init` (2026.12.09.5)
     return panel_dir() / "tls"
 
 

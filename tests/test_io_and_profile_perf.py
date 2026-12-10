@@ -84,7 +84,8 @@ def test_log_readers_preserve_ordering_contracts(tmp_path: Path, monkeypatch):
     assert [r["i"] for r in api.action_log(4)] == [14, 13, 12, 11]
 
     # policy_log: newest first of the last n
-    monkeypatch.setattr(facility, "policy_path", lambda: tmp_path / "policy.json")
+    monkeypatch.setattr(facility.FAC, "policy_log_path", lambda: tmp_path / "policy_log.jsonl")
+    monkeypatch.setattr(facility.FAC, "folder", lambda: tmp_path)
     (tmp_path / "policy_log.jsonl").write_text(
         "".join(json.dumps({"i": i, "change": f"c{i}"}) + "\n" for i in range(15)), encoding="utf-8"
     )

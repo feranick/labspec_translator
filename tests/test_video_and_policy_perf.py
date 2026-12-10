@@ -88,7 +88,7 @@ def test_policy_cache_hits_isolates_copies_and_invalidates_on_change(tmp_path, m
     home.mkdir(parents=True, exist_ok=True)
     P.save(P.load())
     monkeypatch.setenv("LS6T_FACILITY", str(tmp_path / "facility"))
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
     assert FA.init()["ok"]
     FA.clear_policy_cache()
 

@@ -126,7 +126,7 @@ The 637.75 nm laser is multimode for now: steps 1 and 2 wait until it is stable 
 
 Step 0 (2026-12-09): the inventory. labt itself is never changed from here: what it lacks goes to labt's chat.
 
-**Pin:** labt 2026.12.09.17 (the newest tag, with labt's answers to ls6t's four items; the white paper 2026.12.09.3).
+**Pin:** labt 2026.12.09.20 (with labt's answers to ls6t's five items; the white paper version 6).
 
 **Calls into the facility layer from the rest of ls6t** (`grep facility.|sessions.|netpanel.|http_util|...`):
 
@@ -194,3 +194,7 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
 - Step 2 (2026.12.09.4): `labt_instrument.py` with the limits, kinds, live patterns, the lock holder, STOP, the bridge's
   reach, the lazy tools. In step 3 `config.home()` in facility mode must become `live\` (the profile stays in the root,
   `config.profile_path`), and the bridge folder `live\bridge`: the LabSpec scripts are written again then (step 9).
+- Step 3 (2026.12.09.5): facility.py a facade on FAC; on a facility PC config.home() = live\, bridge live\bridge, the
+  LabSpec scripts in the folder itself (install_home), the certificate in tls\. Not for the instrument PC until step 9.
+  Still ls6t's own until their steps: sessions.py (4), sessionui.py (5), netpanel.py / http_util.py (6), adminpanel.py
+  (7), the client (10); `facility.SESSION` and `facility.session()` serve sessions.py until step 4.

@@ -26,14 +26,14 @@ def fac(tmp_path, monkeypatch):
     home.mkdir(parents=True, exist_ok=True)
     P.save(P.load())
     monkeypatch.setenv("LS6T_FACILITY", str(tmp_path / "facility"))
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
     assert FA.init()["ok"]
     pol = json.loads(FA.policy_path().read_text())
     pol["admins"] = []
     pol["users"] = {ME: {"allowed": True, "kinds": ["spectrum", "calibration", "series"], "unsupervised": False,
                          "session_hours_max": 4}}
     assert FA.save_policy(pol, "test")["ok"]
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: False)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: False)
     assert FA.access()["mode"] == "user"
     S.ensure(config.active_bridge_dir())
     yield tmp_path / "facility"
@@ -191,7 +191,7 @@ def test_one_session_at_a_time_and_who_has_it(fac):
 
 def test_admin_ends_the_session(sess, monkeypatch):
     tok = _pair(sess)
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)          # the admin, elevated
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())          # the admin, elevated
     d = AP.data()
     assert d["session"]["user"] == ME and d["session"]["paired"]
     r = AP.act({"op": "end_session", "stop_request": False})
@@ -462,7 +462,7 @@ def test_the_admins_end_has_a_file_of_its_own(sess, monkeypatch):
     """Audit, 3 Dec: `end_requested` written into session.json could be lost when the session rewrote that file
     between its own read and write. The admin page (and the installer) write session_end.json, which only the session
     reads and removes; a stale one for another session is ignored and cleared; the older way still works."""
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
     assert AP.act({"op": "end_session", "stop_request": False})["ok"]
     e = json.loads(SS.end_request_path().read_text())
     assert e["pid"] == os.getpid() and e["by"] == ME

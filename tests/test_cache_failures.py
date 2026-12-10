@@ -48,13 +48,14 @@ def test_a_policy_read_error_refuses_only_while_it_lasts(tmp_path, monkeypatch):
     home.mkdir(parents=True, exist_ok=True)
     P.save(P.load())
     monkeypatch.setenv("LS6T_FACILITY", str(tmp_path / "facility"))
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: True)
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
     assert FA.init()["ok"]
     pol, errs = FA.load_policy()
     pol["admins"] = ["LAB\\boss"]
     assert FA.save_policy(pol, "test", P.load())["ok"]
-    monkeypatch.setattr(FA, "is_windows_admin", lambda: False)
-    monkeypatch.setattr(FA, "current_user", lambda: "LAB\\boss")
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: False)
+    import lab_translator.facility as LF
+    monkeypatch.setattr(LF, "current_user", lambda: "LAB\\boss")
     FA.clear_policy_cache()
     assert FA.access()["mode"] == "admin" and FA.load_policy()[0] is not None
     pp = FA.policy_path()

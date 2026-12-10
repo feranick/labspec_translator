@@ -107,8 +107,7 @@ def test_every_file_ls6t_writes_while_running_is_live(tmp_path, monkeypatch):
             "testing", "shutter_verify", "discovery_latest.txt", "discovery_progress.txt", "sim_xcal.json"]
     never = ["profile.json", "profile.proposed.json", "vbs", "facility.json", "policy.json", "policy_log.jsonl",
              "usage", "tls", "live", "installed_version.txt"]
-    # the lock and the panels' folder are labt's own live names (moved by migrate_live; never copied by init)
-    assert [n for n in live if not FAC.is_live(n) and n not in ("instrument.lock", "panel")] == []
+    assert [n for n in live if not FAC.is_live(n)] == []           # labt .20: also its own (the lock, panel)
     assert [n for n in never if FAC.is_live(n)] == []
     # an existing facility folder (ls6t's layout until now: everything in the root): `admin init` again moves them
     f.mkdir()
@@ -121,3 +120,64 @@ def test_every_file_ls6t_writes_while_running_is_live(tmp_path, monkeypatch):
     FAC.migrate_live()
     assert sorted(p.name for p in (f / "live").iterdir()) == sorted(live)
     assert all((f / n).exists() for n in never)
+
+
+# ---------------------------------------------------------------- step 3: facility.py on labt
+
+def test_on_a_facility_pc_what_changes_is_in_live_and_the_scripts_are_not(tmp_path, monkeypatch):
+    """labt lets users write only live\\: the lock, the bridge folder and the learned data are there; the profile
+    stays in the facility folder (a person's), and so do the LabSpec scripts (users must not change a script the
+    next account's LabSpec runs); the bridge script knows it is the facility's."""
+    from labspec_translator import api, config, facility as FA, profile as P, runner
+    home = tmp_path / "home"
+    monkeypatch.setenv("LS6T_HOME", str(home))
+    monkeypatch.setenv("LS6T_MODE", "labspec")
+    home.mkdir()
+    P.save(P.load())
+    (home / "xcal.json").write_text('{"learned": 1}')
+    (home / "instrument.lock").write_text("{}")
+    f = tmp_path / "facility"
+    monkeypatch.setenv("LS6T_FACILITY", str(f))
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
+    r = FA.init()
+    assert r["ok"] and r["policy_made"], r
+    assert config.home() == f / "live" and config.bridge_dir() == f / "live" / "bridge"
+    assert config.profile_path() == f / "profile.json" and config.install_home() == f
+    assert (f / "live" / "xcal.json").read_text() == '{"learned": 1}'           # learned data kept (labt .17)
+    assert not (f / "live" / "instrument.lock").exists()                          # a single-mode lock never carried
+    assert runner.lock_path() == f / "live" / "instrument.lock"
+    out = api.install_bridge()
+    assert (f / "vbs" / "ls6t_bridge.vbs").exists() and not (f / "live" / "vbs").exists(), out
+    vbs = (f / "vbs" / "ls6t_bridge.vbs").read_text()
+    assert "Const LS6T_FACILITY_INSTALLED = True" in vbs and str(f / "live" / "bridge") in vbs
+    # admin init again (after an update): nothing changes, nothing is lost
+    assert FA.init()["ok"] and (f / "live" / "xcal.json").read_text() == '{"learned": 1}'
+
+
+def test_a_users_request_keeps_labts_policy(tmp_path, monkeypatch):
+    """The request records labt's policy_for_request (from the full profile): the account's limits and kinds."""
+    import json
+    from labspec_translator import api, facility as FA, profile as P
+    from helpers import SETUP
+    home = tmp_path / "home"
+    monkeypatch.setenv("LS6T_HOME", str(home))
+    home.mkdir()
+    P.save(P.load())
+    monkeypatch.setenv("LS6T_FACILITY", str(tmp_path / "facility"))
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: not FA.FAC.forced_user())
+    assert FA.init()["ok"]
+    pol, _ = FA.load_policy()
+    pol["users"][FA.current_user()] = {"allowed": True, "kinds": ["spectrum"], "limits": {"acq_s_max": 5}}
+    assert FA.save_policy(pol, "test")["ok"]
+    monkeypatch.setenv("LS6T_ACCESS", "user")
+    sp = {"kind": "spectrum", "sample": {"name": "Si"}, "setup": dict(SETUP),
+          "acquire": {"center_cm1": 520.7, "exposure_s": 10}}
+    v = api.validate({"s": sp})["s"]
+    assert not v["ok"] and "limits." not in " ".join(v["errors"]) and "LS6T_" not in " ".join(v["errors"])
+    assert any("ask the instrument's admin" in e for e in v["errors"]), v["errors"]
+    sp["acquire"]["exposure_s"] = 1
+    r = api.start({"s": sp}, inline=True)
+    assert r.get("request"), r
+    req = json.loads((Path(r["request"]) / "request.json").read_text())
+    assert req["access"] == "user" and req["policy"]["limits"]["acq_s_max"] == 5 and req["policy"]["kinds"] == ["spectrum"]
+    api.cancel(r["request"])
