@@ -1,4 +1,4 @@
-"""webpanel.py — the operator panel in a web browser (`ls6t panel --web`), standard library only.
+"""webpanel.py — the operator panel in a web browser (`ls6t panel --web`), and its page for other computers.
 
 On the instrument PC: `ls6t panel --web` serves one page on 127.0.0.1 only, fed by this PC (panel.LocalSource).
 On another computer: `ls6t panel --web --ssh USER@PC` serves the same page there, fed by `ls6t panel-feed` on the PC
@@ -7,24 +7,35 @@ over one SSH connection (panel.RemoteSource): nothing new listens on the PC.
 The page polls the state about once a second (its own connection), shows the instrument and the current request,
 STOP (as `ls6t cancel`), and, when a request waits for the operator, the question with "No, do not run" and "Yes, go
 ahead" well apart (answerable here only with operator.panel_answers, a person's setting).
-The same page is served to other computers over HTTPS by netpanel.py (`ls6t panel --web --network`); its POSTs carry
-the header X-Ls6t: 1, which that server requires.
 
-Security: the page can stop a request and answer it, so every request must carry the random key in the address (new
-at each start, compared in constant time) and a Host header naming localhost or 127.0.0.1 (DNS rebinding); a POST
-with an Origin must come from that same address. Anything else gets 403. The console window keeps the server
-running and prints the address.
+Security (lab_translator.web, labt's shared checks since 2026.12.09.9): the page can stop a request and answer it, so
+every request must carry the random key in the address (new at each start, compared in constant time) and a Host
+header naming localhost or 127.0.0.1 (DNS rebinding); a POST needs the page's header X-Ls6t: 1 and, when the browser
+sends an Origin, this same address. Anything else gets 403.
+
+For other computers (labt step 6): labt's HTTPS server (lab_translator.netpanel) serves the same page through a
+one-time link, with `NetPanel` (page, view, stop, answer) over the same source: in a facility session (the session's
+own server, port 8643) and with `ls6t panel --web --network` (that server alone, next to the local panel). Its files:
+web.json and the one-time codes in live\\ on a facility PC (sessions.panel_link reads the same ones), else in
+<home>\\panel; the certificate in the facility folder's tls\\ (else <home>\\panel\\tls). `access()` is panel_access and
+`ls6t panel-code`.
 """
 from __future__ import annotations
 
 import secrets
 import threading
-from http.server import ThreadingHTTPServer
+from pathlib import Path
 
-from . import __version__
-from . import http_util as HU
+from lab_translator import web
 
-LOCAL_HOSTS = HU.LOCAL_HOSTS
+from . import __version__, config
+
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
+DEFAULT_PORT = 8643
+FIREWALL_RULE = "ls6t panel (network)"
+SESSION_FIREWALL_RULE = "ls6t session"          # the per-machine installer's rule (2026.12.03.10)
+START_HINT = ("On the Raman PC: Start menu > ls6t > 'ls6t panel (network)', or in a console: ls6t panel --web "
+              "--network (a facility session serves it itself: start 'ls6t session')")
 
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -61,6 +72,7 @@ font-size:16px;border-radius:8px;border:2px solid var(--line);cursor:pointer;bac
 </main>
 <script>
 const base = location.pathname.replace(/\\/$/, "");
+const STATE = "__STATE__";      // "state" here; "view" on labt's server for other computers
 let S = null, qseq = null;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const v = (x, u) => (x === null || x === undefined || x === "") ? "&mdash;" : esc(x) + (u ? " " + u : "");
@@ -111,7 +123,7 @@ function show(s){
   } else { qs.style.display = "none"; qseq = null; }
 }
 async function tick(){
-  try { const r = await fetch(base + "/state", {cache:"no-store"});
+  try { const r = await fetch(base + "/" + STATE, {cache:"no-store"});
         if (r.status === 401) { document.getElementById("conn").innerHTML =
           '<span class="bad">the session ended (the panel restarted?): ask Claude for panel access again</span>';
           document.getElementById("stop").disabled = true; return; }
@@ -123,7 +135,10 @@ document.getElementById("stop").onclick = async () => {
   const r = await post("stop"); document.getElementById("msg").textContent = r.ok ? "STOP sent" : (r.error || "not sent");
 };
 async function answer(a){
-  const r = await post("answer", {answer: a, seq: qseq});
+  // the question answered is named by its seq: here as seq, and on labt's server (which passes on only the request
+  // and yes) as "<request>#<seq>", so a click never answers a newer question than the one shown
+  const req = (S && S.request && S.request.request) || "";
+  const r = await post("answer", {answer: a, seq: qseq, yes: (a === "yes" || a === "ok"), request: req + "#" + (qseq || "")});
   document.getElementById("qnote").textContent = r.ok ? ("answered: " + a) : (r.error || "not sent");
 }
 document.getElementById("yes").onclick = () => answer(S && S.question && S.question.verb === "notice" ? "ok" : "yes");
@@ -133,9 +148,12 @@ tick(); setInterval(tick, 1000);
 """
 
 
-class PanelServer(ThreadingHTTPServer):
-    daemon_threads = True
+def page(state: str = "state") -> str:
+    """The page, polling `state` (the local server's route) or `view` (labt's network server)."""
+    return PAGE.replace("__STATE__", state)
 
+
+class PanelServer(web.LocalServer):
     def __init__(self, source, port: int = 0, key: str | None = None):
         self.source = source
         self.key = key or secrets.token_urlsafe(24)
@@ -150,21 +168,22 @@ class PanelServer(ThreadingHTTPServer):
         return f"http://127.0.0.1:{self.port}/{self.key}/"
 
 
-class _Handler(HU.Handler):
-    """The local panel's routes; the headers, the body and the local checks are http_util's (shared with the admin
-    page and the network panel)."""
+class _Handler(web.Handler):
+    """The local panel's routes; the headers, the body and the local checks are labt's (lab_translator.web, shared
+    with the admin page and the network server)."""
     server: PanelServer
+    tool = "Ls6t"                               # the page's header X-Ls6t: 1
     server_version = f"ls6t-panel/{__version__}"
-    _send = HU.Handler.send_body
-    _json = HU.Handler.send_json
+    _send = web.Handler.send_body
+    _json = web.Handler.send_json
 
     def _route(self) -> str | None:
         """The path after the key, or None (403 sent) when the Host, the key or (POST) the header or Origin is wrong."""
-        key, rest = HU.key_of(self.path)
-        if not HU.local_host_ok(self.headers.get("Host"), self.server.port) or not HU.key_ok(key, self.server.key):
+        key, rest = web.key_of(self.path)
+        if not web.local_host_ok(self.headers.get("Host"), self.server.port) or not web.key_ok(key, self.server.key):
             self._json(403, {"error": "forbidden"})
             return None
-        if self.command == "POST" and not self.local_post_ok(self.server.port):
+        if self.command == "POST" and not self.post_ok():
             return None
         return rest
 
@@ -173,7 +192,7 @@ class _Handler(HU.Handler):
         if r is None:
             return
         if r in ("", "index.html"):
-            self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
+            self._send(200, page().encode("utf-8"), "text/html; charset=utf-8")
         elif r == "state":
             self._json(200, self.server.source.get())
         else:
@@ -218,3 +237,144 @@ def serve(source, port: int = 0, open_browser: bool = True) -> int:
         except Exception:  # noqa: BLE001
             pass
     return 0
+
+
+# ---------------------------------------------------------------- for other computers (labt's HTTPS server)
+
+def _split_answer(request) -> tuple[str, str]:
+    """The page's "<request>#<seq>" (labt passes on only the request and yes): (request, seq)."""
+    r, _, seq = str(request or "").rpartition("#")
+    return (r, seq) if _ else (str(request or ""), "")
+
+
+class NetPanel:
+    """ls6t's browser panel for labt's server (lab_translator.netpanel): page(), view(query), stop(request),
+    answer(request, yes), over a panel source (panel.LocalSource): the same state and actions as the local page, the
+    status window and the session window."""
+
+    def __init__(self, source=None):
+        if source is None:
+            from . import panel as PN
+            source = PN.LocalSource()
+        self.source = source
+
+    def page(self) -> str:
+        return page("view")
+
+    def view(self, query: dict | None = None) -> dict:
+        return self.source.get() or {}
+
+    def stop(self, request=None) -> dict:
+        return self.source.act({"op": "stop"})
+
+    def answer(self, request, yes: bool) -> dict:
+        """The question shown on the page (its seq from the page): yes or no (ok or cancel for a notice). A click on
+        an older question, or one without its seq, is refused by the source (the question "is no longer" waiting)."""
+        _, seq = _split_answer(request)
+        q = (self.source.get() or {}).get("question") or {}
+        if q.get("verb") == "notice":
+            a = "ok" if yes else "cancel"
+        else:
+            a = "yes" if yes else "no"
+        return self.source.act({"op": "answer", "answer": a, "seq": seq or None})
+
+    def close(self) -> None:
+        try:
+            self.source.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def net_dirs() -> tuple[Path, Path]:
+    """(the folder of web.json, the file of the one-time codes): live\\ on a facility PC (where a session's server
+    and sessions.panel_link keep them), else <home>\\panel."""
+    if config.facility_active():
+        from lab_translator.sessions import Files
+        from .facility import FAC
+        return FAC.live_dir(), Files(FAC).panel_codes_path()
+    d = config.home() / "panel"
+    return d, d / "panel_codes.json"
+
+
+def tls_dir() -> Path:
+    """The certificate's folder: the facility folder's tls\\ (made by `ls6t admin init`), else <home>\\panel\\tls
+    (a person's own cert.pem + key.pem there are used as they are; else ls6t-cert.pem, made by labt)."""
+    if config.facility_active():
+        from .facility import FAC
+        return FAC.tls_dir()
+    return config.home() / "panel" / "tls"
+
+
+def firewall_command(port: int = DEFAULT_PORT) -> str:
+    from lab_translator import tls
+    return tls.firewall_command(FIREWALL_RULE, int(port))
+
+
+def running() -> dict | None:
+    """web.json of the server for other computers (a session's or the network panel's), when it runs."""
+    from lab_translator import netpanel as LNP
+    return LNP.running(net_dirs()[0])
+
+
+def access() -> dict:
+    """panel_access and `ls6t panel-code`: a one-time link to the panel for other computers (a session's server or
+    the network panel) with its certificate's fingerprint, or how to start it."""
+    from lab_translator import netpanel as LNP
+    status_dir, code_file = net_dirs()
+    st = LNP.running(status_dir)
+    port = int((st or {}).get("port") or DEFAULT_PORT)
+    if not st:
+        return {"ok": False, "running": False,
+                "error": "The browser panel for other computers is not running on the Raman PC.",
+                "start": START_HINT, "firewall_once": firewall_command(DEFAULT_PORT),
+                "note": "Ask the person to start it on the PC (the firewall command is needed once, as "
+                        "administrator), then call panel_access again."}
+    r = LNP.access(status_dir, code_file)
+    if r.get("ok"):
+        r["note"] = ("Give the person this link and the fingerprint as they are; never open, fetch or test the link "
+                     "yourself (it works once and is theirs). " + str(r.get("note") or "")
+                     + ". Their computer must reach the PC (same network or VPN); if the page does not load, the "
+                     "Windows firewall needs the port allowed once on the PC, as administrator: "
+                     + firewall_command(port))
+    return r
+
+
+def network_server(source, port: int = DEFAULT_PORT, link_host: str | None = None, bind: str = "0.0.0.0"):
+    """labt's HTTPS server with ls6t's page for other computers (no /mcp: a session's server has that), bound and
+    ready: serve_forever in a thread. RuntimeError when the port is taken (it says by whom) or no certificate can be
+    made."""
+    from lab_translator import netpanel as LNP
+    status_dir, code_file = net_dirs()
+    return LNP.make_server("ls6t", tls_dir(), status_dir, int(port), bind=bind, panel=NetPanel(source),
+                           code_file=code_file, link_host=link_host)
+
+
+def serve_network(source, port: int = DEFAULT_PORT, link_host: str | None = None, local_port: int = 0,
+                  open_browser: bool = True) -> int:
+    """`ls6t panel --web --network`: labt's HTTPS server with ls6t's page for other computers, in a background
+    thread, and the local panel (as `ls6t panel --web`) until Ctrl-C."""
+    from lab_translator import netpanel as LNP, tls
+    status_dir = net_dirs()[0]
+    try:
+        srv = network_server(source, port, link_host)
+    except (RuntimeError, OSError) as exc:
+        print(f"ls6t: cannot serve the browser panel for other computers on port {port}: {exc}", flush=True)
+        return 2
+    c = srv.cert
+    print(f"ls6t {__version__} browser panel for other computers: {srv.url}")
+    print(f"Certificate ({'yours' if c.get('own') else 'self-signed by ls6t'}, {c['cert']}): SHA-256 {c['fingerprint']}"
+          + (f"  [made now: {c.get('made_because')}]" if c.get("made") else ""))
+    print("To open it on another computer: ask Claude for panel access (or run `ls6t panel-code` here) and open "
+          "that link there; the first time, accept the certificate only if its SHA-256 fingerprint matches.")
+    if tls.firewall_rule_present(srv.port, (SESSION_FIREWALL_RULE, FIREWALL_RULE)) is False:
+        print("The Windows firewall must allow the port once. In a console run as administrator:\n  "
+              + firewall_command(srv.port))
+    print("", flush=True)
+    th = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True)
+    th.start()
+    try:
+        return serve(source, local_port, open_browser)
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        LNP.clear_status(status_dir)

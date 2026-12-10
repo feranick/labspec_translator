@@ -443,12 +443,10 @@ def panel_access() -> dict:
     exactly as they are, and tell them to accept the certificate the first time only if its fingerprint matches.
     Never open, fetch or test the link yourself (with a browser or any other tool): it works once and is theirs. If
     the panel is not running, the answer says how the person starts it on the PC."""
-    if _in_session():
-        from lab_translator import sessions
-        from .facility import FAC
-        return sessions.panel_link(FAC)     # the session's own browser panel (labt)
-    from . import netpanel
-    return netpanel.access()
+    # a facility session's server or the network panel (labt's server, ls6t's page): the same files as
+    # sessions.panel_link, with how to start it when neither runs
+    from . import webpanel
+    return webpanel.access()
 
 
 @server.tool()

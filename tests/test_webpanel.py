@@ -353,3 +353,185 @@ def test_stop_is_grey_without_a_request_and_a_stopped_bridges_start_is_marked():
     win._show(snap)
     assert win.b_stop.state == "normal" and win.b_stop.bg == SU.StatusWindow.STOP_ON
     assert win.v_bridge["bstart"].get() == "2026-12-07 09:47:35"
+
+
+# ---- the local servers on labt's web layer, and the page for other computers on labt's HTTPS server (labt step 6)
+
+def _req(port, method, path, body=None, headers=None):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    h = {"Host": f"127.0.0.1:{port}"}
+    h.update(headers or {})
+    c.request(method, path, body=body, headers=h)
+    r = c.getresponse()
+    raw = r.read()
+    c.close()
+    return r, raw
+
+
+def test_the_local_servers_use_labts_headers_and_body_rules():
+    """The local panel and the admin page on lab_translator.web (http_util.py is gone): labt's response headers, a
+    body over the limit 413 (not a truncated read), a body that is not an object 400, no X-Ls6t 403."""
+    from lab_translator import web
+    from labspec_translator import adminpanel as AP
+    srv = WP.PanelServer(PN.LocalSource(interval=60), 0)
+    adm = AP.AdminServer(AP.LocalAdmin(), 0)
+    for s in (srv, adm):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    try:
+        for s, post in ((srv, f"/{srv.key}/stop"), (adm, f"/{adm.key}/act")):
+            r, _ = _req(s.port, "GET", f"/{s.key}/")
+            assert r.status == 200
+            for k, v in web.SECURITY_HEADERS.items():
+                assert r.getheader(k) == v, (type(s).__name__, k)
+            big = b"{" + b" " * 300000 + b"}"
+            assert _req(s.port, "POST", post, big, {"X-Ls6t": "1", "Content-Type": "application/json"})[0].status == 413
+            assert _req(s.port, "POST", post, b"[]", {"X-Ls6t": "1", "Content-Type": "application/json"})[0].status == 400
+            assert _req(s.port, "POST", post, b"{}", {"Content-Type": "application/json"})[0].status == 403
+    finally:
+        for s in (srv, adm):
+            s.shutdown()
+            s.server_close()
+
+
+class _Src:
+    def __init__(self, st):
+        self.st, self.acts = st, []
+
+    def get(self):
+        return self.st
+
+    def act(self, a):
+        self.acts.append(a)
+        return {"ok": True}
+
+
+def test_the_network_page_names_the_question_it_answers():
+    """labt's server passes on only (request, yes): the page sends "<request>#<seq>" so a click answers the question
+    it showed (the source refuses another seq); a notice is ok / cancel; the page polls labt's /view."""
+    assert WP._split_answer("run_x#12") == ("run_x", "12") and WP._split_answer("run_x") == ("run_x", "")
+    src = _Src({"question": {"seq": "12", "verb": "confirm"}})
+    p = WP.NetPanel(src)
+    p.answer("run_x#12", True)
+    p.answer("run_x#12", False)
+    src.st = {"question": {"seq": "13", "verb": "notice"}}
+    p.answer("run_x#13", True)
+    p.stop("run_x")
+    assert src.acts == [{"op": "answer", "answer": "yes", "seq": "12"}, {"op": "answer", "answer": "no", "seq": "12"},
+                        {"op": "answer", "answer": "ok", "seq": "13"}, {"op": "stop"}]
+    assert 'const STATE = "view"' in p.page() and 'const STATE = "state"' in WP.page()
+    assert p.view({"have": "x"}) == src.st
+
+
+@pytest.fixture
+def net():
+    pytest.importorskip("cryptography")
+    from lab_translator import netpanel as LNP
+    S.ensure(config.active_bridge_dir())
+    src = PN.LocalSource(interval=0.2)
+    srv = WP.network_server(src, 0, "127.0.0.1", bind="127.0.0.1")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    time.sleep(0.6)
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+    LNP.clear_status(WP.net_dirs()[0])
+    src.close()
+
+
+def _https(srv, method, path, body=None, cookie=None, headers=None):
+    import ssl
+    ctx = ssl.create_default_context(cafile=srv.cert["cert"])
+    c = http.client.HTTPSConnection("127.0.0.1", srv.port, context=ctx, timeout=15)
+    h = {"Host": f"127.0.0.1:{srv.port}"}
+    if cookie:
+        h["Cookie"] = cookie
+    h.update(headers or {})
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        h["Content-Type"] = "application/json"
+    c.request(method, path, body=data, headers=h)
+    r = c.getresponse()
+    raw = r.read()
+    c.close()
+    return r, raw
+
+
+def _login(srv) -> str:
+    a = WP.access()
+    assert a["ok"] and a["fingerprint"] == srv.cert["fingerprint"], a
+    assert "never open" in a["note"] and "netsh advfirewall" in a["note"]
+    path = "/" + a["link"].split("/", 3)[3]
+    r, _ = _https(srv, "GET", path)
+    assert r.status == 303, r.status
+    assert _https(srv, "GET", path)[0].status == 403                     # once
+    return r.getheader("Set-Cookie").split(";")[0]
+
+
+def test_the_page_for_other_computers_through_a_one_time_link(net, capsys):
+    assert _https(net, "GET", "/view")[0].status == 401                  # nothing without the link
+    cookie = _login(net)
+    r, raw = _https(net, "GET", "/", cookie=cookie)
+    assert r.status == 200 and b'const STATE = "view"' in raw and b"STOP" in raw
+    s = json.loads(_https(net, "GET", "/view", cookie=cookie)[1])
+    assert s["bridge"]["running"] and s["instrument"].get("laser_nm")
+    # STOP from the page (as ls6t cancel): the page's header needed
+    f = _fake_request()
+    assert _https(net, "POST", "/stop", {}, cookie=cookie)[0].status == 403
+    r, _ = _https(net, "POST", "/stop", {"request": f.name}, cookie=cookie, headers={"X-Ls6t": "1"})
+    assert r.status == 200 and (f / "cancel").exists()
+    # `ls6t panel-code` is the same link
+    from labspec_translator import cli
+    assert cli.main(["panel-code"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] and out["link"].startswith(net.url)
+
+
+def test_a_yes_from_the_page_for_other_computers_reaches_the_request(net):
+    cookie = _login(net)
+    assert api.profile_set("operator.panel_answers", "true")["ok"]
+    w = {"for": "operator", "verb": "confirm", "text": "ls6t: about to expose ... Continue?", "since": time.time(),
+         "answer_in": "the ls6t panel or LabSpec", "choices": ["yes", "no"]}
+    f = _fake_request(w)
+    (f / "runner.json").write_text(json.dumps({"time": time.time(), "pid": os.getpid()}))
+    # the request holds the instrument while it waits (as a real one does): the panel's refresh then reads no status,
+    # which would queue behind the question in the bridge
+    from labspec_translator import runner
+    runner.write_json(runner.lock_path(), {"request": str(f), "pid": os.getpid(), "time": time.time()})
+    (config.active_bridge_dir() / "sim_remote_wait").write_text("1")      # the sim operator is away from LabSpec
+    got = {}
+    th = threading.Thread(target=lambda: got.update(Bridge().call("confirm", timeout_s=60, remote=1,
+                                                                  text=w["text"])), daemon=True)
+    th.start()
+    q = None
+    for _ in range(50):
+        q = json.loads(_https(net, "GET", "/view", cookie=cookie)[1]).get("question")
+        if q and q.get("seq") and q.get("panel_answers"):
+            break
+        time.sleep(0.2)
+    assert q and q["seq"] and q["panel_answers"], q
+    hdr = {"X-Ls6t": "1"}
+    # another question's seq (the page showed an older one): not taken
+    assert _https(net, "POST", "/answer", {"request": f"{f.name}#0", "yes": True}, cookie=cookie,
+                  headers=hdr)[0].status == 200
+    time.sleep(1.0)
+    assert not got
+    r, _ = _https(net, "POST", "/answer", {"request": f"{f.name}#{q['seq']}", "yes": True}, cookie=cookie,
+                  headers=hdr)
+    assert r.status == 200
+    th.join(10)
+    assert got.get("answer") == "yes" and got.get("answered_in") == "the ls6t panel", got
+    api.profile_set("operator.panel_answers", "false")
+    runner.lock_path().unlink()
+
+
+def test_panel_access_when_nothing_serves_the_page():
+    from lab_translator import store
+    a = WP.access()
+    assert not a["ok"] and not a["running"] and "ls6t panel --web --network" in a["start"]
+    assert "netsh advfirewall firewall add rule" in a["firewall_once"] and "localport=8643" in a["firewall_once"]
+    d, codes = WP.net_dirs()
+    assert not codes.exists()                                            # no code made
+    store.write_json(d / "web.json", {"url": "https://x:8643/", "port": 8643, "fingerprint": "AA",
+                                      "pid": 2 ** 22 + 12345})
+    assert not WP.access()["ok"]                                         # web.json left by a server that ended

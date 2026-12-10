@@ -425,8 +425,7 @@ def main(argv=None) -> int:
         if a.network:
             if a.ssh:
                 ap.error("--network serves this PC's panel: run it on the instrument PC, without --ssh")
-            from . import netpanel
-            return netpanel.serve(PN.LocalSource(), a.network_port, a.network_host, a.port, not a.no_browser)
+            return WP.serve_network(PN.LocalSource(), a.network_port, a.network_host, a.port, not a.no_browser)
         src = PN.RemoteSource(a.ssh, a.remote_cmd) if a.ssh else PN.LocalSource()
         return WP.serve(src, a.port, not a.no_browser)
     elif a.cmd == "admin":
@@ -454,8 +453,8 @@ def main(argv=None) -> int:
         from . import adminpanel as AP
         return AP.feed()
     elif a.cmd == "panel-code":
-        from . import netpanel
-        r = netpanel.access()
+        from . import webpanel
+        r = webpanel.access()
         _print(r)
         return 0 if r.get("ok") else 1
     elif a.cmd == "panel-feed":

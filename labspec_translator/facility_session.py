@@ -2,8 +2,9 @@
 
 labt's session (lab_translator.sessions.Session) serves ls6t's own MCP tools to the paired chat over HTTPS (its
 `/mcp`, ls6t's port 8643 and certificate), and labt's window (lab_translator.sessionui) shows whose session it is,
-the line to type in the chat with its QR code, End session and Always on top. This module is ls6t's part of that
-window (`Panel`): the Raman now (laser, shutter, set-up, the bridge), the request with the operator's question (No /
+the line to type in the chat with its QR code, End session and Always on top; its HTTPS server also serves ls6t's
+browser panel to other computers (webpanel.NetPanel, through panel_access's one-time link). This module is ls6t's part
+of that window (`Panel`): the Raman now (laser, shutter, set-up, the bridge), the request with the operator's question (No /
 Yes, when the question was asked where the window can answer it) and STOP, all through ls6t's operator panel
 (panel.py: the same state and actions as the browser panel and the status window).
 
@@ -64,11 +65,14 @@ class Panel:
             ev.set()
 
 
-def _session(port, network_host):
+def _session(port, network_host, source=None):
+    """labt's session serving ls6t's tools and, for other computers, ls6t's browser panel (webpanel.NetPanel, over
+    the same source as the window's part: one refresh of the Raman's state for both)."""
     from lab_translator import sessions
     from .facility import FAC, with_instructions
+    from .webpanel import NetPanel
     with_instructions()
-    return sessions.Session(FAC, port=port, network_host=network_host)
+    return sessions.Session(FAC, port=port, network_host=network_host, panel=NetPanel(source))
 
 
 def main(port: int | None = None, network_host: str | None = None) -> int:
@@ -81,12 +85,14 @@ def main(port: int | None = None, network_host: str | None = None) -> int:
     except ImportError:
         print(status_ui.TK_MISSING)
         return 2
-    return sessionui.main(lambda: _session(port, network_host), Panel())
+    win = Panel()
+    return sessionui.main(lambda: _session(port, network_host, win.source), win)
 
 
 def console(port: int | None = None, network_host: str | None = None) -> int:
     """`ls6t session --no-window`: the line in the console; Enter for a new code; Ctrl+C or closed stdin ends it."""
     from lab_translator import sessions
     from .facility import FAC, with_instructions
+    from .webpanel import NetPanel
     with_instructions()
-    return sessions.run_console(FAC, port, network_host)
+    return sessions.run_console(FAC, port, network_host, panel=NetPanel())

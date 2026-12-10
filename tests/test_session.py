@@ -172,10 +172,33 @@ def test_waits_are_capped_in_a_session(sess):
     assert not M._in_session() and M._wait(90) == 50.0 and M._flat_wait() == {}
 
 
-def test_panel_access_in_a_session_is_labts(sess, monkeypatch):
-    seen = []
-    monkeypatch.setattr(sessions, "panel_link", lambda fac: seen.append(fac) or {"ok": True, "link": "x"})
-    assert M.panel_access() == {"ok": True, "link": "x"} and seen == [FA.FAC]
+def test_panel_access_in_a_session_opens_ls6ts_page(sess):
+    """The session's own server serves ls6t's browser panel (webpanel.NetPanel): panel_access gives its one-time
+    link, the page polls labt's /view (labt step 6, 2026.12.09.9)."""
+    import http.client
+    a = M.panel_access()
+    assert a["ok"] and a["fingerprint"] == sess.fingerprint and f":{sess.port}/" in a["link"], a
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+
+    def get(path, cookie=None):
+        c = http.client.HTTPSConnection("127.0.0.1", sess.port, context=ctx, timeout=15)
+        c.request("GET", path, headers={"Host": f"127.0.0.1:{sess.port}", **({"Cookie": cookie} if cookie else {})})
+        r = c.getresponse()
+        raw = r.read()
+        c.close()
+        return r, raw
+    r, _ = get("/" + a["link"].split("/", 3)[3])
+    assert r.status == 303
+    cookie = r.getheader("Set-Cookie").split(";")[0]
+    r, raw = get("/", cookie)
+    assert r.status == 200 and b'const STATE = "view"' in raw
+    for _ in range(50):                         # the panel's first refresh of the Raman's state
+        r, raw = get("/view", cookie)
+        if "instrument" in json.loads(raw):
+            break
+        time.sleep(0.2)
+    assert r.status == 200 and "instrument" in json.loads(raw), raw
 
 
 def _png(w=8, h=8, rgb=(200, 10, 10)) -> bytes:

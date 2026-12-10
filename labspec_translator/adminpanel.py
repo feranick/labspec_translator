@@ -21,14 +21,14 @@ import secrets
 import sys
 import threading
 import time
-from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+from lab_translator import web
+
 from . import __version__, config, facility as FA
-from . import http_util as HU
 from .io_util import read_json
 
-LOCAL_HOSTS = HU.LOCAL_HOSTS
+LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 
 # ---------------------------------------------------------------- what the page asks for (here, or over SSH)
@@ -56,17 +56,18 @@ def _for_users() -> dict:
            "client_script": CL.SCRIPT_LINK, "client_python": CL.ZIP_LINK,
            "client_note": "USER_GUIDE.md, section 1"}
     try:
-        from . import netpanel as NP
-        nm = NP.names()
+        from lab_translator import tls
+        from . import webpanel as WP
+        nm = tls.names()
         out.update(hostname=nm["hostname"], fqdn=nm["fqdn"], address=nm.get("primary_ip"), ips=nm["ips"])
-        w = read_json(NP.web_json()) or {}
-        out["port"] = w.get("port") or NP.DEFAULT_PORT
-        out["panel_running"] = NP.running() is not None
+        w = read_json(WP.net_dirs()[0] / "web.json") or {}
+        out["port"] = w.get("port") or WP.DEFAULT_PORT
+        out["panel_running"] = WP.running() is not None
         fp = w.get("fingerprint")
         if not fp:
-            for c in (NP.tls_dir() / "cert.pem", NP.tls_dir() / "ls6t-cert.pem"):
+            for c in (WP.tls_dir() / "cert.pem", WP.tls_dir() / "ls6t-cert.pem"):
                 if c.exists():
-                    fp = NP.fingerprint_of(c.read_text(encoding="ascii", errors="replace"))
+                    fp = tls.fingerprint_of(c.read_bytes())
                     break
         out["fingerprint"] = fp
     except Exception as exc:  # noqa: BLE001 - only shown
@@ -436,9 +437,7 @@ load();
 """
 
 
-class AdminServer(ThreadingHTTPServer):
-    daemon_threads = True
-
+class AdminServer(web.LocalServer):
     def __init__(self, source, port: int = 0, key: str | None = None):
         self.source = source
         self.key = key or secrets.token_urlsafe(24)
@@ -453,20 +452,21 @@ class AdminServer(ThreadingHTTPServer):
         return f"http://127.0.0.1:{self.port}/{self.key}/"
 
 
-class _Handler(HU.Handler):
-    """The admin page's routes; the headers, the body and the local checks are http_util's (shared with the local
-    panel and the network panel)."""
+class _Handler(web.Handler):
+    """The admin page's routes; the headers, the body and the local checks are labt's (lab_translator.web, shared
+    with the local panel and the network server). Step 7 replaces this page with labt's."""
     server: "AdminServer"
+    tool = "Ls6t"                               # the page's header X-Ls6t: 1
     server_version = f"ls6t-admin/{__version__}"
-    _send = HU.Handler.send_body
-    _json = HU.Handler.send_json
+    _send = web.Handler.send_body
+    _json = web.Handler.send_json
 
     def _route(self) -> tuple[str, dict] | None:
-        key, rest = HU.key_of(self.path)
-        if not HU.local_host_ok(self.headers.get("Host"), self.server.port) or not HU.key_ok(key, self.server.key):
+        key, rest = web.key_of(self.path)
+        if not web.local_host_ok(self.headers.get("Host"), self.server.port) or not web.key_ok(key, self.server.key):
             self._json(403, {"error": "forbidden"})
             return None
-        if self.command == "POST" and not self.local_post_ok(self.server.port):
+        if self.command == "POST" and not self.post_ok():
             return None
         q = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
         return rest, q

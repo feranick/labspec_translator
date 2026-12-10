@@ -126,9 +126,8 @@ The 637.75 nm laser is multimode for now: steps 1 and 2 wait until it is stable 
 
 Step 0 (2026-12-09): the inventory. labt itself is never changed from here: what it lacks goes to labt's chat.
 
-**Pin:** labt 2026.12.09.21 (with labt's answers to ls6t's six items: .21 adds `panel_link` without a facility folder and
-`request_usage` with epoch `created` and `kinds=`). labt .22 (phnt's tool list; `MCPTools.list` cleans descriptions
-with `inspect.cleandoc`) changes nothing for ls6t: its session list is already whitespace-joined; pin it with step 6.
+**Pin:** labt 2026.12.09.22 (step 6; .21 added `panel_link` without a facility folder and `request_usage` with epoch
+`created` and `kinds=`; .22 phnt's tool list and `MCPTools.list` with `inspect.cleandoc`).
 
 **Calls into the facility layer from the rest of ls6t** (`grep facility.|sessions.|netpanel.|http_util|...`):
 
@@ -215,3 +214,7 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
   `live\session.json`; the second account may write `live\` but not the folder's root nor the LabSpec scripts.
   For Nicola (paper 5.7): the bridge's own LabSpec cancel window stays beside labt's session window (the operator at
   LabSpec stops there); both STOP the same way (panel.act). Not for the instrument PC until step 9.
+- Step 6 (2026.12.09.9, labt .22): the network on labt. webpanel.NetPanel is ls6t's browser panel for labt's
+  server (a session's, or `ls6t panel --web --network`); web.json and the codes in live\\ (facility) or home\\panel;
+  netpanel.py and http_util.py deleted, the local panel and the admin page on lab_translator.web. The answer names its
+  question as `<request>#<seq>` until labt passes the body on (feedback item 8).
