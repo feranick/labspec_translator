@@ -181,3 +181,5 @@ def test_a_users_request_keeps_labts_policy(tmp_path, monkeypatch):
     req = json.loads((Path(r["request"]) / "request.json").read_text())
     assert req["access"] == "user" and req["policy"]["limits"]["acq_s_max"] == 5 and req["policy"]["kinds"] == ["spectrum"]
     api.cancel(r["request"])
+    # wait for its end: its runner thread would otherwise write its usage line into the next test's facility folder
+    assert api.status(r["request"], wait_s=60)["state"] in ("done", "cancelled")

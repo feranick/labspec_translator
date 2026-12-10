@@ -421,6 +421,24 @@ jobs:
           $tag = "${{ github.ref_name }}"
           gh release view $tag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --title $tag --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Users' client (USER_GUIDE.md): ls6t-client.mcpb for the Claude desktop app; for the other chat apps ls6t-client-setup.exe on Windows, install-ls6t-client.sh on a Mac or Linux (one line in Terminal), or ls6t-client.js with Node.js."
+            gh release create $tag --title $tag --notes "Windows installer: ls6t-setup-$tag.exe (INSTALL.md). Facility users' client (USER_GUIDE.md): labt-client, the entry for any instrument from labt's releases, or this instrument's own entry here: labt-client-ls6t.mcpb for the Claude desktop app, labt-client-ls6t-setup.exe on Windows, install-labt-client-ls6t.sh on a Mac or Linux. The old ls6t-client files are here for one more release (they still pair), then removed."
           }
           gh release upload $tag (Get-ChildItem dist\ls6t-setup-*).FullName dist\ls6t-client-setup.exe dist\ls6t-client-windows-x64.exe dist\ls6t-client-windows-x64.exe.sha256 --clobber
+
+  # facility users' own entry for this instrument (ADOPTING_LABT step 10, labt .26 and later): labt's reusable
+  # workflow builds labt-client-ls6t (.mcpb, the Windows setup, the one-line installer) from client_tools/ls6t.json,
+  # tests it on Linux, macOS and Windows and attaches it to the tag's release. The tag after @ is the labt ls6t pins
+  # (pyproject.toml): they move together (tests/test_client_tools.py checks it). The job 'client' above builds the
+  # old ls6t-client, kept for one more release.
+  labt-client:
+    uses: feranick/lab_translator/.github/workflows/client.yml@2026.12.10.4
+    permissions:
+      contents: write
+    with:
+      tool: ls6t
+      title: "Raman (HORIBA XploRA Plus)"
+      keywords: "raman,spectroscopy,horiba"
+      # labt's setup template (build_client init), in a folder of its own: installer/ls6t-client.nsi is still the
+      # old ls6t-client's, and labt's workflow would take it by its name
+      nsi: installer/labt-client/ls6t-client.nsi
+      labt_install: python installer/labt.py install

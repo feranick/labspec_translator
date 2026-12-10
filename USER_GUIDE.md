@@ -12,153 +12,23 @@ from the admin; ls6t refuses anything beyond them and says why.
 
 ## 1. One-time set-up on your own computer
 
-You need a chat app that runs MCP tools and the **ls6t client**, which connects your chat to a session at the Raman
-PC. Use the first row that fits your app; none of them needs Node.js or Python.
+You need a chat app that runs MCP tools and **labt-client**, which connects your chat to a session at the Raman PC
+(labt is the facility layer the Raman, the SEM and the digital microscope share). Install it once per computer; none
+of its forms needs Node.js or Python. **How to install it, for every chat app, is in labt's user guide:
+<https://github.com/feranick/lab_translator/blob/main/USER_GUIDE.md>.** Choose one of two entries:
 
-| Your app | Client | How |
+| Entry | Where | When |
 |---|---|---|
-| Claude desktop app | **ls6t-client.mcpb**, the one-click extension | 1a |
-| ChatGPT desktop app / Codex, Gemini CLI, LM Studio and LM Studio Bionic, Claude Code, Cursor | the client installer: **ls6t-client-setup.exe** (Windows) or one line in Terminal (Mac, Linux) | 1b |
-| Any MCP app, set up by hand | the client alone (one executable), or `ls6t-client.js` with Node.js, or the Python client | 1c |
+| **For any instrument** (`labt-client`) | labt's releases: <https://github.com/feranick/lab_translator/releases/latest> (`labt-client.mcpb` for the Claude desktop app, `labt-client-setup.exe` on Windows, `install-labt-client.sh` on a Mac or Linux) | Most people: one entry for the Raman, the SEM and the microscope. After pairing with an instrument the app did not list, the chat reaches its tools through labt-client's `instrument_tools` and `call` until the app's next restart. |
+| **The Raman's own** (`labt-client-ls6t`) | this project's releases: <https://github.com/feranick/labspec_translator/releases/latest> (`labt-client-ls6t.mcpb`, `labt-client-ls6t-setup.exe`, `install-labt-client-ls6t.sh`) | To use the Raman and another instrument at the same time, each with its own entry: the Raman's tools are listed from the start, and it pairs only with an ls6t session. |
 
-All of them are the same client and keep their data (the session's token, each PC's fingerprint) in the same folder,
-`~/.ls6t-client` (Windows: `C:\Users\you\.ls6t-client`). The entry is named `ls6t-raman` in every app.
+**Already have the old ls6t client** (`ls6t-client`, the entry `ls6t-raman`)? It still pairs with the Raman's
+sessions in this release, and is removed in the next. Install labt-client when you can: it reads the old client's
+saved fingerprints (`~/.ls6t-client`) once, so a PC you trusted stays trusted. Then remove the old entry (`ls6t-client
+uninstall`, or the extension in Claude's *Settings > Extensions*).
 
-### 1a. Claude desktop app: the extension
-
-1. Download **<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client.mcpb>**.
-2. Open the file (double-click it), or drag it onto the Claude app's *Settings > Extensions* page, then *Install*.
-   It asks for nothing: the PC's address and the code come later, through the chat.
-3. It shows as **ls6t: XploRA Raman**. Claude runs it with its own Node.js: nothing else to install.
-
-To update: download the file again and open it. If you had added the client to `claude_desktop_config.json` by hand
-before, remove that `ls6t-raman` entry so the tools are not listed twice.
-
-### 1b. The other chat apps: the client installer
-
-The installer puts the client on your computer as one program (no Node.js, no Python) and adds the `ls6t-raman` entry
-to every chat app it finds: ChatGPT desktop / Codex (`~/.codex/config.toml`), Gemini CLI (`~/.gemini/settings.json`),
-LM Studio (`~/.lmstudio/mcp.json`), LM Studio Bionic (`~/.lmstudio/apps/bionic/.internal/ng-mcp.json`), Claude Code
-(`~/.claude.json`) and Cursor (`~/.cursor/mcp.json`). It changes only its own entry, keeps a copy of each file as it
-was before the first change (`<file>.ls6t-backup`, never overwritten), and leaves a file it cannot read safely (JSON
-with comments, say) exactly as it is and tells you. The Claude desktop app is left alone: it has the extension (1a).
-
-**Quit the chat apps first** (some write their settings again when they quit), and open them again after.
-
-- **Windows**: download and run **<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client-setup.exe>**. It installs for your account only (no
-  administrator) in `C:\Users\you\AppData\Local\Programs\ls6t-client\ls6t-client.exe` and lists each app it changed.
-  To remove it: *Settings > Apps > ls6t client*, which also takes the entries out of the apps.
-- **Mac or Linux**: in Terminal,
-
-  ```sh
-  curl -fsSL https://github.com/feranick/labspec_translator/releases/latest/download/install-ls6t-client.sh | sh
-  ```
-
-  It picks the program for your computer (Apple Silicon, Intel Mac or Linux x64), checks its SHA-256 against the
-  release, puts it in **`~/.ls6t-client/bin/ls6t-client`** and adds the entries. To choose apps:
-  `... | sh -s -- --apps codex,gemini`.
-
-An app installed later, or an update: run the installer again (it replaces the program and leaves correct entries as
-they are). From a terminal, the program itself does the same and more:
-
-```sh
-~/.ls6t-client/bin/ls6t-client status                  # each app: found, entry, the program it points to
-~/.ls6t-client/bin/ls6t-client install --apps cursor   # apps: codex, gemini, lmstudio, bionic, claude-code, cursor, claude, all
-~/.ls6t-client/bin/ls6t-client uninstall               # the ls6t-raman entries out of every app
-```
-
-(Windows: `& "$env:LOCALAPPDATA\Programs\ls6t-client\ls6t-client.exe" status` in PowerShell.) `--apps claude` adds
-the entry to the Claude desktop app's own file too, for a computer that cannot use the extension; with the extension
-installed as well, the tools would be listed twice.
-
-### 1c. By hand
-
-**The client alone (one executable, nothing else needed).** The release has it built for each computer:
-`ls6t-client-windows-x64.exe`, `ls6t-client-macos-arm64.gz` (Apple Silicon), `ls6t-client-macos-x64.gz` (Intel Mac),
-`ls6t-client-linux-x64.gz`, each with its `.sha256`. Save it **where the installers put it**, so that running an
-installer later replaces it in place and `status` finds it:
-
-| Computer | Save it as |
-|---|---|
-| Windows | `C:\Users\you\AppData\Local\Programs\ls6t-client\ls6t-client.exe` (`%LOCALAPPDATA%\Programs\ls6t-client\ls6t-client.exe`) |
-| Mac, Linux | `/Users/you/.ls6t-client/bin/ls6t-client` (Linux: `/home/you/.ls6t-client/bin/ls6t-client`) |
-
-On a Mac or Linux, unzip it there and make it runnable (Mac, Apple Silicon shown):
-
-```sh
-mkdir -p ~/.ls6t-client/bin && cd ~/.ls6t-client/bin
-curl -fsSLO https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client-macos-arm64.gz
-curl -fsSLO https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client-macos-arm64.sha256
-gunzip -f ls6t-client-macos-arm64.gz && shasum -a 256 -c ls6t-client-macos-arm64.sha256
-mv ls6t-client-macos-arm64 ls6t-client && chmod 755 ls6t-client && xattr -d com.apple.quarantine ls6t-client 2>/dev/null
-rm -f ls6t-client-macos-arm64.sha256
-```
-
-Then either run `~/.ls6t-client/bin/ls6t-client install` (1b), or write the entries yourself with the program's
-**full path** as the `command` and **no `args`** (apps started from the Dock or Start menu do not expand `~` or
-`%LOCALAPPDATA%`: write the path out).
-
-**ChatGPT desktop app (and Codex CLI / IDE)**: `~/.codex/config.toml` (Windows: `%USERPROFILE%\.codex\config.toml`):
-
-```toml
-[mcp_servers.ls6t-raman]
-command = "/Users/you/.ls6t-client/bin/ls6t-client"
-args = []
-tool_timeout_sec = 120
-```
-
-On Windows use single quotes, which keep backslashes as they are:
-`command = 'C:\Users\you\AppData\Local\Programs\ls6t-client\ls6t-client.exe'`.
-
-**Gemini CLI** (`~/.gemini/settings.json`), **Cursor** (`~/.cursor/mcp.json`), **LM Studio** (`~/.lmstudio/mcp.json`),
-**Claude Code** (`~/.claude.json`, add `"type": "stdio"`), inside `"mcpServers": { ... }`:
-
-```json
-"ls6t-raman": {
-  "command": "/Users/you/.ls6t-client/bin/ls6t-client",
-  "args": []
-}
-```
-
-On Windows, double the backslashes in JSON:
-`"command": "C:\\Users\\you\\AppData\\Local\\Programs\\ls6t-client\\ls6t-client.exe"`. Mind the commas between
-entries, and none after the last.
-
-**LM Studio Bionic** (its own list, not LM Studio's `mcp.json`): quit Bionic, then add to the `"servers": [ ... ]`
-list of `~/.lmstudio/apps/bionic/.internal/ng-mcp.json`:
-
-```json
-{
-  "id": "3f2b8c1e-7a4d-4e9b-9c55-2d6f1a0b7e42",
-  "name": "ls6t-raman",
-  "enabled": true,
-  "connection": {"type": "stdio", "command": "/Users/you/.ls6t-client/bin/ls6t-client", "args": []}
-}
-```
-
-The `id` must be unique in that list: any new UUID will do (`uuidgen` on a Mac, `[guid]::NewGuid()` in PowerShell).
-If the file does not exist yet, start Bionic once, quit it, and look again.
-
-**With Node.js instead**: `ls6t-client.js` (<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client.js>) is the same client as one script. Keep it at
-`~/.ls6t-client/bin/ls6t-client.js` (Windows: `C:\Users\you\.ls6t-client\bin\ls6t-client.js`, where
-`node ls6t-client.js install` copies itself); the `command` is node's full path (`which node` on a Mac, e.g.
-`/opt/homebrew/bin/node`; `where.exe node` on Windows, e.g. `C:\Program Files\nodejs\node.exe`) and the `args` the
-script's full path, e.g. `["/Users/you/.ls6t-client/bin/ls6t-client.js"]`.
-
-**The Python client** (Python 3.8 or newer, no packages): download
-<https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip> and unzip it somewhere permanent, e.g.
-`~/Software/labspec_translator-main` (the outer folder, with a `labspec_translator` folder inside). The `command` is
-Python's full path (Mac `/usr/bin/python3`; Windows `py -3 -c "import sys; print(sys.executable)"`), the `args`
-`["-m", "labspec_translator.client"]`, and an environment variable **`PYTHONPATH` set to the outer folder**:
-`"env": {"PYTHONPATH": "/Users/you/Software/labspec_translator-main"}` (Codex: a `[mcp_servers.ls6t-raman.env]`
-table; Bionic: `"env"` inside `"connection"`).
-
-### 1d. Check
-
-Open the app again, start a new chat: the `ls6t-raman` tools (pair, check_connection and the Raman's tools) are
-listed. If they are not, `ls6t-client status` (1b) shows each app's entry and says MISSING when the program it points
-to is not there; by hand, the full paths are the usual cause. `~/.ls6t-client/bin/ls6t-client --version` prints the
-client's version.
+Check: start a new chat; labt-client's tools (`pair`, `check_connection`, ...) are listed. labt's guide has the rest
+(each app's settings, the restart, several instruments, what each message means).
 
 ---
 
@@ -228,9 +98,7 @@ client's version.
 | "this session token is not valid any more ... pair again" | Another chat paired with your session (only one at a time). Connect again with a new code. |
 | "no ls6t session runs on this PC" | The network panel is running instead of a session: tell the admin. |
 | "... not allowed ... ask the instrument's admin" | That's beyond your limits (power, kind of measurement, time). Ask for less, or ask the admin. |
-| The tools don't appear in the chat | Quit the chat app completely and reopen it. Claude desktop: check that *ls6t: XploRA Raman* is installed and switched on in *Settings > Extensions*. Other apps: run `ls6t-client status` (section 1b): it shows each app's entry and the program it points to; by hand, check the full paths and the commas (Python client: `PYTHONPATH` is the `labspec_translator-main` folder). |
-| Claude desktop: the extension is installed but *Unable to connect to extension* (or it never answers) | Update to the extension from 2026.12.03.15 or later (earlier ones never started under Claude desktop's own Node). Its error messages go to the Claude app's main log as `[UtilityProcess stderr]`, not to the extension's own log: on a Mac `~/Library/Logs/Claude/main.log`, on Windows the Claude app's `logs` folder (`%APPDATA%\Claude\logs`). |
-| After updating the client, nothing changed | Quit the chat app completely and reopen it: the client loads its code when the app starts. |
+| The tools don't appear in the chat | Quit the chat app completely and reopen it; then see labt's user guide (troubleshooting). After pairing with the Raman from the entry for any instrument, the chat uses its tools through `instrument_tools` and `call` until the app restarts: that is expected. |
 | "not reliable" results | Read the reason. Most often: calibrate the zero on Si again, refocus, or use a lower filter if saturated. |
 
 To check the connection without using a code: ask the chat to *"check the connection to raman-pc.example.edu:8643"*.

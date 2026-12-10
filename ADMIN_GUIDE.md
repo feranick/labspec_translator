@@ -91,25 +91,19 @@ which the installer removed: change it to `ls6t-mcp`.
 To try what a user sees, add a second entry (e.g. `ls6t-user`) whose remote command is `ls6t-mcp --access user`: it
 runs with the policy applied, whatever your rights.
 
-**For users.** They connect to a **session** they start at the PC, not over SSH, with the ls6t client on their own
-computer. Send them [USER_GUIDE.md](USER_GUIDE.md) (section 1); the client comes from each release
-(<https://github.com/feranick/labspec_translator/releases/latest>) in three forms, all the same client:
+**For users.** They connect to a **session** they start at the PC, not over SSH, with **labt-client** on their own
+computer (labt's facility client, shared with the SEM and the microscope). Send them [USER_GUIDE.md](USER_GUIDE.md)
+(section 1), which points to labt's own user guide (<https://github.com/feranick/lab_translator/blob/main/USER_GUIDE.md>).
+Two entries:
 
-- **Claude desktop app:** `ls6t-client.mcpb`, a one-click extension
-  (<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client.mcpb>). Claude runs it with
-  its own Node.js; it asks nothing at install, and the same file serves every PC and every user.
-- **ChatGPT / Codex, Gemini CLI, LM Studio and Bionic, Claude Code, Cursor:** the client installer, which puts the
-  client on their computer as one program (no Node.js, no Python) and adds the `ls6t-raman` entry to each app it
-  finds: on Windows `ls6t-client-setup.exe`
-  (<https://github.com/feranick/labspec_translator/releases/latest/download/ls6t-client-setup.exe>, per user, no
-  administrator); on a Mac or Linux one line in Terminal,
-  `curl -fsSL https://github.com/feranick/labspec_translator/releases/latest/download/install-ls6t-client.sh | sh`.
-- **By hand:** the same program alone (`ls6t-client-<computer>`, saved where the installers put it), `ls6t-client.js`
-  with Node.js, or the Python client from <https://github.com/feranick/labspec_translator/archive/refs/heads/main.zip>
-  (USER_GUIDE.md, section 1c).
+- **For any instrument**, from labt's releases (<https://github.com/feranick/lab_translator/releases/latest>):
+  `labt-client.mcpb`, `labt-client-setup.exe`, `install-labt-client.sh`. Most users want this one.
+- **The Raman's own**, from this project's releases (<https://github.com/feranick/labspec_translator/releases/latest>):
+  `labt-client-ls6t.mcpb`, `labt-client-ls6t-setup.exe`, `install-labt-client-ls6t.sh`, built for each version tag by
+  labt's reusable workflow from `client_tools/ls6t.json` (the session's own tool list; a test keeps them equal).
 
-The session window and the admin page (*For users*) show the links too. The CI workflow builds the `.mcpb` and the
-`.js` for each version tag and attaches them to the release.
+The old ls6t client (`ls6t-client.*`, the entry `ls6t-raman`) still pairs and is in the releases for one more
+version, then removed; labt-client keeps the fingerprints it saved. The session window names the releases too.
 
 ---
 

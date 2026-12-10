@@ -129,7 +129,8 @@ INSTRUMENT = Instrument(
     limits=LIMITS, kinds=_kinds(), default_kinds=DEFAULT_KINDS,
     live_names=LIVE_NAMES, live_exclude=LIVE_EXCLUDE, init_skip=INIT_SKIP,
     tools=_LazyTools(), instrument_name=_system,
-    lock_holder=_holder, cancel=_cancel, reach_check=_reach)
+    lock_holder=_holder, cancel=_cancel, reach_check=_reach,
+    repo="https://github.com/feranick/labspec_translator")    # its releases hold labt-client-ls6t (labt step 10)
 FAC = Facility(INSTRUMENT)
 
 

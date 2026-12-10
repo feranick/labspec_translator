@@ -126,7 +126,7 @@ The 637.75 nm laser is multimode for now: steps 1 and 2 wait until it is stable 
 
 Step 0 (2026-12-09): the inventory. labt itself is never changed from here: what it lacks goes to labt's chat.
 
-**Pin:** labt 2026.12.10.3 (item 9: a reused pid; item 8 in .24: the panel's body and reply; step 6 on .22; .21 added `panel_link` without a facility folder and `request_usage` with epoch
+**Pin:** labt 2026.12.10.4 (step 10, white paper 2026.12.10.4; .10.3 item 9: a reused pid; item 8 in .24: the panel's body and reply; step 6 on .22; .21 added `panel_link` without a facility folder and `request_usage` with epoch
 `created` and `kinds=`; .22 phnt's tool list and `MCPTools.list` with `inspect.cleandoc`).
 
 **Calls into the facility layer from the rest of ls6t** (`grep facility.|sessions.|netpanel.|http_util|...`):
@@ -225,3 +225,5 @@ confirm, cancel, jobs, instrument, references, get_file, reanalyse, get_image, p
   and names: rewritten with the docs in step 11.
 - Step 8 (2026.12.10.2): lifecycle.py on labt's; the setup's python\\ls6t-exit ends every ls6t process started before it
   (the session first ends as at End session); a runner takes it as STOP; the stdio MCP server also ends with its parent.
+- Step 10 (2026.12.10.5, labt .10.4): ls6t's release builds labt-client-ls6t (job labt-client, client_tools/ls6t.json);
+  the old ls6t-client stays for this release (it pairs), removed in the next (planning_log 2026.12.10.5 lists the files).
