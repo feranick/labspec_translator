@@ -176,6 +176,8 @@ def test_installer_files(tmp_path):
         assert needle in nsi, needle
     # the finish page's third option opens the prompts, which the build renders with the other guides
     assert "PROMPTS.md" in B.DOCS and (ROOT / "PROMPTS.md").is_file()
+    # test mode reads TESTING.md from the installed docs folder (2026.12.10.12 had left it out)
+    assert "TESTING.md" in B.DOCS and (ROOT / "TESTING.md").is_file()
     assert nsi.index("MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow") < nsi.index("!insertmacro MUI_PAGE_FINISH")
     for f in ("ls6t.cmd", "ls6t-mcp.cmd", "ls6t-typelib.cmd", "ls6t-shell.ps1"):
         raw = (ROOT / "installer" / "bin" / f).read_bytes()

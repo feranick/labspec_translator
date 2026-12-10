@@ -308,3 +308,18 @@ def test_autocalibration_flow(tmp_path, monkeypatch):
     r = api.instrument("autocal_run")
     assert r["ok"] and r["changed"]["1800"]["BF"]                      # the zero moved back
     assert api.instrument("autocal_info")["enabled"]
+
+
+def test_testing_md_is_found_in_an_installs_docs_folder(tmp_path, monkeypatch):
+    """On the PC ls6t runs from <install>\\python\\python.exe and reads <install>\\docs\\TESTING.md (the installer
+    bundles it: tests/test_install.py checks the list)."""
+    import sys
+    from labspec_translator import testmode as T
+    inst = tmp_path / "ls6t"
+    (inst / "python").mkdir(parents=True)
+    (inst / "docs").mkdir()
+    (inst / "docs" / "TESTING.md").write_text((ROOT / "TESTING.md").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(sys, "executable", str(inst / "python" / "python.exe"))
+    monkeypatch.setattr(T, "__file__", str(tmp_path / "site-packages" / "labspec_translator" / "testmode.py"))
+    monkeypatch.delenv("LS6T_TESTING_MD", raising=False)
+    assert T.testing_md() == inst / "docs" / "TESTING.md"
