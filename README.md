@@ -672,8 +672,9 @@ labspec_translator/
   installer/                     the Windows installer: ls6t.nsi, build_installer.py, bin/ (launchers)
   .github/workflows/installer.yml   builds, tests and publishes the installer for each version tag
   tests/                         conftest.py (each test on the simulator in its own folders), helpers.py, and one
-                                 file per subsystem: test_format, test_runs, test_video, test_procedures,
-                                 test_typelib, test_bringup, test_install, test_testmode, test_instrument
+                                 file per subsystem: test_format, test_runs, test_video, test_proc_* (calibration,
+                                 shutter_laser, stage_focus, mapping_series, runtime), test_typelib, test_bringup,
+                                 test_install, test_testmode, test_instrument
 ```
 
 A request folder (`LS6T_OUT\run_<date>_<time>_<id>\`) holds `request.json`, `studies.json`, `validation.json`,
