@@ -45,6 +45,13 @@ PEAK_KEYS = {"near_cm1", "window_cm1", "shape", "name"}
 SHAPES = ("pseudo_voigt", "lorentz", "gauss")
 SAMPLE_KEYS = {"name", "notes", "sensitive", "unevenness_um", "site"}
 
+# a spectrum, the most asked-for kind: the example when study_format is filtered to kinds the example below has none
+# of (kind="spectrum", or a facility user allowed only spectra: 2026.12.10.17)
+EXAMPLE_SPECTRUM = {"si_spectrum": {"kind": "spectrum", "sample": {"name": "Si wafer"},
+                                    "setup": {"laser_nm": 532, "grating": 1800, "filter": "10%", "objective": "x100"},
+                                    "acquire": {"center_cm1": 520.7, "exposure_s": 1, "accumulations": 2},
+                                    "process": {"peaks": [{"name": "Si", "near_cm1": 520.7}]}}}
+
 EXAMPLE = {
     "si_check": {"kind": "calibration", "sample": {"name": "Si wafer"},
                  "setup": {"laser_nm": 532, "grating": 1800, "filter": "10%", "objective": "x100"},
@@ -78,6 +85,15 @@ KIND_KEYS = {
     "filters": (*_COMMON_KEYS, "filters"),
     "cutoff": (*_COMMON_KEYS, "cutoff"),
 }
+
+
+def _example_for(kinds) -> dict:
+    """The examples of these kinds; never none: a spectrum's when none of them has one and spectra are among them,
+    else the whole example (a format without an example leaves a model guessing the shape of a study)."""
+    out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in kinds}
+    if "spectrum" in kinds:
+        out = {**EXAMPLE_SPECTRUM, **out}
+    return out or dict(EXAMPLE)
 
 
 def study_format(status: dict | None = None, kind: str | None = None, allowed_kinds=None) -> dict:
@@ -202,7 +218,7 @@ def study_format(status: dict | None = None, kind: str | None = None, allowed_ki
         kinds_out = {k: all_kinds_map[k] for k in picked}
         used = {ky for k in picked for ky in KIND_KEYS.get(k, ())}
         keys_out = {ky: v for ky, v in all_keys_map.items() if ky in used}
-        example_out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in picked}
+        example_out = _example_for(picked)
         extra["all_kinds"] = avail
         if unknown:
             extra["unknown_kinds"] = unknown
@@ -210,7 +226,7 @@ def study_format(status: dict | None = None, kind: str | None = None, allowed_ki
         kinds_out = {k: all_kinds_map[k] for k in avail}
         used = {ky for k in avail for ky in KIND_KEYS.get(k, ())}
         keys_out = {ky: v for ky, v in all_keys_map.items() if ky in used}
-        example_out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in avail}
+        example_out = _example_for(avail)
     else:
         kinds_out, keys_out, example_out = all_kinds_map, all_keys_map, EXAMPLE
     return {

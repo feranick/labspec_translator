@@ -247,3 +247,27 @@ def test_spikes_not_on_edges_cutoff_or_laser_and_with_height():
     runner._spikes_where_meaningful(a, None, None, {"fwhm_cm1": 3.0})
     assert [round(c) for c in a["spike_cm1"]] == [-100, 401]          # no cut-off known here: -100 stays
     assert all(i["counts"] > 1000 and i["sigma"] for i in a["spike_info"])
+
+
+def test_a_filtered_format_keeps_every_kinds_keys_and_an_example():
+    """study_format(kind=...) and a facility user's format (2026.12.10.16) show only some kinds: each kind's keys must
+    all be there (KIND_KEYS covers every kind and names only documented keys), and the example is never empty: a
+    spectrum's when spectra are asked for (2026.12.10.17: kind="spectrum" had none)."""
+    from labspec_translator import format as F
+    full = F.study_format()
+    assert set(full["kinds"]) == set(F.KIND_KEYS), "a kind without its keys in format.KIND_KEYS"
+    assert all(set(v) <= set(full["keys"]) for v in F.KIND_KEYS.values())
+    assert {ky for v in F.KIND_KEYS.values() for ky in v} == set(full["keys"]), "a documented key no kind shows"
+    for k in full["kinds"]:
+        f = F.study_format(kind=k)
+        assert list(f["kinds"]) == [k] and set(f["keys"]) == set(F.KIND_KEYS[k]) and f["example"], k
+    sp = F.study_format(kind="spectrum")
+    assert [e["kind"] for e in sp["example"].values()] == ["spectrum"]
+    assert F.study_format(allowed_kinds=["spectrum"])["example"] == F.EXAMPLE_SPECTRUM
+    both = F.study_format(allowed_kinds=["spectrum", "calibration"])
+    assert {e["kind"] for e in both["example"].values()} == {"spectrum", "calibration"}
+    assert F.study_format(kind="spectrum,nope")["unknown_kinds"] == ["nope"]
+    # the examples are valid studies
+    for ex in (F.EXAMPLE, F.EXAMPLE_SPECTRUM):
+        for name, st in ex.items():
+            assert F.validate({name: st})[name]["ok"], (name, F.validate({name: st})[name].get("errors"))
