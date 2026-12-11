@@ -87,13 +87,16 @@ KIND_KEYS = {
 }
 
 
-def _example_for(kinds) -> dict:
-    """The examples of these kinds; never none: a spectrum's when none of them has one and spectra are among them,
-    else the whole example (a format without an example leaves a model guessing the shape of a study)."""
+EXAMPLE_FALLBACK_NOTE = "no example of the kinds shown: these show a study's shape; use a kind listed in kinds"
+
+
+def _example_for(kinds) -> tuple[dict, bool]:
+    """The examples of these kinds, plus whether the full EXAMPLE was used as a fallback (never none: a spectrum's
+    when none of them has one and spectra are among them, else the whole example)."""
     out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in kinds}
     if "spectrum" in kinds:
         out = {**EXAMPLE_SPECTRUM, **out}
-    return out or dict(EXAMPLE)
+    return (out, False) if out else (dict(EXAMPLE), True)
 
 
 def study_format(status: dict | None = None, kind: str | None = None, allowed_kinds=None) -> dict:
@@ -211,6 +214,7 @@ def study_format(status: dict | None = None, kind: str | None = None, allowed_ki
     }
     avail = [k for k in all_kinds_map if allowed_kinds is None or k in allowed_kinds]
     extra: dict = {}
+    example_fallback = False
     if kind:
         req = [x.strip() for x in re.split(r"[,\s]+", str(kind)) if x.strip()]
         picked = [k for k in req if k in avail]
@@ -218,7 +222,7 @@ def study_format(status: dict | None = None, kind: str | None = None, allowed_ki
         kinds_out = {k: all_kinds_map[k] for k in picked}
         used = {ky for k in picked for ky in KIND_KEYS.get(k, ())}
         keys_out = {ky: v for ky, v in all_keys_map.items() if ky in used}
-        example_out = _example_for(picked)
+        example_out, example_fallback = _example_for(picked)
         extra["all_kinds"] = avail
         if unknown:
             extra["unknown_kinds"] = unknown
@@ -226,7 +230,7 @@ def study_format(status: dict | None = None, kind: str | None = None, allowed_ki
         kinds_out = {k: all_kinds_map[k] for k in avail}
         used = {ky for k in avail for ky in KIND_KEYS.get(k, ())}
         keys_out = {ky: v for ky, v in all_keys_map.items() if ky in used}
-        example_out = _example_for(avail)
+        example_out, example_fallback = _example_for(avail)
     else:
         kinds_out, keys_out, example_out = all_kinds_map, all_keys_map, EXAMPLE
     return {
@@ -247,6 +251,7 @@ def study_format(status: dict | None = None, kind: str | None = None, allowed_ki
         ],
         "profile": P.summary(prof),
         "example": example_out,
+        **({"example_note": EXAMPLE_FALLBACK_NOTE} if example_fallback else {}),
         "status": status if status is not None else {"mode": config.mode()},
     }
 

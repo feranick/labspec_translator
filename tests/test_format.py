@@ -262,10 +262,16 @@ def test_a_filtered_format_keeps_every_kinds_keys_and_an_example():
         f = F.study_format(kind=k)
         assert list(f["kinds"]) == [k] and set(f["keys"]) == set(F.KIND_KEYS[k]) and f["example"], k
     sp = F.study_format(kind="spectrum")
-    assert [e["kind"] for e in sp["example"].values()] == ["spectrum"]
+    assert [e["kind"] for e in sp["example"].values()] == ["spectrum"] and "example_note" not in sp
     assert F.study_format(allowed_kinds=["spectrum"])["example"] == F.EXAMPLE_SPECTRUM
+    assert "example_note" not in F.study_format(allowed_kinds=["spectrum"])
     both = F.study_format(allowed_kinds=["spectrum", "calibration"])
-    assert {e["kind"] for e in both["example"].values()} == {"spectrum", "calibration"}
+    assert {e["kind"] for e in both["example"].values()} == {"spectrum", "calibration"} and "example_note" not in both
+    mv = F.study_format(kind="move")
+    assert mv["example"] == F.EXAMPLE and mv["example_note"] == F.EXAMPLE_FALLBACK_NOTE
+    restricted = F.study_format(allowed_kinds=["move", "focus"])
+    assert restricted["example"] == F.EXAMPLE and restricted["example_note"] == F.EXAMPLE_FALLBACK_NOTE
+    assert "example_note" not in full
     assert F.study_format(kind="spectrum,nope")["unknown_kinds"] == ["nope"]
     # the examples are valid studies
     for ex in (F.EXAMPLE, F.EXAMPLE_SPECTRUM):
