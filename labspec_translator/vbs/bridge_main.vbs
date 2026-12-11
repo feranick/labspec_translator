@@ -1341,7 +1341,7 @@ End Sub
 
 ' Writes spectrum `id` as '# key=value' lines and x<TAB>y rows; fills points, max_counts, x_unit, y_unit
 Function WriteSpectrum(id, outPath, res)
-    Dim xy, at, au, info, i, xu, yu, ts, tmp, mx, nc, nr, r, nm, unit
+    Dim xy, at, au, info, i, xu, yu, ts, tmp, mx, nc, nr, r, nm, unit, lines, ln, npts
     WriteSpectrum = False
     xu = "nm"
     yu = "cnt"
@@ -1388,10 +1388,17 @@ Function WriteSpectrum(id, outPath, res)
         Err.Clear
     End If
     mx = -1E+300
-    For i = 0 To UBound(xy, 2)
-        ts.WriteLine Fmt(xy(0, i)) & vbTab & Fmt(xy(1, i))
-        If xy(1, i) > mx Then mx = xy(1, i)
-    Next
+    npts = UBound(xy, 2)
+    If npts >= 0 Then
+        ReDim lines(npts)
+        For i = 0 To npts
+            lines(i) = CStr(xy(0, i)) & vbTab & CStr(xy(1, i))
+            If xy(1, i) > mx Then mx = xy(1, i)
+        Next
+        ln = Join(lines, vbCrLf)
+        If gSep <> "." Then ln = Replace(ln, gSep, ".")
+        ts.WriteLine ln
+    End If
     ts.Close
     If fso.FileExists(outPath) Then fso.DeleteFile outPath, True
     fso.MoveFile tmp, outPath
@@ -2198,6 +2205,15 @@ Sub VView(cmd, res)
     res("view") = name
 End Sub
 
+' Joins an array of formatted numeric strings with commas, normalising locale decimal separators once per line.
+Function JoinNums(arr)
+    If gSep = "." Then
+        JoinNums = Join(arr, ",")
+    Else
+        JoinNums = Replace(Replace(Join(arr, vbTab), gSep, "."), vbTab, ",")
+    End If
+End Function
+
 ' Writes image `id` (a video frame) as '# key=value' header lines (axis types, sizes, units and values), then its
 ' pixel values, comma-separated, 256 per line, in LabSpec's order. Python decodes and draws it.
 Function WriteImage(id, outPath, res)
@@ -2265,9 +2281,9 @@ Function WriteData(id, outPath, res, kind)
     If IsArray(sz) Then
         ReDim buf(UBound(sz))
         For i = 0 To UBound(sz)
-            buf(i) = Fmt(sz(i))
+            buf(i) = CStr(sz(i))
         Next
-        ts.WriteLine "# axis_sizes=" & Join(buf, ",")
+        ts.WriteLine "# axis_sizes=" & JoinNums(buf)
     End If
     If IsArray(au) Then
         ReDim buf(UBound(au))
@@ -2279,9 +2295,9 @@ Function WriteData(id, outPath, res, kind)
     If IsArray(ax) Then
         ReDim buf(UBound(ax))
         For i = 0 To UBound(ax)
-            buf(i) = Fmt(ax(i))
+            buf(i) = CStr(ax(i))
         Next
-        ts.WriteLine "# axis_values=" & Join(buf, ",")
+        ts.WriteLine "# axis_values=" & JoinNums(buf)
     End If
     If chunk > 0 Then
         ts.WriteLine "# data_dims=" & total
@@ -2305,16 +2321,16 @@ Function WriteData(id, outPath, res, kind)
             End If
             k = 0
             For j = LBound(part) To UBound(part)
-                buf(k) = Fmt(part(j))
+                buf(k) = CStr(part(j))
                 k = k + 1
                 If k = 256 Then
-                    ts.WriteLine Join(buf, ",")
+                    ts.WriteLine JoinNums(buf)
                     k = 0
                 End If
             Next
             If k > 0 Then
                 ReDim Preserve buf(k - 1)
-                ts.WriteLine Join(buf, ",")
+                ts.WriteLine JoinNums(buf)
                 ReDim buf(255)
             End If
             start = start + cnt
@@ -2342,9 +2358,9 @@ Function WriteData(id, outPath, res, kind)
         ReDim buf(n1)
         For j = 0 To n2
             For i = 0 To n1
-                buf(i) = Fmt(data(i, j))
+                buf(i) = CStr(data(i, j))
             Next
-            ts.WriteLine Join(buf, ",")
+            ts.WriteLine JoinNums(buf)
         Next
         n = (n1 + 1) * (n2 + 1)
     Else
@@ -2352,17 +2368,17 @@ Function WriteData(id, outPath, res, kind)
         ReDim buf(255)
         k = 0
         For i = 0 To n1
-            buf(k) = Fmt(data(i))
+            buf(k) = CStr(data(i))
             k = k + 1
             If k = 256 Then
-                ts.WriteLine Join(buf, ",")
+                ts.WriteLine JoinNums(buf)
                 k = 0
                 BeatNow
             End If
         Next
         If k > 0 Then
             ReDim Preserve buf(k - 1)
-            ts.WriteLine Join(buf, ",")
+            ts.WriteLine JoinNums(buf)
         End If
         n = n1 + 1
     End If

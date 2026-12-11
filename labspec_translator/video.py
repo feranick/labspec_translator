@@ -99,13 +99,16 @@ def detect_orientation(dec: dict, native: str | Path | None) -> dict | None:
     LabSpec's image or Pillow."""
     if not native or not Path(native).is_file():
         return None
+    raw = dec["img"]
+    step = max(1, max(dec["width"], dec["height"]) // 160)
+    img = raw[::step, ::step].astype(float)
+    h_s, w_s = img.shape[:2]
     try:
         from PIL import Image as PILImage
         with PILImage.open(native) as im:
-            ref = np.asarray(im.convert("RGB").resize((dec["width"], dec["height"])), dtype=float)
+            ref = np.asarray(im.convert("RGB").resize((w_s, h_s)), dtype=float)
     except Exception:  # noqa: BLE001 - no reference: nothing changed
         return None
-    img = dec["img"].astype(float)
     if img.ndim == 2:
         img = np.stack([img] * 3, axis=-1)
 
@@ -136,8 +139,10 @@ def orientation_for(dec: dict, native, camera) -> tuple[dict | None, str | None]
     store = _orientation_store()
     cam = str(camera if camera not in (None, "") else "?")
     prev = store.get(cam)
-    ori = detect_orientation(dec, native)
-    decided = bool(ori) and not frame_too_dark(_lum(dec["img"])) and ori["score"] >= 0.5 and ori["margin"] >= 0.05
+    dark = frame_too_dark(_lum(dec["img"]))
+    has_nat = bool(native and Path(native).is_file())
+    ori = None if dark else detect_orientation(dec, native)
+    decided = bool(ori) and not dark and ori["score"] >= 0.5 and ori["margin"] >= 0.05
     if decided:
         new = {k: ori[k] for k in ("flip_y", "flip_x", "score")}
         if ori["swap_rb"] is None:
@@ -146,15 +151,20 @@ def orientation_for(dec: dict, native, camera) -> tuple[dict | None, str | None]
                 "not decided yet (a frame with colour decides it)"
         else:
             new["swap_rb"] = bool(ori["swap_rb"])
-        store[cam] = new
-        _orientation_store(store)
+        sig = lambda d: (d.get("flip_y"), d.get("flip_x"), d.get("swap_rb"), d.get("swap_from")) if d else None
+        if sig(prev) != sig(new):
+            store[cam] = new
+            _orientation_store(store)
         return dict(new, margin=ori["margin"], reference=ori["reference"]), None
-    why = "no LabSpec image to compare with" if not ori else \
-        ("the frame is dark or flat" if frame_too_dark(_lum(dec["img"])) else
-         f"no clear match with LabSpec's image (score {ori['score']}, margin {ori['margin']})")
+    if dark:
+        why = "the frame is dark or flat" if has_nat else "no LabSpec image to compare with"
+    elif not ori:
+        why = "no LabSpec image to compare with"
+    else:
+        why = f"no clear match with LabSpec's image (score {ori['score']}, margin {ori['margin']})"
     if prev:
         return dict(prev, reference=f"remembered for this camera ({why})"), None
-    if not ori:
+    if not (ori or (dark and has_nat)):
         return None, None               # no LabSpec image saved (formats without jpg/png): the frame as decoded
     return None, f"orientation not decided ({why}) and none remembered for camera {cam}: the frame may be upside " \
                  "down or its red and blue swapped against LabSpec's; take a snapshot of a lit, structured view"
@@ -469,16 +479,21 @@ def features(dec: dict, n: int = 5, lum: np.ndarray | None = None) -> list:
     xs, ys = dec["xs"], dec["ys"]
     um_px = abs(xs[-1] - xs[0]) / max(w - 1, 1)
     best = np.zeros_like(lum)
+    best_abs = np.zeros_like(lum)
     sig_of = np.zeros_like(lum)
+    seen_sg: set[float] = set()
     for r_um in (0.5, 1.0, 2.0, 4.0):
         sg = max(0.8, r_um / um_px / 1.41)
-        if sg > min(h, w) / 6:
+        if sg > min(h, w) / 6 or sg in seen_sg:
             continue
+        seen_sg.add(sg)
         dog = (gaussian_filter(lum, sg) - gaussian_filter(lum, 1.6 * sg)) * sg     # scale-normalised
-        upd = np.abs(dog) > np.abs(best)
-        best = np.where(upd, dog, best)
-        sig_of = np.where(upd, sg, sig_of)
-    mag = np.abs(best)
+        dog_abs = np.abs(dog)
+        upd = dog_abs > best_abs
+        best[upd] = dog[upd]
+        best_abs[upd] = dog_abs[upd]
+        sig_of[upd] = sg
+    mag = best_abs
     # the noise, never below what 8-bit grey levels can resolve: a flat or black frame has a spread of ~1e-15
     # (rounding in the filters), and dividing by it made any speck a 'feature' of strength 1e9 (2026-11-22)
     noise = max(1.4826 * float(np.median(np.abs(mag - np.median(mag)))), DOG_NOISE_FLOOR)
@@ -491,8 +506,8 @@ def features(dec: dict, n: int = 5, lum: np.ndarray | None = None) -> list:
     out = []
     for k in order:
         j, i = int(jj[k]), int(ii[k])
-        out.append({"x_um": round(float(np.interp(i, np.arange(w), xs)), 3),
-                    "y_um": round(float(np.interp(j, np.arange(h), ys)), 3),
+        out.append({"x_um": round(float(xs[i]), 3),
+                    "y_um": round(float(ys[j]), 3),
                     "size_um": round(float(2 * 1.41 * sig_of[j, i] * um_px), 2), "dark": bool(best[j, i] < 0),
                     "strength": round(float(mag[j, i] / noise), 1)})
     for k, f in enumerate(out, 1):

@@ -129,8 +129,11 @@ def to_shift(x, unit: str, laser_nm: float | None) -> tuple[np.ndarray, str]:
 
 
 def sort_xy(x, y):
-    o = np.argsort(x)
-    return np.asarray(x)[o], np.asarray(y)[o]
+    xa, ya = np.asarray(x), np.asarray(y)
+    if xa.size <= 1 or bool(np.all(xa[:-1] <= xa[1:])):
+        return xa, ya
+    o = np.argsort(xa)
+    return xa[o], ya[o]
 
 
 # --------------------------------------------------------------------------------------------- statistics
@@ -212,6 +215,27 @@ def saturation(y, full_scale: float, frac: float = 0.98) -> dict:
 
 # --------------------------------------------------------------------------------------------- baseline
 
+_QR_CACHE: dict[tuple[int, int, int], tuple[np.ndarray, np.ndarray | None]] = {}
+
+
+def _baseline_qr(x: np.ndarray, degree: int) -> np.ndarray | None:
+    """Cached reduced QR basis for Vandermonde(u, degree + 1) on grid x, or None if degenerate."""
+    key = (x.size, degree, hash(x.tobytes()))
+    hit = _QR_CACHE.get(key)
+    if hit is not None and np.array_equal(hit[0], x):
+        return hit[1]
+    span = float(x.max() - x.min())
+    Q = None
+    if span > 1e-12:
+        u = (2 * x - (x.max() + x.min())) / span
+        if np.unique(u).size > degree:
+            Q, _ = np.linalg.qr(np.vander(u, degree + 1, increasing=True), mode="reduced")
+    if len(_QR_CACHE) >= 32:
+        _QR_CACHE.clear()
+    _QR_CACHE[key] = (x.copy(), Q)
+    return Q
+
+
 def baseline(x, y, degree: int = 3, iterations: int = 100, tol: float = 1e-4) -> np.ndarray:
     """Iterative polynomial baseline (modified polyfit): fit, clip the data to the fit, repeat until it settles.
     Peaks are left above it; broad fluorescence is removed."""
@@ -219,12 +243,10 @@ def baseline(x, y, degree: int = 3, iterations: int = 100, tol: float = 1e-4) ->
     y = np.asarray(y, float)
     if x.size < degree + 2:
         return np.zeros_like(y)
-    span = float(x.max() - x.min())
-    u = (2 * x - (x.max() + x.min())) / max(span, 1e-12)
     work = y.copy()
     fit = np.zeros_like(y)
-    if span > 1e-12 and np.unique(u).size > degree:
-        Q, _ = np.linalg.qr(np.vander(u, degree + 1, increasing=True), mode="reduced")
+    Q = _baseline_qr(x, degree)
+    if Q is not None:
         for _ in range(iterations):
             coef = np.einsum("ij,i->j", Q, work)
             fit = np.einsum("ij,j->i", Q, coef)
@@ -233,6 +255,8 @@ def baseline(x, y, degree: int = 3, iterations: int = 100, tol: float = 1e-4) ->
                 break
             work = new
         return fit
+    span = float(x.max() - x.min())
+    u = (2 * x - (x.max() + x.min())) / max(span, 1e-12)
     for _ in range(iterations):
         c = np.polynomial.polynomial.polyfit(u, work, degree)
         fit = np.polynomial.polynomial.polyval(u, c)

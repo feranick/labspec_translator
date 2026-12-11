@@ -768,6 +768,7 @@ def _state(folder: Path) -> dict:
                           + (f". runner.log: {tail}" if tail else ""))
             runner.write_json(folder / "state.json", st)
             runner.free_lock_of(folder)         # its runner is gone: the instrument is free (2026-11-25)
+            studies = runner.read_json(folder / "studies.json", {}) or {}
             if config.facility_active():        # its usage line, which the runner could not write
                 rq = runner.read_json(folder / "request.json", {}) or {}
                 t0 = float(st.get("started") or rq.get("created") or time.time())
@@ -776,10 +777,9 @@ def _state(folder: Path) -> dict:
                     "start": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)),
                     "end": time.strftime("%Y-%m-%dT%H:%M:%S"), "minutes": round((time.time() - t0) / 60, 2),
                     "acquisition_s": None, "kinds": sorted({str((s or {}).get("kind", "spectrum")) for s in
-                                                            (runner.read_json(folder / "studies.json", {}) or {}).values()
-                                                            if isinstance(s, dict)}),
-                    "studies": len(runner.read_json(folder / "studies.json", {}) or {}), "outcome": "interrupted"})
-            for n in runner.read_json(folder / "studies.json", {}):
+                                                            studies.values() if isinstance(s, dict)}),
+                    "studies": len(studies), "outcome": "interrupted"})
+            for n in studies:
                 res = folder / n / f"{n}.json"
                 if not res.exists():
                     runner.write_json(res, {"ok": False, "why": st["why"], "reliable": False,
