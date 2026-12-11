@@ -114,6 +114,14 @@ class _LazyTools:
         cap = f"{TOOL_WAIT_S:g}"
         out = []
         for t in self._get().list():
+            if t.get("name") == "instrument":
+                desc = ("The LabSpec bridge and instrument state now (laser, grating, filter, objective, stage, "
+                        "detector temperature, live_video, active camera, laser_open). "
+                        + SESSION_NOTES["instrument"])
+                schema = {"type": "object", "title": "instrumentArguments",
+                          "properties": {"action": {"default": "status", "title": "Action", "type": "string"}}}
+                out.append({**t, "description": desc, "inputSchema": schema})
+                continue
             d = " ".join((t.get("description") or "").split())
             d = d.replace("(<= 50) s", f"(<= {cap}) s").replace("up to about 90 s", f"up to about {cap} s")
             note = SESSION_NOTES.get(t.get("name"))

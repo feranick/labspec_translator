@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 
 from . import shutter as SH
 from . import config, plan
@@ -60,14 +61,31 @@ EXAMPLE = {
 }
 
 
-def study_format(status: dict | None = None) -> dict:
-    """The format, compact: kinds, keys, units, conventions, the profile's choices and limits, an example."""
+_COMMON_KEYS = ("sample", "setup", "expect", "images", "video", "save_native")
+_ACQ_KEYS = (*_COMMON_KEYS, "acquire", "focus", "process")
+KIND_KEYS = {
+    "spectrum": (*_ACQ_KEYS, "points"),
+    "map": (*_ACQ_KEYS, "map"),
+    "series": (*_ACQ_KEYS, "series"),
+    "calibration": (*_ACQ_KEYS, "calibration"),
+    "alignment": (*_COMMON_KEYS, "alignment"),
+    "guide": (*_COMMON_KEYS, "acquire", "guide"),
+    "focus": (*_COMMON_KEYS, "focus"),
+    "move": ("sample", "setup", "move", "video", "expect", "images"),
+    "spot": (*_COMMON_KEYS, "spot"),
+    "depth": (*_ACQ_KEYS, "depth"),
+    "background": (*_COMMON_KEYS, "acquire", "background"),
+    "filters": (*_COMMON_KEYS, "filters"),
+    "cutoff": (*_COMMON_KEYS, "cutoff"),
+}
+
+
+def study_format(status: dict | None = None, kind: str | None = None, allowed_kinds=None) -> dict:
+    """The format, compact: kinds, keys, units, conventions, the profile's choices and limits, an example.
+    Optional kind (single or comma-separated) and allowed_kinds filter kinds/keys to save LLM context."""
     from . import profile as P
     prof = P.load()
-    return {
-        "translator": "labspec-translator (ls6t)",
-        "studies": "{name: study}; names: letters, digits, _ and -",
-        "kinds": {
+    all_kinds_map = {
             "spectrum": "one spectrum at the current spot, or one per entry of 'points'",
             "map": "a grid of spectra: map.x_um / y_um / z_um = [from, to, step] (offsets, µm)",
             "series": "repeated spectra at one spot: series.count, series.interval_s (time series)",
@@ -101,8 +119,8 @@ def study_format(status: dict | None = None) -> dict:
             "spot": "find where the beam really is and remember it (per objective and laser): a video frame with "
                     "the beam (shutter, or during an acquisition), or the Raman signal while the beam scans over "
                     "a small feature seen on the video (dust, a particle); snapshots then mark the beam there and "
-                    "move.to_um aims with it"},
-        "keys": {
+                    "move.to_um aims with it"}
+    all_keys_map = {
             "sample": "{name, notes, sensitive: true caps the filter at limits.sensitive_max_filter_pct, site: LabSpec's "
                       "Site field}",
             "setup": "{laser_nm, grating (gr/mm), filter (a label from the profile, e.g. '10%'), objective "
@@ -174,7 +192,33 @@ def study_format(status: dict | None = None) -> dict:
             "guide": "(kind guide) {instruction (shown to the operator), mode: reach | drop | maximize, target "
                      "(counts/s of the line; reach, drop), line_cm1 (default Si 520.7), window_cm1 (30), "
                      "exposure_s (0.2: shorter is faster feedback), max_s (120), stable_n (2), drop_frac (0.1)}",
-        },
+    }
+    avail = [k for k in all_kinds_map if allowed_kinds is None or k in allowed_kinds]
+    extra: dict = {}
+    if kind:
+        req = [x.strip() for x in re.split(r"[,\s]+", str(kind)) if x.strip()]
+        picked = [k for k in req if k in avail]
+        unknown = [k for k in req if k not in avail]
+        kinds_out = {k: all_kinds_map[k] for k in picked}
+        used = {ky for k in picked for ky in KIND_KEYS.get(k, ())}
+        keys_out = {ky: v for ky, v in all_keys_map.items() if ky in used}
+        example_out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in picked}
+        extra["all_kinds"] = avail
+        if unknown:
+            extra["unknown_kinds"] = unknown
+    elif allowed_kinds is not None:
+        kinds_out = {k: all_kinds_map[k] for k in avail}
+        used = {ky for k in avail for ky in KIND_KEYS.get(k, ())}
+        keys_out = {ky: v for ky, v in all_keys_map.items() if ky in used}
+        example_out = {n: ex for n, ex in EXAMPLE.items() if ex.get("kind") in avail}
+    else:
+        kinds_out, keys_out, example_out = all_kinds_map, all_keys_map, EXAMPLE
+    return {
+        "translator": "labspec-translator (ls6t)",
+        "studies": "{name: study}; names: letters, digits, _ and -",
+        "kinds": kinds_out,
+        **extra,
+        "keys": keys_out,
         "conventions": [
             "Raman shift in cm-1 (Stokes, relative to the laser line); stage positions in µm.",
             "Stage moves are offsets from where the operator left the stage at the start of the request; Z is "
@@ -186,7 +230,7 @@ def study_format(status: dict | None = None) -> dict:
             "Saturation, a warm detector, a move not reached or an operator stop make a result unreliable.",
         ],
         "profile": P.summary(prof),
-        "example": EXAMPLE,
+        "example": example_out,
         "status": status if status is not None else {"mode": config.mode()},
     }
 

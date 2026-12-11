@@ -204,10 +204,11 @@ def _wait(w) -> float:
 
 
 @server.tool()
-def study_format() -> dict:
+def study_format(kind: str = "") -> dict:
     """The study format (kinds, keys, units, conventions, an example), this instrument's choices and limits from its
-    profile, and 'status' (versions, whether the LabSpec bridge is running, which request holds the instrument)."""
-    return api.study_format()
+    profile, and 'status' (versions, whether the LabSpec bridge is running, which request holds the instrument).
+    Optional kind (e.g. 'spectrum' or 'spectrum,map') returns only those kinds and their keys."""
+    return api.study_format(kind=kind or None)
 
 
 @server.tool()

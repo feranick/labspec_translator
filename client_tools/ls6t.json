@@ -1,9 +1,15 @@
 [
  {
   "name": "study_format",
-  "description": "The study format (kinds, keys, units, conventions, an example), this instrument's choices and limits from its profile, and 'status' (versions, whether the LabSpec bridge is running, which request holds the instrument). In a facility session status.facility gives this account's limits and allowed kinds.",
+  "description": "The study format (kinds, keys, units, conventions, an example), this instrument's choices and limits from its profile, and 'status' (versions, whether the LabSpec bridge is running, which request holds the instrument). Optional kind (e.g. 'spectrum' or 'spectrum,map') returns only those kinds and their keys. In a facility session status.facility gives this account's limits and allowed kinds.",
   "inputSchema": {
-   "properties": {},
+   "properties": {
+    "kind": {
+     "default": "",
+     "title": "Kind",
+     "type": "string"
+    }
+   },
    "title": "study_formatArguments",
    "type": "object"
   }
@@ -373,69 +379,17 @@
  },
  {
   "name": "instrument",
-  "description": "status: the bridge's version and the instrument's state now (laser, grating, filter, objective, stage, detector temperature, live_video, the active camera, laser_open). set: change the set-up now without measuring, setup {laser_nm, grating, filter, objective, hole_um, slit_um, illumination} (any of them, named as people say them: objective \"x100\", filter \"10%\", illumination \"bright\" or \"dark\": set even when LabSpec already shows it, since LabSpec has shown bright field with the light in dark field; it is set again by itself after an objective change or a video restart); the filter stays within the caps; the objective turret is manual on this instrument: LabSpec asks the operator to change the lens by hand and confirm (LabSpec's objective is a record, not a reading: say so when it matters); a refused request changes nothing; each move waits for its motor; nothing fires the laser; returns what LabSpec read back. laser_on (seconds, up to the profile's limit; default 30): the laser shutter open so the beam shows on the camera, after the operator's Yes in LabSpec; the bridge closes it when the time is up, at laser_off, at a halt, or before any other command. laser_off. shutter_verify (Si under the objective, in focus): proves the laser shutter blocks the laser; with setup {laser_nm, filter...} that set-up is set first, so the laser verified is the one asked for. camera_on / camera_off (camera: a number, or a name in study_format's profile.cameras such as \"top\"; none: the active one): LabSpec's live view; for a picture use snapshot. Another camera than the active one is switched only where the profile allows it (a video restart, checked); otherwise, and whenever an answer refuses, it says what the operator does: relay it, do not retry. end_bridge: ends the bridge cleanly (before the operator uses LabSpec's video buttons, which end a running script); a person starts it again. video_scale (um = the stage move in \u00b5m; default 0.4 x the field's smaller side, ~23 \u00b5m with the x100, ~240 with the x10; over half the field's width or height refused; a result whose pixel aspect or rotation disagrees with another objective on the same camera is stored but flagged in 'warnings'; no laser; a lit view with visible structure): measures the video's \u00b5m per pixel and axis directions for the objective and camera in use, used by every snapshot after. clearance: with the operator at the instrument, a flat sample under the objective in use: the operator focuses, then moves Z by hand to the closest safe gap; stored per objective, ls6t then never moves toward the sample past half of it (Z returns to the focus). discover: runs the discovery and proposes a machine profile (a person applies it). resume: asks the operator to lift a halt. last_error: LabSpec's last error. calibration: LabSpec's spectrometer calibration per grating (read only). autocal_info: LabSpec's AutoCalibration script(s) here and whether they can run unattended (nothing runs). In a facility session only action 'status' answers: change the set-up through studies.",
+  "description": "The LabSpec bridge and instrument state now (laser, grating, filter, objective, stage, detector temperature, live_video, active camera, laser_open). In a facility session only action 'status' answers: change the set-up through studies.",
   "inputSchema": {
+   "type": "object",
+   "title": "instrumentArguments",
    "properties": {
     "action": {
      "default": "status",
      "title": "Action",
      "type": "string"
-    },
-    "camera": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "title": "Camera"
-    },
-    "setup": {
-     "anyOf": [
-      {
-       "additionalProperties": true,
-       "type": "object"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "title": "Setup"
-    },
-    "seconds": {
-     "anyOf": [
-      {
-       "type": "number"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "title": "Seconds"
-    },
-    "um": {
-     "anyOf": [
-      {
-       "type": "number"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null,
-     "title": "Um"
     }
-   },
-   "title": "instrumentArguments",
-   "type": "object"
+   }
   }
  },
  {

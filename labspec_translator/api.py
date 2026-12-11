@@ -179,8 +179,11 @@ def _busy(lock: dict | None):
     return what
 
 
-def study_format() -> dict:
-    return F.study_format(status=tool_status())
+def study_format(kind: str | None = None) -> dict:
+    st = tool_status()
+    fac = st.get("facility") or {}
+    allowed = fac.get("kinds") if fac.get("mode") == "user" and isinstance(fac.get("kinds"), list) else None
+    return F.study_format(status=st, kind=kind, allowed_kinds=allowed)
 
 
 def _validate(studies: dict) -> tuple[dict, dict]:
