@@ -244,3 +244,17 @@ def test_the_installer_is_per_machine():
     assert "tools\\ci_session_check.py" in yml and (root / "tools" / "ci_session_check.py").exists()
     # the old per-user path is gone (the users' client, ls6t-client, installs per user on purpose)
     assert '$dir = "$env:ProgramFiles\\ls6t"' in yml and not re.search(r"LOCALAPPDATA\\Programs\\ls6t(?!-client)", yml)
+
+
+def test_doc_links_to_repo():
+    """Unshipped .md links (e.g. CHANGELOG.md in README and FUNCTIONALITY) point to this version's tag on GitHub."""
+    import importlib.util
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("ls6t_build_installer", root / "installer" / "build_installer.py")
+    b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(b)
+    html = '<a href="TESTING.html">t</a> <a href="CHANGELOG.md#x">c</a> <a href="https://example.com/a.md">e</a>'
+    out = b.doc_links_to_repo(html, ver="2026.12.10.19")
+    assert 'href="TESTING.html"' in out
+    assert f'href="{b.REPO}/blob/2026.12.10.19/CHANGELOG.md#x"' in out
+    assert 'href="https://example.com/a.md"' in out
