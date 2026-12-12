@@ -34,13 +34,15 @@ def test_the_client_builds_from_it(tmp_path):
 
 
 def test_the_release_workflow_builds_it_with_the_pinned_labt():
-    """The labt-client job uses labt's reusable workflow at the tag ls6t pins (they move together)."""
+    """The labt-client job uses labt's reusable workflow at client-v1 (labt 2026.12.12.4), which builds the labt
+    pyproject.toml pins through labt_install: moving the pin is pyproject.toml alone."""
     import re
     root = Path(__file__).resolve().parents[1]
-    pin = re.search(r'"lab_translator==([0-9.]+)"', (root / "pyproject.toml").read_text()).group(1)
-    tag = "{}.{:02d}.{:02d}.{}".format(*[int(x) for x in pin.split(".")])
+    assert re.search(r'"lab_translator==([0-9.]+)"', (root / "pyproject.toml").read_text())
     wf = (root / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
-    assert f"uses: feranick/lab_translator/.github/workflows/client.yml@{tag}" in wf
+    assert "uses: feranick/lab_translator/.github/workflows/client.yml@client-v1" in wf
+    assert "client.yml@20" not in wf
+    assert "labt_install: python installer/labt.py install" in wf
     assert "tool: ls6t" in wf and TITLE in wf
     # the Windows setup from labt's template (build_client init; labt's workflow takes it by its name)
     assert build_client.template_number(root / "installer" / "ls6t-client.nsi") > 0

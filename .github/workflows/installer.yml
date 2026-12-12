@@ -312,10 +312,11 @@ jobs:
 
   # facility users' own entry for this instrument (ADOPTING_LABT step 10, labt .26 and later): labt's reusable
   # workflow builds labt-client-ls6t (.mcpb, the Windows setup, the one-line installer) from client_tools/ls6t.json,
-  # tests it on Linux, macOS and Windows and attaches it to the tag's release. The tag after @ is the labt ls6t pins
-  # (pyproject.toml): they move together (tests/test_client_tools.py checks it).
+  # tests it on Linux, macOS and Windows and attaches it to the tag's release. It builds the labt ls6t pins
+  # (pyproject.toml, through labt_install); client-v1 is labt's tag for this workflow's own steps (labt 2026.12.12.4),
+  # so moving the pin is pyproject.toml alone (tests/test_client_tools.py checks both).
   labt-client:
-    uses: feranick/lab_translator/.github/workflows/client.yml@2026.12.12.3
+    uses: feranick/lab_translator/.github/workflows/client.yml@client-v1
     permissions:
       contents: write
     with:
