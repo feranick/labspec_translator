@@ -173,11 +173,25 @@ def apply_acls(root: Path | None = None, run=None) -> dict:
             **({} if steps else {"note": "not Windows: nothing to set"})}
 
 
+def address() -> str | None:
+    """The address users' computers reach this PC at, as the admin set it on the admin page ("For users", the
+    policy's `address`; labt 2026.12.12.3), or None (labt then picks this PC's own name)."""
+    try:
+        return FAC.address()
+    except Exception:  # noqa: BLE001 - no folder or no policy yet: labt picks the name
+        return None
+
+
+def _address_list() -> list | None:
+    a = address()
+    return [a] if a else None
+
+
 def init(copy_from: Path | None = None) -> dict:
     """`ls6t admin init` (an elevated Administrator): labt's init with the session's certificate. Idempotent: run
     again after an update, it moves what changes while the Raman runs into live\\ and sets the permissions again."""
     try:
-        return FAC.init(copy_from, make_cert=lambda d: _tls.ensure_cert(d, INSTRUMENT.tool))
+        return FAC.init(copy_from, make_cert=lambda d: _tls.ensure_cert(d, INSTRUMENT.tool, extra=_address_list()))
     except (PermissionError, RuntimeError) as exc:
         return {"ok": False, "error": str(exc)}
 

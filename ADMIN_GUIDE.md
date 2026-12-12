@@ -208,6 +208,12 @@ What to tell users so they can connect: the session's address (this PC and port 
 fingerprint (users can check it against the line in their session window), whether the firewall rule *ls6t session*
 is there (and the command that adds it), and where users get labt-client (section 1b).
 
+The address users' computers reach this PC at is set here too (a host name or an IP, no `https://`, port or path).
+Left empty, labt picks the PC's own name (shown as a hint). Set it when that name does not route from users'
+computers (e.g. only the IP does). Saving it remakes the session's certificate so it lists the address: the
+fingerprint shown changes once, and users already paired must accept the new one. Every session window's line, and
+the links of `ls6t panel --web --network`, then use it.
+
 ### Changes
 
 The policy's history: every change, who made it and when.

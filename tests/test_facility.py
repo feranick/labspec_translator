@@ -486,3 +486,28 @@ def test_a_users_chat_answers_only_its_own_accounts_go_ahead(fac, tmp_path, monk
     r = api.confirm(str(mine), "yes", "1")
     assert not r["ok"] and "another account's" not in r["error"], r
     assert "no question is waiting" in r["error"] or "not the request holding" in r["error"], r
+
+
+def test_admin_address_in_certificate_and_links(fac):
+    """labt 2026.12.12.3: the admin page's "For users" address (the policy's `address`) is in the certificate
+    `admin init` makes and in the links of ls6t's own network panel, as in the session's line."""
+    pytest.importorskip("cryptography")
+    from lab_translator import tls as LT
+    from labspec_translator import panel as PN, webpanel as WP
+    assert FA.address() is None
+    pol = json.loads(FA.policy_path().read_text())
+    pol["address"] = "https://10.53.7.131:8643/"
+    assert not FA.save_policy(pol, "test")["ok"]                     # no scheme, port or path
+    pol["address"] = "10.53.7.131"
+    assert FA.save_policy(pol, "test")["ok"] and FA.address() == "10.53.7.131"
+    assert FA.init()["ok"]
+    c = LT.ensure_cert(FA.FAC.tls_dir(), FA.INSTRUMENT.tool)
+    assert "10.53.7.131" in c["ips"] and not c["made"], c            # listed, and not remade without it
+    S.ensure(config.active_bridge_dir())
+    src = PN.LocalSource(interval=0.2)
+    srv = WP.network_server(src, 0, bind="127.0.0.1")
+    try:
+        assert "10.53.7.131" in srv.url and srv.cert["fingerprint"] == c["fingerprint"], srv.url
+    finally:
+        srv.server_close()
+        src.close()

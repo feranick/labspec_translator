@@ -339,10 +339,13 @@ def access() -> dict:
 
 def network_server(source, port: int = DEFAULT_PORT, link_host: str | None = None, bind: str = "0.0.0.0"):
     """labt's HTTPS server with ls6t's page for other computers (no /mcp: a session's server has that), bound and
-    ready: serve_forever in a thread. RuntimeError when the port is taken (it says by whom) or no certificate can be
+    ready: serve_forever in a thread. On a facility PC with no --network-host, its links use the admin's address. RuntimeError when the port is taken (it says by whom) or no certificate can be
     made."""
     from lab_translator import netpanel as LNP
     status_dir, code_file = net_dirs()
+    if not link_host and config.facility_active():       # the admin page's "For users" address, as the sessions use
+        from .facility import address
+        link_host = address()
     return LNP.make_server("ls6t", tls_dir(), status_dir, int(port), bind=bind, panel=NetPanel(source),
                            code_file=code_file, link_host=link_host)
 

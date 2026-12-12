@@ -16,7 +16,7 @@ dependencies = ["numpy>=1.22", "scipy>=1.8",
                 # Codex's config.toml
                 "tomlkit>=0.12",
                 # labt, the facility layer (also provides filelock, cryptography, segno; not on PyPI)
-                "lab_translator==2026.12.10.18"]
+                "lab_translator==2026.12.12.3"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.2"]
