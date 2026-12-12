@@ -203,14 +203,21 @@ def _wait(w) -> float:
     return min(max(w, 0.0), cap if cap is not None else 50.0)
 
 
+# tables the chat sees whole (labt 2026.12.12.6's keep): every row counts and their length does not grow with the
+# points. Everything else over 30 items is cut, records too: a map's `spectra` are records with text (files), so
+# labt's cut="series" would leave a 441-point map's spectra whole; per-point `warnings` can grow with a map as well.
+WHOLE_IN_CHAT = ("peaks", "unreliable_because", "errors")
+
+
 def _compact(out):
     """An answer for the chat with every list over 30 items cut to 30 evenly spaced ones (labt's compact: the first
-    and the last among them), said in 'compacted' {path: {shown, of}} and 'compacted_note' with where the full data is.
-    A 21 x 21 map's answer listed 441 spectra (about 650 kB; 2026-12-12). The CLI (`ls6t status`) answers in full."""
+    and the last among them), said in 'compacted' {path: {shown, of}} and 'compacted_note' with where the full data is;
+    WHOLE_IN_CHAT stays whole. A 21 x 21 map's answer listed 441 spectra (about 650 kB; 2026-12-12). The CLI
+    (`ls6t status`) answers in full."""
     if not isinstance(out, dict):
         return out
     from lab_translator import compact
-    new = compact.answer(out)
+    new = compact.answer(out, keep=WHOLE_IN_CHAT)
     if "compacted" in new:
         req = out.get("request") or "<request>"
         new["compacted_note"] += (f" Each study's result in full: {req}/<study>/<study>.json on the instrument PC "

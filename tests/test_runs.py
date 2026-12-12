@@ -190,7 +190,17 @@ def test_long_lists_compacted_for_the_chat_not_the_cli(monkeypatch):
     assert out["studies"]["m"]["series"]["values"]["Si"]["height"] == [1.0] * 30        # 30: not cut
     assert "never take them as every value" in out["compacted_note"]
     assert "/runs/run_x/<study>/<study>.json" in out["compacted_note"]
+    assert "anything not in compacted is whole" in out["compacted_note"]
     assert len(full["studies"]["m"]["spectra"]) == 49 and "compacted" not in full     # the api's answer untouched
+    # the tables in WHOLE_IN_CHAT stay whole (labt 2026.12.12.6's keep), also inside a kept spectrum record
+    whole = {"request": "r", "studies": {"s": {
+        "peaks": [{"name": f"p{i}", "position_cm1": 100.0 + i} for i in range(40)],
+        "unreliable_because": [f"why {i}" for i in range(35)], "warnings": [f"point {i}: w" for i in range(60)],
+        "spectra": [{"point": i, "peaks": [{"name": f"p{j}"} for j in range(31)]} for i in range(45)]}}}
+    monkeypatch.setattr(api, "status", lambda request, wait_s=0: whole)
+    out = mcp_server.study_status("r", 0)["studies"]["s"]
+    assert len(out["peaks"]) == 40 and len(out["unreliable_because"]) == 35
+    assert len(out["warnings"]) == 30 and len(out["spectra"]) == 30 and len(out["spectra"][0]["peaks"]) == 31
     monkeypatch.setattr(api, "status", lambda request, wait_s=0: {"request": "r", "studies": {"s": {"x": [1, 2]}}})
     assert "compacted" not in mcp_server.study_status("r", 0)                          # nothing long: nothing said
 
