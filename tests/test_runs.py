@@ -169,6 +169,30 @@ def test_mcp_server_tools():
     from labspec_translator import mcp_server
     assert "Workflow" in mcp_server.INSTRUCTIONS
     assert len(mcp_server.INSTRUCTIONS.splitlines()) <= 30
+    assert "never take them as every value" in " ".join(mcp_server.INSTRUCTIONS.split())
+
+
+def test_long_lists_compacted_for_the_chat_not_the_cli(monkeypatch):
+    """labt 2026.12.12.5's compact: run_studies, study_status and reanalyse cut lists over 30 items to 30 evenly
+    spaced ones (the first and the last among them) and say so; api (the CLI's answer) stays full. A 7 x 7 map's
+    answer was 74 kB with its 49 spectra (2026-12-12)."""
+    pytest.importorskip("mcp")
+    from labspec_translator import mcp_server
+    full = {"request": "/runs/run_x", "state": "done",
+            "studies": {"m": {"spectra": [{"point": i} for i in range(49)], "warnings": ["w"],
+                              "series": {"t_s": list(range(40)), "values": {"Si": {"height": [1.0] * 30}}}}}}
+    monkeypatch.setattr(api, "status", lambda request, wait_s=0: full)
+    out = mcp_server.study_status("/runs/run_x", 0)
+    sp = out["studies"]["m"]["spectra"]
+    assert len(sp) == 30 and sp[0] == {"point": 0} and sp[-1] == {"point": 48}
+    assert out["compacted"] == {"studies.m.spectra": {"shown": 30, "of": 49},
+                                "studies.m.series.t_s": {"shown": 30, "of": 40}}
+    assert out["studies"]["m"]["series"]["values"]["Si"]["height"] == [1.0] * 30        # 30: not cut
+    assert "never take them as every value" in out["compacted_note"]
+    assert "/runs/run_x/<study>/<study>.json" in out["compacted_note"]
+    assert len(full["studies"]["m"]["spectra"]) == 49 and "compacted" not in full     # the api's answer untouched
+    monkeypatch.setattr(api, "status", lambda request, wait_s=0: {"request": "r", "studies": {"s": {"x": [1, 2]}}})
+    assert "compacted" not in mcp_server.study_status("r", 0)                          # nothing long: nothing said
 
 
 def test_benchmark_subset():

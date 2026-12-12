@@ -50,28 +50,28 @@ INSTRUCTIONS = """labspec-translator runs Raman measurements on a HORIBA XploRA 
 LabSpec (the bridge) carries out each command: the operator sees every move and spectrum, confirms the first laser
 exposure and can stop everything there. Only these tools reach the instrument. Never use scripts, shell commands,
 COM/ActiveX (NFActiveX) or the bridge's files: they bypass the operator's checks and can freeze LabSpec. If no tool
-does it, say so; do not look for a way. Workflow: study_format once (this instrument's lasers, gratings, filters,
-objectives, limits; is the bridge running); write {name: study}; validate_studies and fix every error; run_studies,
-then study_status until done. Kinds: spectrum (points), map (XY/Z grids), depth (down through the sample, interfaces,
-refractive-index correction), series, calibration, alignment, spot, focus, move (no laser), guide, background, filters,
-cutoff. Start of a session: alignment_status / an 'alignment' study per laser (guides the operator through
-AutoAlignment); a 'calibration' on Si or polystyrene (offset and scale of the spectral zero; adjust 'labspec' guides
-the operator, 'ls6t' remembers a correction applied to later spectra); a 'spot' study if the beam must hit small
-features; a 'background' (white light on, laser off) to subtract with acquire.subtract_background. references shows
-them. Before trusting numbers check 'reliable' (false: say why from 'unreliable_because'; do not report those numbers),
-'warnings', 'checks' (saturation, detector temperature, set-up read-back, range, calibration) and peaks' 'snr'.
-Saturated: a stronger filter or shorter exposure; weak: longer exposure or more accumulations. Stage and focus: offsets
-(µm) from the home spot (where the operator left the stage, or where a 'move' stayed); Z from the focus (operator's,
-autofocus, or a 'focus' scan on the Raman line); at the end Z returns to the focus, then XY home. The beam drifts from
-LabSpec's marker: 'spot' finds and remembers it (video with the beam, or the Raman signal over a small feature:
-snapshots list 'features'); move.to_um then aims the beam at a picked point. Manual adjustments (power at the source,
-focus by hand): a 'guide' study; the bridge measures several times a second and shows the operator STOP in LabSpec when
-the goal is met; report the result afterwards. Safety: the filter (power) is capped per laser and lower for samples
+does it, say so; do not look for a way. Workflow: study_format once (this instrument's parts and limits; is the bridge
+running); write {name: study}; validate_studies and fix every error; run_studies, then study_status until done. Kinds:
+spectrum (points), map (XY/Z grids), depth (through the sample: interfaces, refractive index), series, calibration,
+alignment, spot, focus, move (no laser), guide, background, filters, cutoff. Start of a session: alignment_status / an
+'alignment' study per laser (guides the operator through AutoAlignment); a 'calibration' on Si or polystyrene (offset
+and scale of the spectral zero; adjust 'labspec' guides the operator, 'ls6t' remembers a correction applied to later
+spectra); a 'spot' study if the beam must hit small features; a 'background' (white light on, laser off) to subtract
+with acquire.subtract_background. references shows them. Before trusting numbers check 'reliable' (false: say why from
+'unreliable_because'; do not report those numbers), 'warnings', 'checks' (saturation, detector temperature, set-up
+read-back, range, calibration) and peaks' 'snr'. Lists over 30 items show 30 evenly spaced ones ('compacted'): never
+take them as every value. Saturated: stronger filter or shorter exposure; weak: longer exposure or more accumulations.
+Stage and focus: offsets (µm) from the home spot (where the operator left the stage, or where a 'move' stayed); Z from
+the focus (operator's, autofocus, or a 'focus' scan on the Raman line); at the end Z returns to the focus, then XY
+home. The beam drifts from LabSpec's marker: 'spot' finds and remembers it (video with the beam, or Raman over a small
+feature: snapshots list 'features'); move.to_um then aims the beam at a picked point. Manual adjustments (power at the
+source, focus by hand): a 'guide' study; the bridge measures several times a second and shows the operator STOP in
+LabSpec at the goal; then report the result. Safety: the filter (power) is capped per laser and lower for samples
 marked sensitive; moves are limited; ask the user before raising power or long maps. If the bridge is not running, ask
 the user to start ls6t_bridge.vbs. A question waiting (study_status awaiting_confirmation): show it word for word;
 confirm only with the person's own answer. Polling costs tokens: past about 5 minutes, tell the user when a run should
 finish and stop; then study_status. Direct requests: laser, grating, filter, objective, hole, slit: instrument set;
-camera view: instrument camera_on /off; the beam on for viewing: instrument laser_on/off; a picture: snapshot; the
+camera view: instrument camera_on/off; the beam on for viewing: instrument laser_on/off; a picture: snapshot; the
 state: instrument status; a spectrum, a stage move, focus: a study. PNGs: "images": true, get_image. Units: cm-1, µm,
 s, counts. panel_access only when the person asks: give its link and fingerprint as they are; never open the link."""
 
@@ -203,6 +203,21 @@ def _wait(w) -> float:
     return min(max(w, 0.0), cap if cap is not None else 50.0)
 
 
+def _compact(out):
+    """An answer for the chat with every list over 30 items cut to 30 evenly spaced ones (labt's compact: the first
+    and the last among them), said in 'compacted' {path: {shown, of}} and 'compacted_note' with where the full data is.
+    A 21 x 21 map's answer listed 441 spectra (about 650 kB; 2026-12-12). The CLI (`ls6t status`) answers in full."""
+    if not isinstance(out, dict):
+        return out
+    from lab_translator import compact
+    new = compact.answer(out)
+    if "compacted" in new:
+        req = out.get("request") or "<request>"
+        new["compacted_note"] += (f" Each study's result in full: {req}/<study>/<study>.json on the instrument PC "
+                                  "(get_file reads it); a map's data also in its files.map.")
+    return new
+
+
 @server.tool()
 def study_format(kind: str = "") -> dict:
     """The study format (kinds, keys, units, conventions, an example), this instrument's choices and limits from its
@@ -225,7 +240,7 @@ def run_studies(studies: dict | str, wait_s: float = 45, order: list[str] | None
     {name: study} (its JSON text is accepted too). Studies run in the order of the keys; give `order` (every name
     once) when the order matters, since some apps sort an object's keys; the answer's 'studies' lists the order
     used."""
-    return api.run(api.coerce_studies(studies, "run_studies"), _wait(wait_s), order=order)
+    return _compact(api.run(api.coerce_studies(studies, "run_studies"), _wait(wait_s), order=order))
 
 
 @server.tool()
@@ -282,7 +297,7 @@ async def calibrate_si(ctx: Context, laser_nm: float = 637.75, grating: float = 
 def study_status(request: str, wait_s: float = 30) -> dict:
     """A request's results and the progress of its unfinished studies, after waiting up to wait_s (<= 50) s for it
     to finish."""
-    return api.status(request, _wait(wait_s))
+    return _compact(api.status(request, _wait(wait_s)))
 
 
 @server.tool()
@@ -471,7 +486,7 @@ def reanalyse(request: str, study: str | None = None, correction: str = "as used
     default: only the code differs) or "current" (the one stored now). Kinds: spectrum, series, calibration (nothing
     stored), ls6t's own maps. tolerance_cm1: the zero tolerance for this re-analysis only (default the profile's
     checks.si_tol_cm1; the stored profile is not changed)."""
-    return api.reanalyse(request, study, correction, tolerance_cm1)
+    return _compact(api.reanalyse(request, study, correction, tolerance_cm1))
 
 
 @server.tool()

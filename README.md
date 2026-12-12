@@ -184,7 +184,8 @@ a filter above the caps, exposures, accumulations or points above the limits, mo
 
 ## Results
 
-`study_status` (or `ls6t status REQUEST`) returns per study:
+`study_status` (or `ls6t status REQUEST`) returns per study (in the chat, lists over 30 items come as 30 evenly
+spaced ones, listed in `compacted`; `ls6t status` and `<request>/<study>/<study>.json` have them in full):
 
 | Key | Content |
 |---|---|
