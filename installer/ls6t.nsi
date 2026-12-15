@@ -362,6 +362,15 @@ Section "Start menu for every account" SecMenu
   !insertmacro AdminsOnly "$SMPROGRAMS\ls6t\Uninstall ls6t.lnk"
 SectionEnd
 
+; ls6t session on the common desktop (Public Desktop: SetShellVarContext all in .onInit), so every account that logs
+; on finds it there (labt 2026.12.15.4, as the template's installer). The uninstaller removes it.
+Section "Session on every account's desktop" SecDesktop
+  SetOutPath "$INSTDIR"
+  CreateShortcut "$DESKTOP\ls6t session.lnk" "$INSTDIR\python\pythonw.exe" \
+    '-m labspec_translator.cli session' "$INSTDIR\python\pythonw.exe" 0 SW_SHOWNORMAL "" \
+    "A Raman session for your Windows account: the line to type in your chat, the panel, End session"
+SectionEnd
+
 Section "Allow sessions through the Windows firewall (port ${SESSION_PORT})" SecFirewall
   ; users' chats reach their session on this port (domain and private networks); one rule, replaced on every install
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${FWRULE}"'
@@ -436,6 +445,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecGemini} "Gemini CLI: %USERPROFILE%\.gemini\settings.json. (The Gemini app and ChatGPT on the web take only internet servers and cannot use ls6t.)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "For every account: any new PowerShell window (and an SSH login) runs ls6t, ls6t-mcp and ls6t-typelib."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu for every account: ls6t session, ls6t panel, the ls6t status panel, ls6t PowerShell, the LabSpec scripts folder, the guides; for Administrators only: ls6t admin, Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "ls6t session on the common desktop (Public Desktop): every account that logs on to this PC sees it. Removed by the uninstaller."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "One inbound rule, '${FWRULE}', TCP ${SESSION_PORT} on domain and private networks: users' chats reach their session there. Removed by the uninstaller."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecSim} "Also adds 'ls6t-sim' to the apps ticked: the same tools on the built-in simulator (results in $PROFILE\ls6t_sim_runs)."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
@@ -649,6 +659,7 @@ Section "Uninstall"
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${FWRULE}"'
   Pop $0
   RMDir /r "$SMPROGRAMS\ls6t"
+  Delete "$DESKTOP\ls6t session.lnk"
   Delete "$SMSTARTUP\ls6t browser panel.lnk"
   Delete "$SMSTARTUP\ls6t panel (network).lnk"
   RMDir /r "$INSTDIR\python"

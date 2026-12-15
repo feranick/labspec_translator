@@ -232,6 +232,14 @@ def test_the_installer_is_per_machine():
     assert '!insertmacro AdminsOnly "$SMPROGRAMS\\ls6t\\ls6t admin.lnk"' in nsi
     assert "Call RemovePerUser" in nsi and 'ReadRegStr $R5 HKCU "Software\\ls6t" "InstallDir"' in nsi
     assert re.search(r"Function un\.onInit\s+SetShellVarContext all", nsi)
+    # ls6t session on the common desktop (every account sees it), ticked, removed by the uninstaller (labt 2026.12.15.4)
+    desk = nsi[nsi.index('Section "Session on every account\'s desktop" SecDesktop'):]
+    desk = desk[:desk.index("SectionEnd")]
+    assert 'CreateShortcut "$DESKTOP\\ls6t session.lnk" "$INSTDIR\\python\\pythonw.exe"' in desk
+    assert "'-m labspec_translator.cli session'" in desk and "/o" not in desk.splitlines()[0]
+    uninst = nsi[nsi.index('Section "Uninstall"'):]
+    assert 'Delete "$DESKTOP\\ls6t session.lnk"' in uninst[:uninst.index("SectionEnd")]
+    assert "${SecDesktop}" in nsi[nsi.index("MUI_FUNCTION_DESCRIPTION_BEGIN"):]
     # the apps are looked for in the installing account's folders, then every account's context again
     on_init = nsi[nsi.index("Function .onInit"):nsi.index("FunctionEnd", nsi.index("Function .onInit"))]
     assert on_init.index("SetShellVarContext current") < on_init.index("Claude desktop app") < \

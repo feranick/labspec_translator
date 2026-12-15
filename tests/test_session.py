@@ -19,6 +19,7 @@ from labspec_translator import api, config, facility as FA, facility_session as 
 from labspec_translator import profile as P, runner
 from labspec_translator import sim as S
 from labspec_translator.labt_instrument import INSTRUMENT
+from lab_translator.facility import norm
 
 pytest.importorskip("cryptography")
 sessions = pytest.importorskip("lab_translator.sessions")
@@ -265,6 +266,19 @@ def test_another_accounts_request_holds_the_raman(fac):
         with pytest.raises(sessions.Refused) as e:
             FS._session(None, "127.0.0.1")
         assert "LAB\\other's request is running on the Raman" in str(e.value)
+    # labt 2026.12.15.4: a refused start is recorded too, with why (the admin page's Users)
+    rec = FA.FAC.read_seen()[norm(ME)]
+    assert rec["refused"] == 1 and rec["sessions"] == 0 and "LAB\\other's request" in rec["last_refused"]["why"]
+
+
+def test_a_session_records_its_account(sess):
+    """labt 2026.12.15.4: every account that starts an ls6t session is recorded at once (usage\\<account>.seen.json),
+    before any request: the admin page's Users lists it, new until an admin marks the accounts reviewed."""
+    rec = FA.FAC.read_seen()[norm(ME)]
+    assert rec["sessions"] == 1 and rec["first_seen"] and rec["refused"] == 0
+    assert FA.FAC.seen_path(ME).parent == FA.FAC.usage_dir()
+    u = {norm(x["user"]): x for x in FA.FAC.known_users(FA.FAC.load_policy(P.load())[0])}[norm(ME)]
+    assert u["sessions"] >= 1 and u["first_seen"] == rec["first_seen"]
 
 
 def test_the_longest_session_waits_for_a_running_request(sess):

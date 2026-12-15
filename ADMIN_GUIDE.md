@@ -157,12 +157,20 @@ can use the Raman.
 
 ### Users
 
-One row per account that the policy lists or that has run a request. An account with **(defaults)** after its name
-has no settings of its own: the Defaults apply to it.
+One row per account that the policy lists, that started a session (allowed or refused) or that ran a request. Every
+account is recorded the moment its session starts, before any request: who logs on to the PC is decided by its
+Windows log-on, and this list shows you each account as soon as it appears, so you can override it. An account with
+**(defaults)** after its name has no settings of its own: the Defaults apply to it.
 
 Columns: Allowed, Kinds, Unsup. (unsupervised runs), Request / session h (longest request and longest session),
-Own caps, Contact, Last use, Requests. *admin: every tool, the instrument's own limits* under a name means the account
-is an admin.
+Own caps, Contact, First seen, Last seen, Sessions, Requests, Last use. *admin: every tool, the instrument's own
+limits* under a name means the account is an admin.
+
+- **New** marks an account first seen since you last pressed **Mark all reviewed** (admins never are). Press it once
+  you have looked at the new ones.
+- A **refused** account shows why its last session was refused (not allowed, the policy, another account's request).
+- An account's own row overrides the Defaults either way: a tighter cap, more kinds, unsupervised runs, or
+  *Allowed* off to stop one person. **Own row** starts that row as a copy of the Defaults.
 
 - **Add an account:** type it as `DOMAIN\user` (exactly as Windows shows it, e.g. `WIN\jdoe`; `whoami` at the PC
   prints it), then *Add an account*.
