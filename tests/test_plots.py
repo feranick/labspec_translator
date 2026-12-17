@@ -93,3 +93,13 @@ def test_the_view_window_reads_files_only(monkeypatch):
     assert c["series"] and len(c["series"][0]["x"]) == len(c["series"][0]["y"]) > 100
     assert c["title"].startswith(Path(st["request"]).name) and c["live"] is False
     assert c["x_label"] == "Raman shift (cm-1)" and Path(c["file"]).exists()
+
+
+def test_the_view_window_knows_ls6t_s_version():
+    """labt 2026.12.17.7: the window compares the versions it loaded with those installed (its footer turns red, and
+    the next `ls6t view` replaces a window of another installation). ls6t's is found from plots.collect's package."""
+    from labspec_translator import __version__
+    r = viewer.versions_running("ls6t", plots.collect)
+    assert r["ls6t"] == __version__ and viewer.versions_installed("ls6t", plots.collect) == r
+    assert viewer.stale_note(r, r) == ""
+    assert "close and reopen" in viewer.stale_note(r, dict(r, ls6t="2099.1.1.1"))
