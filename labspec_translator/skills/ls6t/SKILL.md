@@ -58,6 +58,8 @@ retry at once. For two calibrations meant to measure drift, wait at least 30 min
   "± that" on the position (calibration: the offset and how it was stored). Say if it is not
   reliable, and why. List the warnings in one line each.
 - Never invent a number.
+- A result with `plot_file` has an interactive page of its spectra: offer it; to show it, call
+  `get_file(path=<plot_file>, request=<the request>)` and show the page exactly as returned.
 - A list longer than 30 items (a map's spectra, a series) comes as 30 evenly spaced ones, named in
   `compacted`: say so, and never treat it as every value.
 

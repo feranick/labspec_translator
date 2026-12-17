@@ -168,7 +168,7 @@ def test_mcp_server_tools():
     pytest.importorskip("mcp")
     from labspec_translator import mcp_server
     assert "Workflow" in mcp_server.INSTRUCTIONS
-    assert len(mcp_server.INSTRUCTIONS.splitlines()) <= 30
+    assert len(mcp_server.INSTRUCTIONS.splitlines()) <= 34   # 30, + the Plot pages paragraph (labt 2026.12.17.5)
     assert "never take them as every value" in " ".join(mcp_server.INSTRUCTIONS.split())
 
 

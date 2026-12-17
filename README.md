@@ -212,6 +212,7 @@ spaced ones, listed in `compacted`; `ls6t status` and `<request>/<study>/<study>
 | `expect` | Each expected value: `got`, `pass` |
 | `video` | `before` / `after`: the PNG (`path`), the raw frame, LabSpec's own image files, the stage position, `marker_um`, the field of view; with the laser: `spot_um` and `measured_offset_um` |
 | `images`, `files`, `seconds`, `execution` | Pictures (including `video_before` / `video_after`), paths, timing, mode and bridge version |
+| `plot_file` | `<study>/plot.html`: an interactive page of the study's spectra (labt's plot page: readout, zoom, marks, peaks above a threshold, the CSV; the data whole, with a checksum), at most 12 spectra (evenly spaced; the page says how many of how many) and under 512 KB; `get_file(path=plot_file, request=...)` gives it to the chat |
 | `timing` | Where the time went: `exposure_s`, `operator_s` (waiting for the operator's answers), `overhead_s`, each bridge command's time, the acquisitions' phases inside the bridge (`acquire_phases_s`) and `note` naming the largest |
 | `checks.zero` | The last calibration check for this laser and grating (LabSpec keeps a zero per grating), and those of the other gratings with this laser |
 
@@ -629,7 +630,7 @@ Gemini CLI, Cursor, Claude Code, GitHub Copilot (VS Code, Visual Studio, CLI), W
 | `snapshot` | A video frame now, with the laser position marked; `with_laser` shows the beam and measures its offset. Returns the image. |
 | `get_inputs` | The commands of one study, without running |
 | `run_benchmarks` | The benchmarks on the simulator |
-| `get_file`, `get_image` | Files as base64; PNGs as images |
+| `get_file`, `get_image` | Files as base64 (with `request`: a request's plot page, CSV or JSON as text); PNGs as images |
 
 Polling costs tokens: when a run needs more than about 5 minutes, Claude tells the user when it should finish and
 stops; the result is collected later with `study_status`.

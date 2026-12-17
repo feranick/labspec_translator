@@ -75,7 +75,7 @@ def test_mcp_test_mode_and_connect_flag(tmp_path, monkeypatch):
     m = importlib.reload(mcp_server)
     try:
         assert hasattr(m, "hardware_test") and "TEST MODE" in m.INSTRUCTIONS
-        assert len(m.INSTRUCTIONS.splitlines()) <= 30
+        assert len(m.INSTRUCTIONS.splitlines()) <= 34   # 30, + the Plot pages paragraph (labt 2026.12.17.5)
     finally:
         monkeypatch.delenv("LS6T_TEST_MODE")
         importlib.reload(mcp_server)

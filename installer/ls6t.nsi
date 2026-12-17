@@ -349,6 +349,11 @@ Section "Start menu for every account" SecMenu
   CreateShortcut "$SMPROGRAMS\ls6t\ls6t status panel.lnk" "$INSTDIR\python\pythonw.exe" \
     '-m labspec_translator.cli ui' "$INSTDIR\python\pythonw.exe" 0 SW_SHOWNORMAL "" \
     "The Raman's state: the bridge, who holds the instrument, the set-up, the latest spectrum (read only)"
+  ; the newest spectrum, live, in labt's view window (`ls6t view`: readout, zoom, marks, peaks; files only)
+  SetOutPath "$INSTDIR"
+  CreateShortcut "$SMPROGRAMS\ls6t\ls6t view.lnk" "$INSTDIR\python\pythonw.exe" \
+    '-m labspec_translator.cli view' "$INSTDIR\python\pythonw.exe" 0 SW_SHOWNORMAL "" \
+    "The newest spectrum, live: readout, zoom, marks with their differences, peaks above a threshold"
   CreateShortcut "$SMPROGRAMS\ls6t\LabSpec scripts (ls6t).lnk" "$APPDATA\ls6t\vbs"
   CreateShortcut "$SMPROGRAMS\ls6t\ls6t guides.lnk" "$INSTDIR\docs"
   CreateShortcut "$SMPROGRAMS\ls6t\Prompts to try.lnk" "$INSTDIR\docs\PROMPTS.html"
@@ -444,7 +449,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecBionic} "LM Studio Bionic keeps its own MCP list (%USERPROFILE%\.lmstudio\apps\bionic\.internal\ng-mcp.json), not LM Studio's mcp.json. The ls6t skill (how to run studies) goes to %USERPROFILE%\.lmstudio\skills\ls6t\SKILL.md. Quit Bionic before installing; start it once first if it never ran."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecGemini} "Gemini CLI: %USERPROFILE%\.gemini\settings.json. (The Gemini app and ChatGPT on the web take only internet servers and cannot use ls6t.)"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "For every account: any new PowerShell window (and an SSH login) runs ls6t, ls6t-mcp and ls6t-typelib."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu for every account: ls6t session, ls6t panel, the ls6t status panel, ls6t PowerShell, the LabSpec scripts folder, the guides; for Administrators only: ls6t admin, Uninstall."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu for every account: ls6t session, ls6t panel, the ls6t status panel, ls6t view (the newest spectrum, live), ls6t PowerShell, the LabSpec scripts folder, the guides; for Administrators only: ls6t admin, Uninstall."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "ls6t session on the common desktop (Public Desktop): every account that logs on to this PC sees it. Removed by the uninstaller."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "One inbound rule, '${FWRULE}', TCP ${SESSION_PORT} on domain and private networks: users' chats reach their session there. Removed by the uninstaller."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecSim} "Also adds 'ls6t-sim' to the apps ticked: the same tools on the built-in simulator (results in $PROFILE\ls6t_sim_runs)."

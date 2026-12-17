@@ -2921,6 +2921,23 @@ def install_bridge(dest: Path | None = None) -> dict:
 
 # --------------------------------------------------------------------------------------------- files
 
+def get_output(request: str, path: str) -> dict:
+    """A file of a request's results, whole, as text (labt's requests.read_output): a plot page (.html, the plot_file a
+    result names), a .csv or a .json, at most 512 KB, only from that request's own folder; on a facility PC only this
+    account's own request (labt 2026.12.17.3)."""
+    from lab_translator.requests import read_output
+    try:
+        folder = _resolve(request)
+    except ValueError as exc:
+        return {"ok": False, "errors": [str(exc)]}
+    if config.facility_active():
+        owner = (runner.read_json(folder / "request.json", {}) or {}).get("user")
+        if str(owner or "").lower() != str(facility.current_user() or "").lower():
+            return {"ok": False, "errors": [f"request {folder.name} is another account's: only your own requests' "
+                                            "files"]}
+    return read_output(folder, path)
+
+
 def read_file(path: str, max_mb: float = 20) -> dict:
     p = Path(path).expanduser().resolve()
     allowed = [config.out_dir().resolve(), config.home().resolve()]

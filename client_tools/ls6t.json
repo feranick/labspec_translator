@@ -439,7 +439,7 @@
  },
  {
   "name": "get_file",
-  "description": "A file written by a request (spectrum, map data, LabSpec file, discovery dump) as base64. In a facility session: files of this account's requests only.",
+  "description": "With request: that request's file as text, whole ({text, path, kind, bytes}): a plot page (.html: the plot_file a result names; show it to the person exactly as returned, never redrawn or changed), a .csv or a .json, at most 512 KB, only from that request's folder (path as the result gives it). Without request: a file written by a request (spectrum, map data, LabSpec file, discovery dump) as base64. In a facility session: files of this account's requests only.",
   "inputSchema": {
    "properties": {
     "path": {
@@ -450,6 +450,18 @@
      "default": 20,
      "title": "Max Mb",
      "type": "number"
+    },
+    "request": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Request"
     }
    },
    "required": [

@@ -240,6 +240,11 @@ def test_the_installer_is_per_machine():
     uninst = nsi[nsi.index('Section "Uninstall"'):]
     assert 'Delete "$DESKTOP\\ls6t session.lnk"' in uninst[:uninst.index("SectionEnd")]
     assert "${SecDesktop}" in nsi[nsi.index("MUI_FUNCTION_DESCRIPTION_BEGIN"):]
+    # ls6t view, labt's view window, in the Start menu for every account (labt 2026.12.17.5)
+    menu = nsi[nsi.index('Section "Start menu for every account" SecMenu'):]
+    menu = menu[:menu.index("SectionEnd")]
+    assert 'CreateShortcut "$SMPROGRAMS\\ls6t\\ls6t view.lnk" "$INSTDIR\\python\\pythonw.exe"' in menu
+    assert "'-m labspec_translator.cli view'" in menu
     # the apps are looked for in the installing account's folders, then every account's context again
     on_init = nsi[nsi.index("Function .onInit"):nsi.index("FunctionEnd", nsi.index("Function .onInit"))]
     assert on_init.index("SetShellVarContext current") < on_init.index("Claude desktop app") < \

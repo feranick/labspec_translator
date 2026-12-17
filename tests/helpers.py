@@ -15,7 +15,7 @@ from labspec_translator import profile as P
 from labspec_translator import sim as S
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLES = json.loads((ROOT / "examples" / "studies.json").read_text())
+EXAMPLES = json.loads((ROOT / "examples" / "studies.json").read_text(encoding="utf-8"))
 SETUP = {"laser_nm": 532, "grating": 1800, "filter": "10%", "objective": "x100"}
 
 

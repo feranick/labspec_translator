@@ -1090,6 +1090,7 @@ def run_request(folder: Path | str) -> dict:
                     _progress(folder / name, state="stopped", stage="done")
                 if exc.by != "study":      # a study's own problem does not stop the next studies
                     stopped = exc
+            _plot_page(folder, name)       # its spectra as an interactive page, plot_file (a stopped one's too)
         state.update(state="cancelled" if stopped else "done", finished=time.time(),
                      why=stopped.why if stopped else None, stopped_by=stopped.by if stopped else None,
                      **({"stopped_from": ctx.cancelled_by(), "stop": ctx.cancel_info()}
@@ -2191,6 +2192,15 @@ def abs_xy(ctx, x, y) -> dict:
     if not off or x is None or y is None:
         return {}
     return {"x_abs_um": round(float(x) + off[0], 3), "y_abs_um": round(float(y) + off[1], 3)}
+
+
+def _plot_page(folder: Path, name: str) -> None:
+    """labt's plot page of the study's spectra (plots.add_to_result); a fault never stops the request."""
+    try:
+        from . import plots
+        plots.add_to_result(folder, name)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def study_envelope(kind: str, study: dict, ctx: Ctx, t_start: float, *, ok: bool = True,

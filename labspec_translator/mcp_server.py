@@ -73,7 +73,11 @@ confirm only with the person's own answer. Polling costs tokens: past about 5 mi
 finish and stop; then study_status. Direct requests: laser, grating, filter, objective, hole, slit: instrument set;
 camera view: instrument camera_on/off; the beam on for viewing: instrument laser_on/off; a picture: snapshot; the
 state: instrument status; a spectrum, a stage move, focus: a study. PNGs: "images": true, get_image. Units: cm-1, µm,
-s, counts. panel_access only when the person asks: give its link and fingerprint as they are; never open the link."""
+s, counts. panel_access only when the person asks: give its link and fingerprint as they are; never open the link.
+Plot pages: a result's plot_file is an interactive page ls6t wrote of that study's spectra, their data whole (readout,
+zoom, marks with their differences, peaks above a threshold, the CSV). When a result has one, offer it; to show it,
+get_file(path=plot_file, request=<the request>) and give the person the page exactly as returned (in the Claude app:
+an artifact of that HTML). Never draw your own plot of these spectra in its place, nor change the page."""
 
 # LS6T_TOOLS=measure (`ls6t connect APP --tools measure`): a smaller tool set for small local models: the flat
 # measure_spectrum / calibrate_si, the study tools and read-only ones; instrument answers status only; no laser_on,
@@ -475,8 +479,13 @@ def panel_access() -> dict:
 
 
 @server.tool()
-def get_file(path: str, max_mb: float = 20) -> dict:
-    """A file written by a request (spectrum, map data, LabSpec file, discovery dump) as base64."""
+def get_file(path: str, max_mb: float = 20, request: str | None = None) -> dict:
+    """With request: that request's file as text, whole ({text, path, kind, bytes}): a plot page (.html: the plot_file a
+    result names; show it to the person exactly as returned, never redrawn or changed), a .csv or a .json, at most
+    512 KB, only from that request's folder (path as the result gives it). Without request: a file written by a
+    request (spectrum, map data, LabSpec file, discovery dump) as base64."""
+    if request:
+        return api.get_output(request, path)
     try:
         return api.read_file(path, max_mb)
     except (ValueError, OSError) as exc:          # a refusal said plainly, not as an exception

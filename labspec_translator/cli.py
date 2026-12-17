@@ -219,6 +219,9 @@ def main(argv=None) -> int:
     s.add_argument("--interval", type=float, default=3.0, help="seconds between refreshes")
     s.add_argument("--no-status", action="store_true", help="never read the set-up from the bridge by itself")
     s.add_argument("--check", action="store_true", help="only check that tkinter, Tcl and Tk work here")
+    s = sub.add_parser("view", help="the newest spectrum, live, in labt's view window (readout, zoom, marks, peaks)")
+    s.add_argument("--check", action="store_true", help="only check Tk and the window's data")
+    s.add_argument("--close-after", type=float, default=None, help=argparse.SUPPRESS)      # tests
     a, extra = ap.parse_known_args(argv)
     if extra:
         if a.cmd == "bridge" and a.action == "call":     # key=value after an option (e.g. --laser)
@@ -227,7 +230,7 @@ def main(argv=None) -> int:
             ap.error("unrecognized arguments: " + " ".join(extra))
 
     if a.cmd not in ("client", "admin", "admin-feed", "session", "panel", "panel-code",
-                     "panel-feed", "ui", "connect", "test", "sim", "run-request"):
+                     "panel-feed", "ui", "view", "connect", "test", "sim", "run-request"):
         from . import api, config, plan
         from . import profile as P
 
@@ -480,6 +483,14 @@ def main(argv=None) -> int:
         if a.check:
             return status_ui.check()
         return status_ui.main(a.interval, not a.no_status)
+    elif a.cmd == "view":
+        # labt's view window (lab_translator.viewer, 2026.12.17.5) over plots.collect(): files only, never the bridge
+        from lab_translator import viewer as V
+        from . import config, lifecycle, plots
+        if a.check:
+            return V.check("ls6t", plots.collect)
+        return V.main("ls6t", plots.collect, config.home(), title="ls6t view: the Raman's newest spectrum",
+                      lifecycle=lifecycle.LIFE, close_after=a.close_after)
     elif a.cmd == "sim":
         from . import config, sim as S
         bdir = config.sim_bridge_dir()
