@@ -537,3 +537,19 @@ def test_panel_access_when_nothing_serves_the_page():
     store.write_json(d / "web.json", {"url": "https://x:8643/", "port": 8643, "fingerprint": "AA",
                                       "pid": 2 ** 22 + 12345})
     assert not WP.access()["ok"]                                         # web.json left by a server that ended
+
+
+def test_the_firewall_command_is_the_admin_page_s(monkeypatch):
+    """labt 2026.12.18.2: on the session's port, the same command as the admin page and the installer (the rule
+    'ls6t session', every network, tied to the setup's Python, its earlier rules deleted first); on another port a
+    rule for that port alone (never tied to the programs: that would delete the session's rules first)."""
+    from lab_translator import tls
+    progs = [r"C:\Program Files\ls6t\python\pythonw.exe", r"C:\Program Files\ls6t\python\python.exe"]
+    monkeypatch.setattr(tls, "setup_programs", lambda *a, **k: progs)
+    cmd = WP.firewall_command()
+    assert cmd == tls.firewall_command("ls6t session", 8643, progs)
+    assert cmd.count("profile=any") == 2 and "domain,private" not in cmd
+    assert cmd.startswith(f'netsh advfirewall firewall delete rule name=all dir=in program="{progs[0]}"')
+    other = WP.firewall_command(9443)
+    assert other == tls.firewall_command("ls6t panel (network)", 9443) and "program=" not in other
+    assert "profile=any" in other

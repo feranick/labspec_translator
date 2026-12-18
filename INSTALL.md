@@ -38,7 +38,7 @@ Use it unless you develop ls6t itself. Each person then starts a *session* at th
    | Add ls6t to PATH | on | For every account (and SSH logins): `ls6t`, `ls6t-mcp`, `ls6t-typelib` in any new PowerShell window |
    | Start menu for every account | on | *ls6t session*, *ls6t panel*, *ls6t status panel*, *ls6t view* (the newest spectrum, live), *ls6t PowerShell*, *LabSpec scripts (ls6t)*, *ls6t guides*, *Prompts to try*; for Administrators only: *ls6t admin* (opens elevated), *Uninstall ls6t* |
    | Session on every account's desktop | on | *ls6t session* on the common desktop (Public Desktop): every account that logs on to the PC sees it; the uninstaller removes it |
-   | Allow sessions through the Windows firewall | on | One inbound rule, *ls6t session*: TCP 8643 on domain and private networks |
+   | Allow sessions through the Windows firewall | on | The inbound rule *ls6t session*: TCP 8643 on every network (domain, private and public), for this setup's Python only (`pythonw.exe`, `python.exe`); its earlier rules, such as Windows' block left by a Cancel, are deleted first |
    | Also the simulator | off | Also adds `ls6t-sim`, the same tools on the built-in simulator, to those apps |
 
    Then a page **Admins**: your account is one; add others (`DOMAIN\user`, `;`-separated) who should have every tool,
@@ -534,8 +534,11 @@ link that Claude gives you. There is no login page.
    command when the rule is missing):
 
    ```
-   netsh advfirewall firewall add rule name="ls6t panel (network)" dir=in action=allow protocol=TCP localport=8643 profile=domain,private
+   netsh advfirewall firewall delete rule name=all dir=in program="C:\Program Files\ls6t\python\pythonw.exe" & netsh advfirewall firewall delete rule name=all dir=in program="C:\Program Files\ls6t\python\python.exe" & netsh advfirewall firewall delete rule name="ls6t session" & netsh advfirewall firewall add rule name="ls6t session" dir=in action=allow program="C:\Program Files\ls6t\python\pythonw.exe" protocol=TCP localport=8643 profile=any & netsh advfirewall firewall add rule name="ls6t session" dir=in action=allow program="C:\Program Files\ls6t\python\python.exe" protocol=TCP localport=8643 profile=any
    ```
+
+   (the installer's own rule, which its *Allow sessions through the Windows firewall* section already adds; the panel
+   prints the command for its own installation, or, for another port, a rule for that port alone)
 3. **Ask Claude for panel access** ("open the ls6t panel on my Mac"). It calls `panel_access` and gives you a link
    `https://<PC>:8643/?code=XXXXXXXX` and the certificate's fingerprint. On the PC itself, `ls6t panel-code` prints
    the same. The link works once, within 5 minutes; after 5 wrong codes the code is void (ask again); a new code

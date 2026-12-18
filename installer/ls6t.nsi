@@ -377,12 +377,22 @@ Section "Session on every account's desktop" SecDesktop
 SectionEnd
 
 Section "Allow sessions through the Windows firewall (port ${SESSION_PORT})" SecFirewall
-  ; users' chats reach their session on this port (domain and private networks); one rule, replaced on every install
+  ; users' chats reach their session on this port, on every network category (labt 2026.12.18.2: a rule for domain
+  ; and private networks never applied on a PC whose network Windows calls Public), tied to this setup's Python
+  ; (pythonw.exe: the shortcuts; python.exe: `ls6t session` or `ls6t panel` in a console), whose earlier inbound rules
+  ; go first: a Cancel on Windows' own question about it adds a block rule, which wins over an allow rule; a rule for
+  ; the program keeps Windows from asking again. The same commands as the admin page's (tls.firewall_commands).
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\pythonw.exe"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\python.exe"'
+  Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${FWRULE}"'
   Pop $0
-  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${FWRULE}" dir=in action=allow protocol=TCP localport=${SESSION_PORT} profile=domain,private'
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${FWRULE}" dir=in action=allow program="$INSTDIR\python\pythonw.exe" protocol=TCP localport=${SESSION_PORT} profile=any'
   Pop $0
-  DetailPrint "firewall rule '${FWRULE}' (TCP ${SESSION_PORT}, domain and private networks): exit code $0"
+  nsExec::ExecToLog 'netsh advfirewall firewall add rule name="${FWRULE}" dir=in action=allow program="$INSTDIR\python\python.exe" protocol=TCP localport=${SESSION_PORT} profile=any'
+  Pop $0
+  DetailPrint "firewall rule '${FWRULE}' (TCP ${SESSION_PORT}, every network, this setup's Python): exit code $0"
 SectionEnd
 
 Section "-setup" SecSetup
@@ -451,7 +461,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecPath} "For every account: any new PowerShell window (and an SSH login) runs ls6t, ls6t-mcp and ls6t-typelib."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} "Start menu for every account: ls6t session, ls6t panel, the ls6t status panel, ls6t view (the newest spectrum, live), ls6t PowerShell, the LabSpec scripts folder, the guides; for Administrators only: ls6t admin, Uninstall."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "ls6t session on the common desktop (Public Desktop): every account that logs on to this PC sees it. Removed by the uninstaller."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "One inbound rule, '${FWRULE}', TCP ${SESSION_PORT} on domain and private networks: users' chats reach their session there. Removed by the uninstaller."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecFirewall} "The inbound rule '${FWRULE}', TCP ${SESSION_PORT} on every network (domain, private and public), for this setup's Python only; its earlier rules (a block left by a Cancel) are deleted first. Users' chats reach their session there. Removed by the uninstaller."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecSim} "Also adds 'ls6t-sim' to the apps ticked: the same tools on the built-in simulator (results in $PROFILE\ls6t_sim_runs)."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -662,6 +672,10 @@ Section "Uninstall"
     Pop $0
   ${EndIf}
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="${FWRULE}"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\pythonw.exe"'
+  Pop $0
+  nsExec::ExecToLog 'netsh advfirewall firewall delete rule name=all dir=in program="$INSTDIR\python\python.exe"'
   Pop $0
   RMDir /r "$SMPROGRAMS\ls6t"
   Delete "$DESKTOP\ls6t session.lnk"

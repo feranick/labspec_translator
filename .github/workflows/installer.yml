@@ -133,8 +133,13 @@ jobs:
           if ($uacl -notmatch "CREATOR OWNER") { throw "usage: no CREATOR OWNER entry" }
           if (-not (Test-Path "$fac\vbs\ls6t_bridge.vbs")) { throw "the LabSpec scripts are not in the facility folder" }
           # the firewall rule and the PATH of every account
-          netsh advfirewall firewall show rule name="ls6t session"
+          $fw = netsh advfirewall firewall show rule name="ls6t session" verbose | Out-String
           if ($LASTEXITCODE -ne 0) { throw "no firewall rule 'ls6t session'" }
+          $fw | Write-Host
+          # every network, Public too, and tied to the setup's Python (labt 2026.12.18.2)
+          if ($fw -notmatch "Public") { throw "the rule 'ls6t session' does not cover Public networks" }
+          if ($fw -notmatch [regex]::Escape("$dir\python\pythonw.exe")) { throw "the rule is not tied to the setup's pythonw.exe" }
+          if ($fw -notmatch [regex]::Escape("$dir\python\python.exe")) { throw "the rule is not tied to the setup's python.exe" }
           $mp = [Environment]::GetEnvironmentVariable("Path", "Machine")
           if ($mp -notlike "*$dir\bin*") { throw "the launchers are not on the machine PATH" }
           # a session on the simulator, paired by the client over HTTPS, one spectrum through it, its end logged

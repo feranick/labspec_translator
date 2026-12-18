@@ -227,7 +227,18 @@ def test_the_installer_is_per_machine():
     assert "HKCU \"${UNINSTKEY}\" \"" not in nsi and 'WriteRegStr HKLM "${UNINSTKEY}" "DisplayName"' in nsi
     assert "SecWebPanel" not in nsi and "SecNetPanel" not in nsi and "$PROFILE\\ls6t\\vbs" not in nsi
     assert nsi.count('netsh advfirewall firewall delete rule name="${FWRULE}"') == 2          # install and uninstall
-    assert 'localport=${SESSION_PORT} profile=domain,private' in nsi
+    # every network, tied to the setup's Python, its earlier rules (a block left by a Cancel) deleted first; the
+    # uninstaller deletes them too (labt 2026.12.18.2); the same commands as labt's (tls.firewall_commands)
+    from lab_translator import tls
+    fw = nsi[nsi.index('Section "Allow sessions through the Windows firewall'):]
+    fw = fw[:fw.index("SectionEnd")]
+    progs = ["$INSTDIR\\python\\pythonw.exe", "$INSTDIR\\python\\python.exe"]
+    want = tls.firewall_commands("${FWRULE}", 8643, progs)
+    got = re.findall(r"nsExec::ExecToLog '(netsh [^']+)'", fw)
+    assert [g.replace("${SESSION_PORT}", "8643") for g in got] == want, got
+    assert "domain,private" not in nsi
+    uninst = nsi[nsi.index('Section "Uninstall"'):]
+    assert all(f'delete rule name=all dir=in program="{p}"' in uninst for p in progs)
     assert "--machine --admins \"$AdminsList\"" in nsi and 'winsetup uninstall --machine' in nsi
     assert '!insertmacro AdminsOnly "$SMPROGRAMS\\ls6t\\ls6t admin.lnk"' in nsi
     assert "Call RemovePerUser" in nsi and 'ReadRegStr $R5 HKCU "Software\\ls6t" "InstallDir"' in nsi

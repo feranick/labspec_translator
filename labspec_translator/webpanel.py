@@ -304,7 +304,13 @@ def tls_dir() -> Path:
 
 
 def firewall_command(port: int = DEFAULT_PORT) -> str:
+    """The command that lets other computers reach this port. On the session's port: the admin page's and the
+    installer's own (the rule 'ls6t session', on every network, tied to the setup's Python; labt 2026.12.18.2). On
+    another port: a rule for that port alone, on every network (never tied to the programs: that would first delete
+    their rules, the session's among them)."""
     from lab_translator import tls
+    if int(port) == DEFAULT_PORT:
+        return tls.firewall_command(SESSION_FIREWALL_RULE, DEFAULT_PORT, tls.setup_programs())
     return tls.firewall_command(FIREWALL_RULE, int(port))
 
 
@@ -367,7 +373,7 @@ def serve_network(source, port: int = DEFAULT_PORT, link_host: str | None = None
           + (f"  [made now: {c.get('made_because')}]" if c.get("made") else ""))
     print("To open it on another computer: ask Claude for panel access (or run `ls6t panel-code` here) and open "
           "that link there; the first time, accept the certificate only if its SHA-256 fingerprint matches.")
-    if tls.firewall_rule_present(srv.port, (SESSION_FIREWALL_RULE, FIREWALL_RULE)) is False:
+    if tls.firewall_rule_present(srv.port, (SESSION_FIREWALL_RULE, FIREWALL_RULE), tls.setup_programs()) is False:
         print("The Windows firewall must allow the port once. In a console run as administrator:\n  "
               + firewall_command(srv.port))
     print("", flush=True)

@@ -33,7 +33,7 @@ the instrument).
      folder, the learned data) and their own usage file, which only Administrators read in full;
    - the **Start menu** for every account (*ls6t session*, *ls6t panel*, ...), with *ls6t admin* and *Uninstall* for
      Administrators only;
-   - the **firewall rule** *ls6t session* (TCP 8643, domain and private networks), for users' chats.
+   - the **firewall rule** *ls6t session* (TCP 8643, every network: domain, private and public; for the setup's own Python, its earlier rules deleted first), for users' chats. The admin page's *For users* says when something still stops them (the PC on a network the rule does not cover, a block rule) and gives the commands.
 
    On its **Admins** page, add the accounts (besides yours) that should have every tool, e.g. over SSH from their own
    computers. A per-user ls6t from an older version is removed first (its data are kept and copied in).
