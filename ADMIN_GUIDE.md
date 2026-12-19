@@ -222,6 +222,12 @@ computers (e.g. only the IP does). Saving it remakes the session's certificate s
 fingerprint shown changes once, and users already paired must accept the new one. Every session window's line, and
 the links of `ls6t panel --web --network`, then use it.
 
+*For users* also shows the certificate's end date. When it should be renewed (within 30 days of its end, or after
+the PC's name or IP changed), it says so: **Save** renews it, and every user then pairs again (a new fingerprint).
+Until you do, sessions go on serving the current certificate, so users keep their pairing: a user's session cannot
+replace it (the facility folder's `tls\` is read-only for users) and no longer fails to start because of that
+(labt 2026.12.19.5).
+
 ### Changes
 
 The policy's history: every change, who made it and when.
@@ -257,6 +263,7 @@ Policy changes apply immediately: nothing needs restarting.
 | A user's session won't start: "port 8643 is in use by the ls6t network panel" | Close the network panel and remove its Startup shortcut (section 1, step 5). |
 | A user's chat: "no ls6t session runs on this PC" | The network panel is running instead of a session: as above. |
 | The session window's fingerprint changed after an update | It should not (section 1, *After updating*): tell users before they pair; their client refuses the new certificate until they accept it. |
+| *For users* says the certificate should be renewed | It ends within 30 days, or the PC's name or IP changed. Sessions keep serving it meanwhile. Pick a time, press **Save** under *For users*, and tell users to pair again (a new fingerprint). |
 | A user's chat: "cannot reach the Raman PC ... on campus or VPN?" | The firewall rule (section 1, step 4), or the user is off the campus network. |
 | A user is refused "not allowed" or "kind ... is not allowed" | Check their row under *Users* (an account with **(defaults)** has no row of its own). |
 | The installer warns it could not end a running bridge | LabSpec is closed or stuck in a question: close LabSpec's dialogs or reboot, then install again. |

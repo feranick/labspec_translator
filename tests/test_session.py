@@ -515,3 +515,38 @@ def test_ls6t_client_says_where_labt_client_is(capsys):
     out = capsys.readouterr().out
     assert "labt-client" in out and "lab_translator/releases/latest" in out and "labt-client-ls6t" in out
     assert "~/.ls6t-client" in out
+
+
+def test_a_users_session_serves_the_certificate_it_cannot_renew(fac, monkeypatch):
+    """labt 2026.12.19.5: the facility's tls\\ is read-only for users, so a user's session cannot remake the
+    certificate (here: an address it does not list). It serves the current one, the same fingerprint users paired
+    with, and records why it should be renewed (an admin's Save on the admin page renews it)."""
+    _need_mcp()
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("read-only by chmod: POSIX, not as root")
+    from lab_translator import tls
+    tdir = FA.FAC.tls_dir()
+    before = tls.ensure_cert(tdir, INSTRUMENT.tool)
+    pol = json.loads(FA.policy_path().read_text(encoding="utf-8"))
+    pol["address"] = "10.53.7.131"                                     # not in the certificate
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: True)      # the admin sets it ...
+    assert FA.save_policy(pol, "test")["ok"]
+    monkeypatch.setattr(FA.FAC, "is_windows_admin", lambda: False)     # ... a user starts the session
+    files = [p for p in tdir.iterdir() if p.is_file()]
+    try:
+        for p in files:
+            p.chmod(0o444)
+        tdir.chmod(0o555)
+        s = FS._session(None, "10.53.7.131")
+        s.serve_in_background()
+        try:
+            assert s.fingerprint == before["fingerprint"]
+            assert "10.53.7.131" in (s.server.cert.get("renew") or ""), s.server.cert
+        finally:
+            s.end("test over")
+            s.close(wait=False)
+            _close_panel(s)
+    finally:
+        tdir.chmod(0o755)
+        for p in files:
+            p.chmod(0o644)
