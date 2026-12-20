@@ -192,7 +192,6 @@ def test_bridge_folders_follow_the_account_that_runs_it(tmp_path):
     ls6t_bridge.vbs, whose heartbeat went to jalavall's folder while ferralis's ls6t said 'stopped'. The script now
     takes the folders of the account that runs it, reports both versions, and ls6t names the other account."""
     text = api.compose_vbs(tmp_path / "bridge", tmp_path)["ls6t_bridge.vbs"]
-    head = text[:text.index("Option Explicit") if "Option Explicit" in text else 3000]
     assert 'ExpandEnvironmentStrings("%USERPROFILE%")' in text and "Const LS6T_ACCOUNT_INSTALLED" in text
     assert "Dim LS6T_BRIDGE_DIR, LS6T_HOME_DIR" in text and "Const LS6T_BRIDGE_DIR =" not in text
     assert 'ts.WriteLine "account=" & LS6T_ACCOUNT' in text and "installed_version.txt" in text

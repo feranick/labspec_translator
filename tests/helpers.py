@@ -78,7 +78,7 @@ class lock_held_elsewhere:
 
 
 def _profile_with_shutter(tmp_path, **limits):
-    sim = S.ensure(config.active_bridge_dir())
+    S.ensure(config.active_bridge_dir())
     b = bridge.Bridge()
     r = b.call("discover", timeout_s=10, out=str(tmp_path / "dump.txt"))
     assert r["ok"]

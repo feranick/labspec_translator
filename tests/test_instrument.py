@@ -596,9 +596,9 @@ def test_resume_reports_where_the_time_went(tmp_path, monkeypatch):
     assert "OpenHaltedPopup" in rs                     # on No, the HALTED window comes back
     S.ensure(config.active_bridge_dir())
     (config.active_bridge_dir() / "sim_operator_stop").write_text("1")
-    st = run_inline({"s": {"kind": "spectrum", "sample": {"name": "Si"},
-                           "setup": {"laser_nm": 532, "grating": 1800, "filter": "1%", "objective": "x100"},
-                           "acquire": {"center_cm1": 520, "exposure_s": 5}}})
+    run_inline({"s": {"kind": "spectrum", "sample": {"name": "Si"},
+                      "setup": {"laser_nm": 532, "grating": 1800, "filter": "1%", "objective": "x100"},
+                      "acquire": {"center_cm1": 520, "exposure_s": 5}}})
     calls = []
     monkeypatch.setattr(bridge, "labspec_windows", lambda: calls.append(1) or {"running": True, "windows": [],
                                                                             "dialogs": ["ls6t: HALTED", "LabSpec"]})

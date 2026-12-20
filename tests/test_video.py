@@ -8,7 +8,6 @@ from helpers import *  # noqa: F401,F403
 
 def test_decode_packing_and_order(tmp_path):
     from labspec_translator import video
-    W, H = 3, 2
     px = [0x0000FF, 0x00FF00, 0xFF0000, 0x000001, 0x000002, 0x000003]   # COLORREF: red, green, blue, ...
     f = tmp_path / "f.video.txt"
     f.write_text("# axis_types=X,Y,Intens\n# axis_sizes=3,2,0\n# axis_units=mkm,mkm,cnt\n"

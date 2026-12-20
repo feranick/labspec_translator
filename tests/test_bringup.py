@@ -55,7 +55,7 @@ def test_native_map_export_and_discovery_probes(tmp_path):
     st = run_inline(_flake_map("native"))
     assert st["studies"]["m"]["reliable"]
     S.ensure(config.active_bridge_dir())
-    r = bridge.Bridge().call("discover", timeout_s=10, out=str(tmp_path / "dump.txt"))
+    bridge.Bridge().call("discover", timeout_s=10, out=str(tmp_path / "dump.txt"))
     # discovery no longer probes these (2026.11.22.7): dumps from older bridges still carry them
     old = (tmp_path / "dump.txt").read_text() + "\n".join([
         "selftest.get_value_ex=0", "selftest.get_value_simple_part=1", "selftest.get_value_simple_part_size=8",

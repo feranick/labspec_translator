@@ -6,7 +6,10 @@ import pytest
 from helpers import SETUP
 from labspec_translator import api, facility as FA
 from labspec_translator.labt_instrument import INSTRUMENT
-from test_facility import _as_user, fac  # noqa: F401 - the facility folder fixture
+import test_facility
+from test_facility import _as_user
+
+fac = test_facility.fac                      # the facility folder fixture, found by pytest under this name
 
 
 def _sp(**acq):
@@ -34,7 +37,7 @@ def test_every_limit_has_a_case():
 
 
 @pytest.mark.parametrize("key", sorted(CASES))
-def test_a_study_over_each_limit_is_refused(fac, monkeypatch, key):  # noqa: F811
+def test_a_study_over_each_limit_is_refused(fac, monkeypatch, key):
     cap, within, over = CASES[key]
     kinds = ["spectrum", "series"]
     _as_user(monkeypatch, allowed=True, kinds=kinds, limits={key: cap})
