@@ -46,44 +46,82 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Cache NSIS
+        uses: actions/cache@v5
+        with:
+          path: C:\nsis
+          key: nsis-win64-v1
+
       - name: NSIS
         shell: pwsh
         run: |
           function Find-MakeNsis {
             $cmd = Get-Command makensis -ErrorAction SilentlyContinue
             if ($cmd) { return $cmd.Source }
-            foreach ($p in @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "${env:ProgramFiles}\NSIS\makensis.exe", "C:\nsis\nsis-3.10\makensis.exe")) {
+            foreach ($p in @("${env:ProgramFiles(x86)}\NSIS\makensis.exe", "${env:ProgramFiles}\NSIS\makensis.exe")) {
               if (Test-Path $p) { return $p }
             }
+            if (Test-Path "C:\nsis") {
+              $found = Get-ChildItem "C:\nsis" -Recurse -Filter "makensis.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($found) { return $found.FullName }
+            }
             return $null
+          }
+          function Install-NsisZip([string]$Label, [string]$Uri, [int]$Attempts = 3) {
+            Write-Host "Downloading NSIS portable zip from $Label..."
+            $zip = "$env:TEMP\nsis-portable.zip"
+            for ($i = 1; $i -le $Attempts; $i++) {
+              Remove-Item $zip -Force -ErrorAction SilentlyContinue
+              try {
+                Invoke-WebRequest -Uri $Uri -OutFile $zip -TimeoutSec 60
+                if ((Test-Path $zip) -and (Get-Item $zip).Length -gt 1000000) {
+                  $fs = [System.IO.File]::OpenRead($zip)
+                  try {
+                    $hdr = New-Object byte[] 2
+                    $n = $fs.Read($hdr, 0, 2)
+                  } finally {
+                    $fs.Dispose()
+                  }
+                  if ($n -eq 2 -and $hdr[0] -eq 0x50 -and $hdr[1] -eq 0x4B) {
+                    Remove-Item "C:\nsis" -Recurse -Force -ErrorAction SilentlyContinue
+                    Expand-Archive -Path $zip -DestinationPath "C:\nsis" -Force -ErrorAction Stop
+                    $found = Find-MakeNsis
+                    if ($found -and (Test-Path (Join-Path (Split-Path $found -Parent) "Include\MUI2.nsh"))) {
+                      return $true
+                    }
+                    Write-Host "Attempt $i from $Label unpacked without makensis.exe + Include\MUI2.nsh"
+                    Remove-Item "C:\nsis" -Recurse -Force -ErrorAction SilentlyContinue
+                  } else {
+                    Write-Host "Attempt $i from $Label did not return a valid ZIP archive"
+                  }
+                } else {
+                  Write-Host "Attempt $i from $Label returned a short/empty response"
+                }
+              } catch {
+                Write-Host "Attempt $i from $Label failed: $_"
+                Remove-Item "C:\nsis" -Recurse -Force -ErrorAction SilentlyContinue
+              }
+              Start-Sleep -Seconds 5
+            }
+            return $false
+          }
+          if (-not (Find-MakeNsis)) {
+            [void](Install-NsisZip "GitHub mirror (tauri-apps/binary-releases)" "https://github.com/tauri-apps/binary-releases/releases/download/nsis-3/nsis-3.zip" 2)
           }
           if (-not (Find-MakeNsis)) {
             Write-Host "Installing NSIS via winget..."
             winget install --id NSIS.NSIS -e --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
           }
           if (-not (Find-MakeNsis)) {
-            Write-Host "winget did not provide makensis; downloading NSIS 3.10 portable zip..."
-            $zip = "$env:TEMP\nsis-3.10.zip"
-            for ($i = 1; $i -le 3; $i++) {
-              try {
-                Invoke-WebRequest -Uri "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.10/nsis-3.10.zip" -OutFile $zip -TimeoutSec 60
-                if ((Get-Item $zip).Length -gt 1000000) { break }
-              } catch {
-                Write-Host "Download attempt $i failed: $_"
-                Start-Sleep -Seconds 5
-              }
-            }
-            if (Test-Path $zip) {
-              Expand-Archive -Path $zip -DestinationPath "C:\nsis" -Force
-              "C:\nsis\nsis-3.10" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            }
+            [void](Install-NsisZip "SourceForge (3.10)" "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.10/nsis-3.10.zip" 3)
           }
           if (-not (Find-MakeNsis)) {
             Write-Host "Falling back to Chocolatey..."
             choco install nsis -y --no-progress
           }
           $mk = Find-MakeNsis
-          if (-not $mk) { throw "makensis.exe not found after winget, direct zip, and choco" }
+          if (-not $mk) { throw "makensis.exe not found after GitHub mirror, winget, SourceForge zip, and choco" }
+          (Split-Path $mk -Parent) | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           Write-Host "Using makensis: $mk"
           & $mk /VERSION
 
