@@ -16,7 +16,7 @@ import pytest
 
 from helpers import SETUP, hold_lock
 from labspec_translator import api, config, facility as FA, facility_session as FS
-from labspec_translator import profile as P, runner
+from labspec_translator import profile as P
 from labspec_translator import sim as S
 from labspec_translator.labt_instrument import INSTRUMENT
 from lab_translator.facility import norm

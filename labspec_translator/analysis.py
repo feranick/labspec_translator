@@ -17,7 +17,7 @@ from .io_util import tail_jsonl, to_float
 from .calibration_learn import (
     BROAD_LANDING_MIN_CM1, COARSE_CM1_PER_PX, CREEP_CAP_CM1, FIRST_LANDING_MIN_N,
     FOLLOWED_RESIDUAL_MIN_CM1, JUMP_AGE_CAP_CM1, JUMP_AGE_CM1_PER_H, JUMP_CONFIRM_MIN_CM1,
-    LASER_LINE_MAX_WIDTH, LL_SD_DEFAULT_CM1, RELATIVE_GAIN, WINDOW_SAME_NM, WINDOW_TERM_CAP_CM1,
+    LL_SD_DEFAULT_CM1, RELATIVE_GAIN, WINDOW_SAME_NM, WINDOW_TERM_CAP_CM1,
     _clean_rep_entry, _cm1_per_px, _followed_residual_term, _landing_steps,
     _robust_sd, _u_total, _unfollowed_term, landing_threshold, laser_line_too_broad, learn_laser_line_sd,
     learn_window_rate, learn_zero_drift, repeat_stats, spectro_repeatability, zero_creep,

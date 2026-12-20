@@ -317,8 +317,7 @@ def test_ci_takes_nsis_only_from_nsis_s_own_checked_builds():
     """2026.12.20.5: makensis builds the setup that runs as Administrator: no third-party mirror; NSIS's zip only with
     a pinned SHA-256 (checked again on a cache restore, which the hash keys); winget and Chocolatey check their own;
     the log names the makensis used, its version and SHA-256."""
-    import yaml
-    from pathlib import Path
+    yaml = pytest.importorskip("yaml")
     root = Path(__file__).resolve().parents[1]
     wf = (root / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
     job = yaml.safe_load(wf)["jobs"]["windows"]

@@ -350,7 +350,7 @@ def test_part1_28_15_fixes(monkeypatch):
     centre matching + no_baseline, and progress.json stages_seen."""
     import json as _j
     import numpy as np
-    from labspec_translator import analysis as A, runner as R, studies as ST, xcal, store
+    from labspec_translator import analysis as A, runner as R, xcal, store
     prof = P.load()
     S.ensure(config.active_bridge_dir())
     xcal.clear()

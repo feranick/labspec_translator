@@ -84,7 +84,7 @@ On the instrument PC (Windows 11, next to LabSpec 6 and the Claude desktop app),
 its permissions, the Start menu for every account and the firewall rule for sessions, writes the LabSpec scripts, and
 connects the installing account's LLM apps (Claude desktop app, Claude Code, ChatGPT desktop app /
 Codex, Gemini CLI, Cursor, GitHub Copilot, Windsurf, LM Studio, LM Studio Bionic). Then add the scripts in LabSpec, run the
-discovery and set the machine profile. From source instead: Python 3.10+ and Git, a venv,
+discovery and set the machine profile. From source instead: Python 3.14+ and Git, a venv,
 `pip install -e ".[mcp,render,test,windows]"`, `ls6t bridge install`, and the MCP entry in the Claude app by hand.
 The steps, building the installer, the offline install, updating and troubleshooting are in **[INSTALL.md](INSTALL.md)**.
 

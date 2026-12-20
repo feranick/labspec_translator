@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from labspec_translator import api, config, panel as PN, profile as P, webpanel as WP
+from labspec_translator import api, config, panel as PN, webpanel as WP
 from labspec_translator import sim as S
 from labspec_translator.bridge import Bridge
 

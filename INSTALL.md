@@ -103,7 +103,7 @@ The steps below install ls6t from its source code instead, in a virtual environm
 
 ## 1. Python and Git
 
-ls6t needs Python 3.10 or newer (3.14 recommended: the installer's) and Git.
+ls6t needs Python 3.14 or newer (the installer's) and Git.
 
 With **winget** (built into Windows 11):
 
