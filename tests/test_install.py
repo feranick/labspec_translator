@@ -311,3 +311,25 @@ def test_build_wheel_clears_stale_build_lib(tmp_path, monkeypatch):
     whl = b.build_wheel()
     assert seen["lib_exists_at_wheel_time"] is False
     assert whl.name == f"labspec_translator-{__version__}-py3-none-any.whl"
+
+
+def test_ci_takes_nsis_only_from_nsis_s_own_checked_builds():
+    """2026.12.20.5: makensis builds the setup that runs as Administrator: no third-party mirror; NSIS's zip only with
+    a pinned SHA-256 (checked again on a cache restore, which the hash keys); winget and Chocolatey check their own;
+    the log names the makensis used, its version and SHA-256."""
+    import yaml
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    wf = (root / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
+    job = yaml.safe_load(wf)["jobs"]["windows"]
+    assert "NSIS_VERSION" in job["env"] and "NSIS_ZIP_SHA256" in job["env"]
+    steps = {s.get("name"): s for s in job["steps"] if s.get("name")}
+    cache = steps["Cache NSIS (the pinned zip only)"]
+    assert cache["if"] == "env.NSIS_ZIP_SHA256 != ''" and "env.NSIS_ZIP_SHA256" in cache["with"]["key"]
+    run = steps["NSIS"]["run"]
+    assert "tauri" not in wf and "binary-releases" not in wf
+    assert "Get-FileHash -Algorithm SHA256" in run and "Test-NsisZip $zip" in run
+    assert run.index("Test-NsisZip $zip") < run.index("Expand-Archive")             # checked before unpacking
+    assert run.index("winget install --id NSIS.NSIS") < run.index("downloads.sourceforge.net") < \
+        run.index("choco install nsis")
+    assert "/VERSION" in run and "SHA-256 $sha" in run
