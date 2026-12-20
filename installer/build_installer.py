@@ -239,6 +239,8 @@ def add_tkinter(pydir: Path, ver: str, msi: str | None = None) -> bool:
 def build_wheel() -> Path:
     out = BUILD / "wheel"
     shutil.rmtree(out, ignore_errors=True)
+    shutil.rmtree(ROOT / "build" / "lib", ignore_errors=True)    # setuptools' copy of an earlier build: a module
+                                                                 # removed since would ride along
     run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", out, ROOT])
     whl = sorted(out.glob("labspec_translator-*.whl"))
     if not whl:

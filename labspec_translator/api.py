@@ -47,6 +47,17 @@ VBS_DIR = Path(__file__).parent / "vbs"
 
 _PROCESS_STARTED = time.strftime("%Y-%m-%d %H:%M:%S")
 
+# ls6t's line after labt's reporting note, in every `instrument`, `study_status` and flat-tool answer
+# (labt 2026.12.16.1: chats linked values of their own accord despite the instructions; the note travels with them).
+REPORTING = ("ls6t's own judgements (`reliable`, `unreliable_because`, `warnings`, `checks`, `verdict`) are its "
+             "text: quote them, and add none of your own about LabSpec, the spectrometer or the sample; "
+             "LabSpec's objective is a record, not a reading.")
+
+
+def _reporting_note() -> str:
+    from lab_translator import reporting
+    return reporting.note(REPORTING)
+
 
 def process_info() -> dict:
     """This ls6t process: its version, id, start and Python (to tell a stale MCP server from an updated one)."""
@@ -457,6 +468,7 @@ def _summary(st: dict) -> dict:
                        f"must answer it; then call study_status(request=\"{st.get('request')}\") until done")
     elif not st.get("done"):
         out["next"] = f"still running: call study_status(request=\"{st.get('request')}\") until done"
+    out["reporting"] = st.get("reporting") or _reporting_note()  # each value by itself (labt 2026.12.16.1)
     return out
 
 
@@ -895,6 +907,7 @@ def status(request: str, wait_s: float = 0) -> dict:
                        ": when it needs more than about 5 minutes, tell the user when it should finish and stop")
     else:
         out["next"] = "check 'reliable', 'unreliable_because', 'warnings' and 'checks' before using the numbers"
+    out["reporting"] = _reporting_note()                         # each value by itself (labt 2026.12.16.1)
     return out
 
 
@@ -1076,6 +1089,8 @@ def instrument(action: str = "status", camera=None, setup: dict | None = None, s
                                       "session (status only): measure and move with studies"}
     t0 = time.time()
     r = _instrument(action, camera, setup, seconds, um)
+    if isinstance(r, dict) and r.get("ok") is not False:
+        r["reporting"] = _reporting_note()                       # each value by itself (labt 2026.12.16.1)
     if action not in QUIET_ACTIONS:
         row = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0)), "action": action,
                "ok": bool(r.get("ok", True)) if isinstance(r, dict) else None,

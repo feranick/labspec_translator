@@ -33,7 +33,7 @@ import functools
 import inspect
 import os
 
-from . import api, testmode
+from . import __version__, api, testmode
 
 try:  # MCP Python SDK 2.x
     from mcp.server.mcpserver import Context, Image
@@ -59,25 +59,25 @@ and scale of the spectral zero; adjust 'labspec' guides the operator, 'ls6t' rem
 spectra); a 'spot' study if the beam must hit small features; a 'background' (white light on, laser off) to subtract
 with acquire.subtract_background. references shows them. Before trusting numbers check 'reliable' (false: say why from
 'unreliable_because'; do not report those numbers), 'warnings', 'checks' (saturation, detector temperature, set-up
-read-back, range, calibration) and peaks' 'snr'. Lists over 30 items show 30 evenly spaced ones ('compacted'): never
-take them as every value. Saturated: stronger filter or shorter exposure; weak: longer exposure or more accumulations.
-Stage and focus: offsets (µm) from the home spot (where the operator left the stage, or where a 'move' stayed); Z from
-the focus (operator's, autofocus, or a 'focus' scan on the Raman line); at the end Z returns to the focus, then XY
-home. The beam drifts from LabSpec's marker: 'spot' finds and remembers it (video with the beam, or Raman over a small
-feature: snapshots list 'features'); move.to_um then aims the beam at a picked point. Manual adjustments (power at the
-source, focus by hand): a 'guide' study; the bridge measures several times a second and shows the operator STOP in
-LabSpec at the goal; then report the result. Safety: the filter (power) is capped per laser and lower for samples
-marked sensitive; moves are limited; ask the user before raising power or long maps. If the bridge is not running, ask
-the user to start ls6t_bridge.vbs. A question waiting (study_status awaiting_confirmation): show it word for word;
-confirm only with the person's own answer. Polling costs tokens: past about 5 minutes, tell the user when a run should
-finish and stop; then study_status. Direct requests: laser, grating, filter, objective, hole, slit: instrument set;
-camera view: instrument camera_on/off; the beam on for viewing: instrument laser_on/off; a picture: snapshot; the
-state: instrument status; a spectrum, a stage move, focus: a study. PNGs: "images": true, get_image. Units: cm-1, µm,
-s, counts. panel_access only when the person asks: give its link and fingerprint as they are; never open the link.
-Plot pages: a result's plot_file is an interactive page ls6t wrote of that study's spectra, their data whole (readout,
-zoom, marks with their differences, peaks above a threshold, the CSV). When a result has one, offer it; to show it,
-get_file(path=plot_file, request=<the request>) and give the person the page exactly as returned (in the Claude app:
-an artifact of that HTML). Never draw your own plot of these spectra in its place, nor change the page."""
+read-back, range, calibration) and peaks' 'snr'. Reporting: each value by itself under its own name and unit (no cause,
+no link, no "as expected"): follow `reporting` in instrument and study_status. Lists over 30 items show 30 evenly
+spaced ones ('compacted'): never take them as every value. Saturated: stronger filter or shorter exposure; weak: longer
+exposure or more accumulations. Stage and focus: offsets (µm) from the home spot (where the operator left the stage, or
+where a 'move' stayed); Z from the focus (operator's, autofocus, or a 'focus' scan on the Raman line); at the end Z
+returns to the focus, then XY home. The beam drifts from LabSpec's marker: 'spot' finds and remembers it (video with
+the beam, or Raman over a small feature: snapshots list 'features'); move.to_um then aims the beam at a picked point.
+Manual adjustments (power at the source, focus by hand): a 'guide' study; the bridge measures several times a second
+and shows the operator STOP in LabSpec at the goal; then report the result. Safety: the filter (power) is capped per
+laser and lower for samples marked sensitive; moves are limited; ask the user before raising power or long maps. If the
+bridge is not running, ask the user to start ls6t_bridge.vbs. A question waiting (study_status awaiting_confirmation):
+show it word for word; confirm only with the person's own answer. Polling costs tokens: past about 5 minutes, tell the
+user when a run should finish and stop; then study_status. Direct requests: laser, grating, filter, objective, hole,
+slit: instrument set; camera view: instrument camera_on/off; beam on for viewing: instrument laser_on/off; a picture:
+snapshot; state: instrument status; a spectrum, stage move, focus: a study. PNGs: "images": true, get_image. Units:
+cm-1, µm, s, counts. panel_access only when asked: give its link and fingerprint as they are; never open the link.
+Plot pages: a result's plot_file is an interactive page ls6t wrote of that study's spectra, whole (readout, zoom, marks
+with differences, peaks above a threshold, CSV). Offer it; to show it, get_file(path=plot_file, request=<request>) and
+give the person the page as returned (Claude app: HTML artifact). Never draw your own plot in its place or change it."""
 
 # LS6T_TOOLS=measure (`ls6t connect APP --tools measure`): a smaller tool set for small local models: the flat
 # measure_spectrum / calibrate_si, the study tools and read-only ones; instrument answers status only; no laser_on,
@@ -90,6 +90,7 @@ from_cm1 + to_cm1, exposure_s, accumulations, grating, filter, objective; peak_c
 for silicon: left out, the strongest peaks are found). To calibrate on silicon call
 calibrate_si. Both wait for the result. If the answer says it is still running, call study_status with its request.
 Report the numbers in the answer only: peak position, FWHM, SNR, 'reliable' (if false, why), warnings.
+Reporting: each value by itself under its own name and unit (no cause, no link, no "as expected"): follow `reporting`.
 If the LabSpec bridge is not running, ask the user to start ls6t_bridge.vbs in LabSpec (Processing > Scripts).
 If study_status shows awaiting_confirmation: show the question to the user word for word; call confirm only with
 their own answer."""
@@ -99,7 +100,11 @@ if testmode.enabled():
 TEST MODE: a direct request (camera, one motor, a spectrum, the state): hardware_test call at once (its description
 maps them). The tests of TESTING.md: hardware_test plan, then per test step, act with the maintainer, record."""
 
-server = _Server("labspec-translator", instructions=INSTRUCTIONS)
+try:  # serverInfo.version: ls6t's own (labt 2026.12.18.1's template: it was "")
+    server = _Server("labspec-translator", instructions=INSTRUCTIONS, version=__version__)
+except TypeError:  # SDK 1.x: FastMCP takes no version; its low-level server does (else it gives mcp's own)
+    server = _Server("labspec-translator", instructions=INSTRUCTIONS)
+    server._mcp_server.version = __version__
 
 # the tools a facility user's session serves (labt's sessions.MCPTools; `pair` is labt's own): the study tools and the
 # read-only ones; not snapshot, spot_status, alignment_status, get_inputs, run_benchmarks, hardware_test (ADOPTING_LABT

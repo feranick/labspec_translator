@@ -166,10 +166,76 @@ def test_vbs_scripts(tmp_path):
 
 def test_mcp_server_tools():
     pytest.importorskip("mcp")
-    from labspec_translator import mcp_server
+    from labspec_translator import __version__, mcp_server
     assert "Workflow" in mcp_server.INSTRUCTIONS
     assert len(mcp_server.INSTRUCTIONS.splitlines()) <= 34   # 30, + the Plot pages paragraph (labt 2026.12.17.5)
-    assert "never take them as every value" in " ".join(mcp_server.INSTRUCTIONS.split())
+    flat = " ".join(mcp_server.INSTRUCTIONS.split())
+    assert "never take them as every value" in flat
+    assert "Reporting:" in flat and "`reporting`" in flat
+    low = getattr(mcp_server.server, "_mcp_server", mcp_server.server)
+    assert getattr(low, "version", None) == __version__
+
+
+def test_mcp_stdio_initialize_reports_ls6t_version():
+    """MCP serverInfo.version reports ls6t's own __version__ (not empty / mcp's own)."""
+    pytest.importorskip("mcp")
+    import subprocess
+    import threading
+    from labspec_translator import __version__
+    root = str(Path(__file__).resolve().parents[1])
+    py_path = os.pathsep.join(p for p in (root, os.environ.get("PYTHONPATH")) if p)
+    p = subprocess.Popen(
+        [sys.executable, "-X", "utf8", "-c", "from labspec_translator.mcp_server import server; server.run()"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, encoding="utf-8", env={**os.environ, "PYTHONPATH": py_path}, cwd=root)
+    timer = threading.Timer(60, p.kill)        # a hung server ends; daemon + cancelled so pytest exits at once
+    timer.daemon = True
+    timer.start()
+    try:
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}})
+            + "\n")
+        p.stdin.flush()
+        info = json.loads(p.stdout.readline())["result"]["serverInfo"]
+    finally:
+        timer.cancel()
+        p.kill()
+        p.wait()
+        p.stdin.close()
+        p.stdout.close()
+    assert info["name"] == "labspec-translator" and info["version"] == __version__
+
+
+def test_reporting_note_on_instrument_status_and_flat_tools(monkeypatch):
+    """labt 2026.12.16.1: every instrument, study_status, and flat-tool answer carries reporting.note(api.REPORTING)."""
+    from lab_translator import reporting
+    expected = reporting.note(api.REPORTING)
+    assert expected.startswith(reporting.NOTE) and api.REPORTING in expected
+
+    st_inst = api.instrument("status")
+    assert st_inst["reporting"] == expected
+    cal_inst = api.instrument("calibration")
+    assert cal_inst["ok"] and cal_inst["reporting"] == expected
+    refused = api.instrument("set", setup={"filter": "999%"})
+    assert refused["ok"] is False and "reporting" not in refused
+
+    run = run_inline({"s": {"kind": "spectrum", "sample": {"name": "Si"}, "setup": SETUP,
+                            "acquire": {"center_cm1": 520.7, "exposure_s": 0.2, "accumulations": 1}}})
+    assert run["done"] and run["reporting"] == expected
+    assert api._summary(run)["reporting"] == expected
+    try:
+        import importlib
+        from labspec_translator import mcp_server
+        assert mcp_server._compact(run)["reporting"] == expected
+        monkeypatch.setenv("LS6T_TOOLS", "measure")
+        m = importlib.reload(mcp_server)
+        try:
+            assert "Reporting:" in m.INSTRUCTIONS and "`reporting`" in m.INSTRUCTIONS
+        finally:
+            monkeypatch.delenv("LS6T_TOOLS", raising=False)
+            importlib.reload(mcp_server)
+    except ImportError:
+        pass
 
 
 def test_long_lists_compacted_for_the_chat_not_the_cli(monkeypatch):

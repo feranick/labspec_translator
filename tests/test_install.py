@@ -282,3 +282,32 @@ def test_doc_links_to_repo():
     assert 'href="TESTING.html"' in out
     assert f'href="{b.REPO}/blob/2026.12.10.19/CHANGELOG.md#x"' in out
     assert 'href="https://example.com/a.md"' in out
+
+
+def test_build_wheel_clears_stale_build_lib(tmp_path, monkeypatch):
+    """Stale modules in build/lib from earlier builds are deleted before pip wheel runs."""
+    import importlib.util
+    from labspec_translator import __version__
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("ls6t_build_installer_whl", root / "installer" / "build_installer.py")
+    b = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(b)
+
+    stale = tmp_path / "build" / "lib" / "labspec_translator" / "deleted_old.py"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("# stale\n", encoding="utf-8")
+
+    monkeypatch.setattr(b, "ROOT", tmp_path)
+    monkeypatch.setattr(b, "BUILD", tmp_path / "build" / "installer")
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        seen["lib_exists_at_wheel_time"] = (tmp_path / "build" / "lib").exists()
+        out = Path(cmd[cmd.index("-w") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / f"labspec_translator-{__version__}-py3-none-any.whl").write_bytes(b"whl")
+
+    monkeypatch.setattr(b, "run", fake_run)
+    whl = b.build_wheel()
+    assert seen["lib_exists_at_wheel_time"] is False
+    assert whl.name == f"labspec_translator-{__version__}-py3-none-any.whl"
