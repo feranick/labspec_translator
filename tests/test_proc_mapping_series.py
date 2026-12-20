@@ -298,7 +298,7 @@ def test_eta_counts_the_spectra_not_the_setup():
     prof = P.load()
     study = {"kind": "series", "sample": {"name": "Si"}, "setup": dict(SETUP),
              "acquire": {"center_cm1": 520.7, "exposure_s": 1}, "series": {"count": 10, "interval_s": 15}}
-    now = time.time()
+    now = time.monotonic()
     # 5 min of set-up and the operator, then 2 spectra 15 s apart (point 2 starts now)
     eta = RC._eta(now - 300, 2, 10, study, prof, first_start=now - 30)
     assert eta == pytest.approx(30 / 2 * 8 / 60, abs=0.02), eta          # 2 min, not 20

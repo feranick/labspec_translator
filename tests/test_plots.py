@@ -103,3 +103,136 @@ def test_the_view_window_knows_ls6t_s_version():
     assert r["ls6t"] == __version__ and viewer.versions_installed("ls6t", plots.collect) == r
     assert viewer.stale_note(r, r) == ""
     assert "close and reopen" in viewer.stale_note(r, dict(r, ls6t="2099.1.1.1"))
+
+
+def test_write_page_loads_only_selected_shift_files(tmp_path, monkeypatch):
+    """A 30-point series only reads the <= MAX_SERIES selected .shift.txt files, not all 30."""
+    f = tmp_path / "run_ser"
+    sp_dir = f / "ser" / "spectra"
+    sp_dir.mkdir(parents=True)
+    x = np.linspace(100, 1000, 80)
+    recs = []
+    for i in range(30):
+        raw = sp_dir / f"p{i:04d}.txt"
+        sh = raw.with_suffix(".shift.txt")
+        lines = ["#XUnit=1/cm\n#YUnit=cnt\n"] + [f"{xv:.2f}\t{100.0 + i + j * 0.1:.2f}\n" for j, xv in enumerate(x)]
+        sh.write_text("".join(lines), encoding="utf-8")
+        recs.append({"point": i, "t": float(i), "file": str(raw)})
+
+    reads = []
+    orig_read = spectra.read
+
+    def counting_read(p):
+        reads.append(Path(p).name)
+        return orig_read(p)
+
+    monkeypatch.setattr(spectra, "read", counting_read)
+    pf = plots.write_page(f, "ser", {"kind": "series", "sample": {"name": "Si"}, "reliable": True, "spectra": recs})
+    page = f / pf
+    assert plotpage.problems(page) == []
+    assert len(reads) == plots.MAX_SERIES
+    data = plotpage.data_of(page.read_text(encoding="utf-8"))
+    assert len(data["series"]) == plots.MAX_SERIES
+    assert data["series"][0]["name"] == "t 0 s (point 0)" and data["series"][-1]["name"] == "t 29 s (point 29)"
+    assert data["meta"]["spectra"].startswith(f"{plots.MAX_SERIES} of 30, evenly spaced")
+
+
+def test_write_page_map_converts_only_selected_rows_and_handles_nan(tmp_path, monkeypatch):
+    """A 21x21 (441-point) map only converts the selected rows (1 axis + <= MAX_SERIES rows) and maps NaN to None."""
+    f = tmp_path / "run_bigmap"
+    (f / "m").mkdir(parents=True)
+    x = np.linspace(100, 3000, 120)
+    spec = np.random.default_rng(7).normal(500, 15, (441, 120))
+    spec[0, 5] = np.nan
+    idx = np.array([[i % 21, i // 21, 0] for i in range(441)])
+    np.savez_compressed(f / "m" / "m_map.npz", shift_cm1=x, spectra=spec, index_xyz=idx,
+                        x_um=np.arange(21.0), y_um=np.arange(21.0), z_um=np.array([0.0]))
+
+    calls = 0
+    orig_floats = plots._floats
+
+    def counting_floats(arr):
+        nonlocal calls
+        calls += 1
+        return orig_floats(arr)
+
+    monkeypatch.setattr(plots, "_floats", counting_floats)
+    pf = plots.write_page(f, "m", {"kind": "map", "sample": {"name": "flake"}, "reliable": True})
+    page = f / pf
+    assert plotpage.problems(page) == []
+    assert calls == 1 + plots.MAX_SERIES
+    data = plotpage.data_of(page.read_text(encoding="utf-8"))
+    assert len(data["series"]) == plots.MAX_SERIES
+    assert data["series"][0]["y"][5] is None
+    assert data["meta"]["spectra"].startswith(f"{plots.MAX_SERIES} of 441, evenly spaced")
+
+
+def test_view_collect_caches_idle_runs_and_invalidates_on_change(monkeypatch):
+    """Idle plots.collect() returns the exact cached dict (for labt's redraw skip) with zero JSON/spectra re-reads,
+    and invalidates immediately when a new spectrum lands or a request changes."""
+    import os
+    from labspec_translator import runner, status_ui
+    st = _three_points()
+    c1 = plots.collect()
+    assert viewer.problems(c1) == [] and c1["series"]
+
+    json_reads, sp_scans, sp_reads = [], [], []
+    orig_rj = runner.read_json
+    orig_scandir = os.scandir
+    orig_read = spectra.read
+
+    def count_rj(p, default=None):
+        json_reads.append(str(p))
+        return orig_rj(p, default)
+
+    def count_scandir(p="."):
+        if Path(p).name == "spectra":
+            sp_scans.append(str(p))
+        return orig_scandir(p)
+
+    def count_read(p):
+        sp_reads.append(str(p))
+        return orig_read(p)
+
+    monkeypatch.setattr(runner, "read_json", count_rj)
+    monkeypatch.setattr(status_ui.os, "scandir", count_scandir)
+    monkeypatch.setattr(spectra, "read", count_read)
+
+    c2 = plots.collect()
+    assert c2 is c1                                         # same object -> labt viewer skips redraw
+    assert json_reads == [] and sp_scans == [] and sp_reads == []
+
+    # Writing a new spectrum into the study's spectra/ dir invalidates the cache immediately
+    src = Path(c1["file"])
+    newer = src.parent / "p0099.txt"
+    newer.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    ns = src.stat().st_mtime_ns + 5_000_000_000
+    os.utime(newer, ns=(ns, ns))
+    os.utime(src.parent, ns=(ns, ns))
+    c3 = plots.collect()
+    assert c3 is not c1 and Path(c3["file"]).name == "p0099.txt"
+    assert viewer.problems(c3) == []
+
+    # While a request is live, repeated idle ticks before the next spectrum also return the same dict
+    req = Path(st["request"])
+    (req / "state.json").write_text(json.dumps({"state": "running"}), encoding="utf-8")
+    live1 = plots.collect()
+    assert live1["live"] is True and live1 is not c3
+    live2 = plots.collect()
+    assert live2 is live1
+
+
+def test_monotonic_eta_and_study_envelope_survive_wall_clock_step(monkeypatch):
+    """In-process ETA and study duration calculations use time.monotonic(), unaffected by wall-clock steps."""
+    import time
+    from labspec_translator import profile as P, runner_core as RC
+    prof = P.load()
+    study = {"kind": "series", "sample": {"name": "Si"}, "setup": dict(SETUP),
+             "acquire": {"center_cm1": 520.7, "exposure_s": 1}, "series": {"count": 10, "interval_s": 15}}
+    mono = time.monotonic()
+    ctx = type("C", (), {"bridge_version": "sim"})()
+    monkeypatch.setattr(time, "time", lambda: 0.0)          # wall clock jumped back to epoch 0
+    eta = RC._eta(mono - 300, 2, 10, study, prof, first_start=mono - 30)
+    assert eta == pytest.approx(30 / 2 * 8 / 60, abs=0.05)
+    env = RC.study_envelope("move", study, ctx, mono - 2.5)
+    assert env["seconds"]["total"] >= 2.4

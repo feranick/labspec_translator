@@ -1091,14 +1091,14 @@ def instrument(action: str = "status", camera=None, setup: dict | None = None, s
         log_rejected("instrument", {"action": action}, "a facility user or session: status only")
         return {"ok": False, "error": f"instrument {action!r} is not available to a facility user or in a facility "
                                       "session (status only): measure and move with studies"}
-    t0 = time.time()
+    t_wall, t0 = time.time(), time.monotonic()
     r = _instrument(action, camera, setup, seconds, um)
     if isinstance(r, dict) and r.get("ok") is not False:
         r["reporting"] = _reporting_note()                       # each value by itself (labt 2026.12.16.1)
     if action not in QUIET_ACTIONS:
-        row = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0)), "action": action,
+        row = {"time": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t_wall)), "action": action,
                "ok": bool(r.get("ok", True)) if isinstance(r, dict) else None,
-               "seconds": round(time.time() - t0, 1)}
+               "seconds": round(time.monotonic() - t0, 1)}
         if isinstance(r, dict) and r.get("error"):
             row["error"] = str(r["error"])[:300]
         if action == "discover" and isinstance(r, dict):
@@ -1415,12 +1415,12 @@ def autocal_run() -> dict:
                                                    "grating in use only). " + autocal_question(ac))
         if r.get("answer") != "yes":
             return {"ok": False, "error": "the operator declined in LabSpec"}
-        t0 = time.time()
+        t0 = time.monotonic()
         r = autocal_call(b.call, ac)
         after = labspec_calibration(b)
     except BridgeError as exc:
         return {"ok": False, "error": str(exc)}
-    out = {"ok": bool(r.get("ok")), "error": r.get("error") or None, "seconds": round(time.time() - t0, 1),
+    out = {"ok": bool(r.get("ok")), "error": r.get("error") or None, "seconds": round(time.monotonic() - t0, 1),
            "applies_to": pair}
     if before.get("ok") and after.get("ok"):
         out["changed"] = {g: {k: [v, after["gratings"].get(g, {}).get(k)] for k, v in vals.items()
@@ -1534,9 +1534,9 @@ HUMAN_ANSWER_S = 0.4        # an operator's Yes faster than this was not a perso
 def _operator_yes(b: Bridge, text: str) -> tuple[bool, float, str | None]:
     """The operator's Yes in LabSpec, timed. 2026-11-23: a repeated laser_on took 0.2 s in all: was the question
     shown? On the instrument an answer faster than a person can read is not taken as a Yes."""
-    t0 = time.time()
+    t0 = time.monotonic()
     r = b.call("confirm", timeout_s=3600, text=text)
-    dt = round(time.time() - t0, 2)
+    dt = round(time.monotonic() - t0, 2)
     if r.get("answer") != "yes":
         return False, dt, "the operator declined in LabSpec"
     if config.mode() == "labspec" and dt < HUMAN_ANSWER_S:
@@ -2205,11 +2205,11 @@ def set_instrument(setup: dict) -> dict:
     moves, out = [], {"ok": False}
     already: list = []                  # settings found in place before any move (the objective)
     obj_asked = False                   # ls6t asked the operator about the objective: LabSpec need not ask again
-    t_all = time.time()
+    t_all = time.monotonic()
     hb0 = b.heartbeat() or {}
     try:
         before = b.call("status", timeout_s=120, **runner.motor_args(prof))
-        t_before = time.time() - t_all
+        t_before = time.monotonic() - t_all
         if not before.get("ok"):
             return {"ok": False, "error": f"status: {before.get('error')}"}
         # the target laser (for the filter caps)
@@ -2273,7 +2273,7 @@ def set_instrument(setup: dict) -> dict:
         reach = plan.grating_reach(prof, s.get("grating", before.get("grating")), las_t)
         # LabSpec accepts any grating with any laser (785 nm with 2400 gr/mm, 2026-11-20): the limit applies to
         # what a study acquires (format refuses it there); set only says so
-        t_checks = time.time() - t_all - t_before
+        t_checks = time.monotonic() - t_all - t_before
         done = list(already)
         for what, motor, mode, value in moves:
             cur = before.get({"laser": "laser_nm"}.get(what, what))
@@ -2320,7 +2320,7 @@ def set_instrument(setup: dict) -> dict:
         elif obj_changed and mot.get("illumination") and before.get("illumination"):
             illum = illumination_set(b, prof, before["illumination"], before.get("illumination"))
             illum["why"] = "set again after the objective change"
-        t_after0 = time.time()
+        t_after0 = time.monotonic()
         after = b.call("status", timeout_s=15, **runner.motor_args(prof))
         if prof.get("manual_objective", True) and after.get("objective"):
             # changed by hand only when a change was asked and made (an objective already in place was not)
@@ -2353,10 +2353,10 @@ def set_instrument(setup: dict) -> dict:
                          "(TESTING T3.16)")
         if notes:
             out["note"] = "; ".join(notes)
-        out["timing"] = {"total_s": round(time.time() - t_all, 2), "status_before_s": round(t_before, 2),
+        out["timing"] = {"total_s": round(time.monotonic() - t_all, 2), "status_before_s": round(t_before, 2),
                          "checks_s": round(t_checks, 2), "moves_s": round(sum(float(d.get("seconds") or 0)
                                                                               for d in done), 2),
-                         "status_after_s": round(time.time() - t_after0, 2)}
+                         "status_after_s": round(time.monotonic() - t_after0, 2)}
         if hb0.get("state") == "busy" and hb0.get("verb") == "inventory":
             out["timing"]["note"] = ("the bridge was still taking its start-up inventory: the set waited for it "
                                      "(status_before_s)")

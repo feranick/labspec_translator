@@ -261,11 +261,11 @@ def _warmup(ctx: Ctx, acq: dict, sd: Path, seconds: float) -> dict:
                   sample="ls6t laser warm-up (discarded)")
     params.pop("verb", None)
     params.pop("native", None)
-    t0 = time.time()
+    t0 = time.monotonic()
     r = ctx.call("acquire", timeout_s=120 + 3 * seconds, **params)
     if ctx.calls and ctx.calls[-1].get("verb") == "acquire":
         ctx.calls[-1]["settle_acq"] = True
-    out = {"seconds": seconds, "ok": bool(r.get("ok")), "took_s": round(time.time() - t0, 2),
+    out = {"seconds": seconds, "ok": bool(r.get("ok")), "took_s": round(time.monotonic() - t0, 2),
            "file": params["out"]}
     try:
         sp = spectra.read(params["out"])
@@ -361,6 +361,7 @@ class Ctx:
         self.z_purpose = None               # 'depth' while a depth profile runs (its own Z limit, confirmed)
         self.focus_stale = False            # after a retract for an objective change: a fresh focus is needed
         self.last_beat = 0.0
+        self._last_beat_mono = 0.0
         self._beat_lock = threading.Lock()
         self.bridge_version = None
         self.optics = (None, None)          # (laser nm, grating) after the last setup: for ics.off_for
@@ -426,13 +427,14 @@ class Ctx:
         threading.Thread(target=loop, name="ls6t-runner-beat", daemon=True).start()
 
     def beat(self, force: bool = False):
-        now = time.time()
-        if not (force or now - self.last_beat > 3):
+        mono = time.monotonic()
+        if not (force or mono - self._last_beat_mono > 3):
             return
         if not self._beat_lock.acquire(blocking=False):
             return                                       # the other thread is writing it now
         try:
-            self._beat(now)
+            self._last_beat_mono = mono
+            self._beat(time.time())
         finally:
             self._beat_lock.release()
 
@@ -449,7 +451,7 @@ class Ctx:
 
     @holding.setter
     def holding(self, v) -> None:
-        v, now = bool(v), time.time()
+        v, now = bool(v), time.monotonic()
         if v and not self._holding:
             self._held_since = self._hold_open_t or now
             self._hold_open_t = None
@@ -460,7 +462,7 @@ class Ctx:
 
     def laser_on_now(self) -> float:
         """This study's laser-on time so far (a hold still open counted to now)."""
-        return self.laser_on_s + (max(0.0, time.time() - self._held_since)
+        return self.laser_on_s + (max(0.0, time.monotonic() - self._held_since)
                                   if self._holding and self._held_since is not None else 0.0)
 
     def call(self, verb: str, timeout_s: float = 60.0, **params) -> dict:
@@ -680,7 +682,7 @@ class Ctx:
             st_ = getattr(self, "eta_study", None)
             _progress(self.study_dir, stage="settling", settle_s=round(w, 1),
                       **({"eta_min": eta_stage("settling", st_, self.prof, w)} if st_ else {}))
-        self._hold_open_t = time.time()           # the shutter opens at the start of the wait
+        self._hold_open_t = time.monotonic()      # the shutter opens at the start of the wait
         try:
             r = self.call("shutter_hold", timeout_s=30 + w, state="on", max_s=getattr(self, "hold_max_s", 3600),
                           idle_s=getattr(self, "hold_idle_s", 60), open_wait_s=w, **motor_args(self.prof))
@@ -710,7 +712,7 @@ class Ctx:
         settle_waited_s 40 after 6.5 s, and no shutter_hold record)."""
         if self._hold_open_t is None:
             return
-        ran = max(0.0, time.time() - self._hold_open_t)
+        ran = max(0.0, time.monotonic() - self._hold_open_t)
         if self.cancelled() and getattr(self, "_stop_acted_t", None) is None:
             self._stop_acted_t = time.time()
         self.laser_on_s += ran
@@ -1024,6 +1026,7 @@ def run_request(folder: Path | str) -> dict:
         from . import facility
         prof = facility.apply_limits(prof, req["policy"]["limits"])
     started = time.time()
+    started_mono = time.monotonic()
     state = {"state": "running", "started": started, "pid": os.getpid()}
     bridge_dir = Path(req.get("bridge_dir") or config.active_bridge_dir())
     sim = None
@@ -1182,14 +1185,15 @@ def run_request(folder: Path | str) -> dict:
         if ctx is not None:
             ctx.finished = True
         _release_lock(folder)
-        state["seconds"] = round(time.time() - started, 1)
+        elapsed_s = max(0.0, time.monotonic() - started_mono)
+        state["seconds"] = round(elapsed_s, 1)
         write_json(folder / "state.json", state)
         if config.facility_active():
             from . import facility
             facility.record_usage({
                 "type": "request", "user": req.get("user"), "access": req.get("access"), "request": folder.name, "folder": str(folder),
                 "start": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(started)),
-                "end": time.strftime("%Y-%m-%dT%H:%M:%S"), "minutes": round((time.time() - started) / 60, 2),
+                "end": time.strftime("%Y-%m-%dT%H:%M:%S"), "minutes": round(elapsed_s / 60, 2),
                 "acquisition_s": round(getattr(ctx, "acq_s", 0.0) or 0.0, 1) if ctx is not None else 0.0,
                 "kinds": sorted({str((s or {}).get("kind", "spectrum")) for s in studies.values()
                                  if isinstance(s, dict)}),
@@ -1356,7 +1360,7 @@ def _setup(name: str, study: dict, ctx: Ctx, warnings: list, unreliable: list, c
                  if prof.get("manual_objective", True) else f" Objective {after.get('objective')}.")
         what = (f"ls6t is about to expose '{study.get('sample', {}).get('name', name)}' ({kind}, {n_points} "
                 f"point(s)) with laser {laser:g} nm, filter {after.get('filter')}.{obj_q} Continue?")
-        t_q = time.time()
+        t_q = time.monotonic()
         if getattr(ctx, "study_dir", None) is not None:
             # while the go-ahead waits: the settle and the spectra still to come (not the wait itself)
             _progress(ctx.study_dir, eta_min=eta_stage("go-ahead", study, prof))
@@ -1375,7 +1379,7 @@ def _setup(name: str, study: dict, ctx: Ctx, warnings: list, unreliable: list, c
         ctx.objective_by_operator = after.get("objective")
         # where the go-ahead came from, in the result (T9.46, 2 Dec: only runner.log said)
         ctx.go_ahead = {"answer": "yes", "answered_in": r.get("answered_in") or "LabSpec",
-                        "waited_s": round(time.time() - t_q, 1), "study": name}
+                        "waited_s": round(time.monotonic() - t_q, 1), "study": name}
         checks["go_ahead"] = dict(ctx.go_ahead)
     elif confirm and not skip_go and getattr(ctx, "go_ahead", None):
         checks["go_ahead"] = dict(ctx.go_ahead, note="given once for this request")
@@ -1436,7 +1440,7 @@ def run_any(name: str, study: dict, ctx: Ctx) -> dict:
     ctx.hold_log = []
     ctx.laser_on_s = 0.0                     # per study; a hold kept from the previous study counts from here
     if ctx.holding:
-        ctx._held_since = time.time()
+        ctx._held_since = time.monotonic()
     if ctx.hold_wanted:
         try:
             ctx.hold_max_s = round(plan.estimate(study, ctx.prof)["seconds"]["total"] * 1.5 + 300)
@@ -2217,7 +2221,7 @@ def study_envelope(kind: str, study: dict, ctx: Ctx, t_start: float, *, ok: bool
         "warnings": warnings if warnings is not None else [],
         "kind": kind,
         "sample": study.get("sample", {}),
-        "seconds": {"total": round(time.time() - t_start, 2)},
+        "seconds": {"total": round(time.monotonic() - t_start, 2)},
         "execution": {"mode": config.mode(), "bridge": ctx.bridge_version, "translator": __version__,
                       "protocol": BRIDGE_PROTOCOL},
     }
@@ -2468,8 +2472,9 @@ def _eta(t0: float, done: int, total: int, study: dict, prof: dict, first_start:
     if left == 0:
         return 0.0
     parts = eta_parts(study, prof)
-    if done > 0 and first_start is not None and time.time() > first_start:
-        pace = (time.time() - first_start) / done
+    now = time.monotonic()
+    if done > 0 and first_start is not None and now > first_start:
+        pace = (now - first_start) / done
         if done == 1 and parts.get("per_spectrum_s"):
             pace = max(pace, float(parts["per_spectrum_s"]))
         return round(pace * left / 60.0, 2)
@@ -2479,7 +2484,7 @@ def _eta(t0: float, done: int, total: int, study: dict, prof: dict, first_start:
         return parts.get("minutes")
     if parts.get("per_spectrum_s"):
         return round(float(parts["per_spectrum_s"]) * left / 60.0, 2)
-    el = time.time() - t0
+    el = now - t0
     return round(el / done * left / 60.0, 2)
 
 

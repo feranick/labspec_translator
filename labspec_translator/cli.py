@@ -497,8 +497,8 @@ def main(argv=None) -> int:
         sim = S.ensure(bdir)
         sys.stderr.write(f"ls6t simulator on {bdir} (Ctrl-C to stop)\n")
         try:
-            t0 = time.time()
-            while not a.seconds or time.time() - t0 < a.seconds:
+            t0 = time.monotonic()
+            while not a.seconds or time.monotonic() - t0 < a.seconds:
                 time.sleep(0.5)
         except KeyboardInterrupt:
             pass

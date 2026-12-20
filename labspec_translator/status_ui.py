@@ -31,22 +31,110 @@ from .io_util import tail_jsonl
 
 FINAL = ("done", "failed", "cancelled", "stopped")
 
+_CACHE_LIMIT = 256
+_JSON_CACHE: dict[str, tuple[tuple[int, int], dict]] = {}
+_SP_DIR_CACHE: dict[str, tuple[int, str | None, float]] = {}
+
+
+def _stat_sig(p: Path) -> tuple[int, int] | None:
+    try:
+        st = p.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _dir_mtime_ns(p: Path) -> int | None:
+    try:
+        return p.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _read_json_cached(p: Path, default=None):
+    """Read a JSON dict cached by (mtime_ns, size); never caches missing or failed reads. Callers must not mutate."""
+    sig = _stat_sig(p)
+    key = str(p)
+    if sig is None:
+        _JSON_CACHE.pop(key, None)
+        return default
+    hit = _JSON_CACHE.get(key)
+    if hit is not None and hit[0] == sig:
+        return hit[1]
+    val = runner.read_json(p, None)
+    if isinstance(val, dict):
+        if len(_JSON_CACHE) >= _CACHE_LIMIT:
+            _JSON_CACHE.clear()
+        _JSON_CACHE[key] = (sig, val)
+        return val
+    return default
+
+
+def _recent_runs(base: Path) -> list[Path]:
+    """Request folders (run_*) under base, newest first, via os.scandir."""
+    try:
+        with os.scandir(base) as it:
+            names = sorted((e.name for e in it if e.name.startswith("run_")), reverse=True)
+        return [base / n for n in names]
+    except OSError:
+        return []
+
+
+def _latest_spectrum(folder: Path, names: list[str], final: bool) -> str | None:
+    """Newest p*.txt across a request's studies using os.scandir; finished studies cache by spectra/ dir mtime."""
+    newest, newest_mt = None, -1.0
+    for n in names:
+        sp_dir = folder / n / "spectra"
+        dir_mt = _dir_mtime_ns(sp_dir)
+        if dir_mt is None:
+            continue
+        key = str(sp_dir)
+        done_study = final or (folder / n / f"{n}.json").exists()
+        if done_study:
+            hit = _SP_DIR_CACHE.get(key)
+            if hit is not None and hit[0] == dir_mt:
+                if hit[1] is not None and hit[2] > newest_mt:
+                    newest, newest_mt = hit[1], hit[2]
+                continue
+        best_p, best_mt = None, -1.0
+        try:
+            with os.scandir(sp_dir) as it:
+                for e in it:
+                    if e.name.startswith("p") and e.name.endswith(".txt"):
+                        try:
+                            mt = e.stat().st_mtime
+                        except OSError:
+                            continue
+                        if mt > best_mt:
+                            best_p, best_mt = e.path, mt
+        except OSError:
+            continue
+        if done_study:
+            if len(_SP_DIR_CACHE) >= _CACHE_LIMIT:
+                _SP_DIR_CACHE.clear()
+            _SP_DIR_CACHE[key] = (dir_mt, best_p, best_mt)
+        if best_p is not None and best_mt > newest_mt:
+            newest, newest_mt = best_p, best_mt
+    return newest
+
 
 def _tail_jsonl(p: Path, n: int = 1) -> list:
     return tail_jsonl(p, n)
 
 
-def _request_view(folder: Path, include_spectrum: bool = True) -> dict:
+def _request_view(folder: Path, include_spectrum: bool = True, *,
+                  _state: dict | None = None, _studies: dict | None = None) -> dict:
     """A request's state, its studies, the one running (stage, point / points, estimate) and its newest spectrum."""
-    st = runner.read_json(folder / "state.json", {}) or {}
-    names = list(runner.read_json(folder / "studies.json", {}) or {})
+    st = _state if _state is not None else (_read_json_cached(folder / "state.json", {}) or {})
+    studies_map = _studies if _studies is not None else (_read_json_cached(folder / "studies.json", {}) or {})
+    names = list(studies_map)
     cur, prog = None, {}
     done_n = 0
     for n in names:
         if (folder / n / f"{n}.json").exists():
             done_n += 1
             continue
-        cur, prog = n, runner.read_json(folder / n / "progress.json", {}) or {}
+        cur, prog = n, _read_json_cached(folder / n / "progress.json", {}) or {}
         break
     out = {"request": folder.name, "path": str(folder), "state": st.get("state"), "reason": st.get("reason"),
            "studies": names, "studies_done": done_n, "study": cur}
@@ -57,19 +145,9 @@ def _request_view(folder: Path, include_spectrum: bool = True) -> dict:
             out["running_min"] = round((time.time() - float(prog["started"])) / 60, 1)
     # the newest spectrum written by any study of the request
     if include_spectrum:
-        newest, newest_mt = None, -1.0
-        for n in names:
-            sp_dir = folder / n / "spectra"
-            if sp_dir.exists():
-                for f in sp_dir.glob("p*.txt"):
-                    try:
-                        mt = f.stat().st_mtime
-                    except OSError:
-                        continue
-                    if mt > newest_mt:
-                        newest, newest_mt = f, mt
+        newest = _latest_spectrum(folder, names, st.get("state") in FINAL)
         if newest is not None:
-            out["latest_spectrum"] = str(newest)
+            out["latest_spectrum"] = newest
     return out
 
 
@@ -129,19 +207,21 @@ def collect(read_status: bool = True, last_status: dict | None = None, include_s
                   "host": lock.get("host"), "alive": alive}
     out["holder"] = holder
     # the request: the lock's, else the newest one not finished, else the newest
-    req_dir = None
+    req_dir, req_st = None, None
     if holder and holder.get("request") and Path(str(holder["request"])).exists():
         req_dir = Path(str(holder["request"]))
     else:
-        base = config.out_dir()
-        runs = sorted(base.glob("run_*"), reverse=True) if base.exists() else []
+        runs = _recent_runs(config.out_dir())
         for f in runs[:20]:
-            if (runner.read_json(f / "state.json", {}) or {}).get("state") not in FINAL:
-                req_dir = f
+            st_ = _read_json_cached(f / "state.json", {}) or {}
+            if st_.get("state") not in FINAL:
+                req_dir, req_st = f, st_
                 break
         if req_dir is None and runs:
             req_dir = runs[0]
-    out["request"] = _request_view(req_dir, include_spectrum=include_spectrum) if req_dir is not None else None
+            req_st = _read_json_cached(req_dir / "state.json", {}) or {}
+    out["request"] = (_request_view(req_dir, include_spectrum=include_spectrum, _state=req_st)
+                      if req_dir is not None else None)
     # the set-up
     status, status_from = last_status, "the last read"
     # only with the bridge idle: a status read queued behind a command (an operator question, a long move) would

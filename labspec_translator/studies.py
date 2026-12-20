@@ -40,11 +40,11 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
     ctx.study_dir = sd
     ctx.eta_study = study                     # the settle's ETA (Ctx._hold_on)
     (sd / "spectra").mkdir(parents=True, exist_ok=True)
-    t_start = time.time()
+    t_start = time.monotonic()
     n_calls = len(ctx.calls)
     kind = study.get("kind", "spectrum")
     pts = plan.positions(study)
-    _progress(sd, state="running", stage="setup", point=0, points=len(pts), started=t_start,
+    _progress(sd, state="running", stage="setup", point=0, points=len(pts), started=time.time(),
               estimate_min=plan.estimate(study, prof)["minutes"], eta_min=eta_stage("setup", study, prof))
     warnings: list[str] = []
     unreliable: list[str] = []
@@ -121,15 +121,15 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                 # was taken before the beam was really on)
                 _progress(sd, stage="settling", point=0, points=len(pts))
                 native_warmup = _warmup(ctx, acq, sd, warmup_s(study, prof, laser))
-            t_a = time.time()
+            t_a = time.monotonic()
             per_point = _native_map(ctx, name, study, sd, rng, laser, acq, x0, y0, zref, warnings)
-            t_acq += time.time() - t_a
+            t_acq += time.monotonic() - t_a
         except Stop as exc:
             stop_exc = exc
     warmup_info = native_warmup
     cal_refocus_result = None
     refocused_cal = False
-    t_last_start = time.time()
+    t_last_start = time.monotonic()
     live_on = bool((prof.get("display") or {}).get("live_view"))
     pending_views: list = []
     for k, p in enumerate(pts if not native_map else []):
@@ -141,11 +141,11 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                 # start to start from the previous spectrum's start: a late spectrum does not make the next one
                 # start early to catch up (a fixed grid from the first start did: 0.4 s after a slow one)
                 wait_until = t_last_start + float(study["series"].get("interval_s", 0))
-                while time.time() < wait_until:
+                while time.monotonic() < wait_until:
                     if ctx.cancelled():
                         raise ctx.cancel_stop()
                     ctx.beat()
-                    time.sleep(min(0.5, max(0.0, wait_until - time.time())))
+                    time.sleep(min(0.5, max(0.0, wait_until - time.monotonic())))
             ax, ay = cur_xy
             if x0 is None or y0 is None:
                 if p["x_um"] or p["y_um"]:
@@ -296,7 +296,7 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                       eta_min=_eta(t_start, k, len(pts), study, prof,
                                    first_start=(t_start + float(per_point[0]["t_start"]))
                                    if per_point and per_point[0].get("t_start") is not None else None))
-            t_a = time.time()
+            t_a = time.monotonic()
             t_last_start = t_a
             r = ctx.call("acquire", timeout_s=_acq_timeout(study, prof, rng), **params)
             # when LabSpec's Acq began: the command's time plus the bridge's time before Acq (the spectrometer move
@@ -304,14 +304,14 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
             pre = _f(r.get("t_to_acq_s")) or 0.0
             t_last_start = t_a + pre
             t_sent = round(t_a + pre - t_start, 3)
-            t_acq += time.time() - t_a
+            t_acq += time.monotonic() - t_a
             if not r["ok"]:
                 raise Stop(f"point {k}: acquisition failed: {r.get('error')}", "study")
             if k == 0:
                 grating_guard(prof, study, after, laser, rng, out, checks, warnings, r)
             rec = {"point": k, "offset": {"x_um": p["x_um"], "y_um": p["y_um"], "dz_um": p["dz_um"]},
                    "stage": {"x_um": ax, "y_um": ay, "z_um": zcur, **abs_xy(ctx, ax, ay)}, "file": str(out),
-                   "native": params.get("native"), "id": r.get("id"), "t": round(time.time() - t_start, 3),
+                   "native": params.get("native"), "id": r.get("id"), "t": round(time.monotonic() - t_start, 3),
                    "exposure_s": _f(r.get("exposure_s")), "accumulations": _f(r.get("accumulations")),
                    "detector_temp_c": _f(r.get("detector_temp_c")), "ics": ctx.last_ics,
                    "auto_exposure": ae_record(r), "optics_check": optics_record(r), "t_start": t_sent,
@@ -359,13 +359,13 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                         warnings.append(f"precheck refocus found no clear best ({fs.get('why')}); kept the previous focus")
                     _progress(sd, stage="measuring", point=0, points=len(pts),
                               eta_min=_eta(t_start, 0, len(pts), study, prof))
-                    t_re = time.time()
+                    t_re = time.monotonic()
                     r_re = ctx.call("acquire", timeout_s=_acq_timeout(study, prof, rng), **params)
-                    t_acq += time.time() - t_re
+                    t_acq += time.monotonic() - t_re
                     if not r_re["ok"]:
                         raise Stop(f"point 0 (after refocus): acquisition failed: {r_re.get('error')}", "study")
                     rec.update(stage={"x_um": ax, "y_um": ay, "z_um": zcur}, id=r_re.get("id"),
-                               t=round(time.time() - t_start, 3))
+                               t=round(time.monotonic() - t_start, 3))
                     per_point[-1] = rec
                     hc_ = laser_health(prof, laser, _f(after.get("grating")), out, acq.get("exposure_s"),
                                        "labspec" if not rng.get("single", True) else "centred",
@@ -385,11 +385,11 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                             time.sleep(wait_sb)
                         _progress(sd, stage="measuring", point=0, points=len(pts),
                                   eta_min=_eta(t_start, 0, len(pts), study, prof))
-                        t_sb = time.time()
+                        t_sb = time.monotonic()
                         r_sb = ctx.call("acquire", timeout_s=_acq_timeout(study, prof, rng), **params)
-                        t_acq += time.time() - t_sb
+                        t_acq += time.monotonic() - t_sb
                         if r_sb.get("ok"):
-                            rec.update(id=r_sb.get("id"), t=round(time.time() - t_start, 3))
+                            rec.update(id=r_sb.get("id"), t=round(time.monotonic() - t_start, 3))
                             per_point[-1] = rec
                             hc_ = laser_health(prof, laser, _f(after.get("grating")), out, acq.get("exposure_s"),
                                                "labspec" if not rng.get("single", True) else "centred",
@@ -479,7 +479,7 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
     if kind == "map" and stop_exc is None:
         _paint_band(ctx, sd, warnings, per_point, study, laser)   # the live map's display with its cursors
     # ---- analysis and checks
-    t_an = time.time()
+    t_an = time.monotonic()
     _progress(sd, stage="analysing")
     if grating_changed:
         checks["grating_changed"] = True     # the first landing after it (analyse: the expected uncertainty)
@@ -496,7 +496,7 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
             unreliable.append(f"stopped after {len(per_point)} of {len(pts)} points: {stop_exc.why}")
         else:
             unreliable.append(stop_exc.why)
-    tm = timing(ctx.calls[n_calls:], per_point, time.time() - t_start)
+    tm = timing(ctx.calls[n_calls:], per_point, time.monotonic() - t_start)
     result.update(
         ok=bool(per_point), complete=len(per_point) == len(pts) and stop_exc is None,
         reliable=bool(per_point) and not unreliable, unreliable_because=unreliable, warnings=warnings,
@@ -506,8 +506,8 @@ def run_study(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
                     "filter": after.get("filter"), "objective": after.get("objective"),
                     "grating": _f(after.get("grating"))},
         range=rng, points_measured=len(per_point), points_planned=len(pts),
-        seconds={"total": round(time.time() - t_start, 2), "acquisition": round(t_acq, 2),
-                 "operator": tm["operator_s"], "analysis": round(time.time() - t_an, 2)},
+        seconds={"total": round(time.monotonic() - t_start, 2), "acquisition": round(t_acq, 2),
+                 "operator": tm["operator_s"], "analysis": round(time.monotonic() - t_an, 2)},
         timing=tm,
         **({"warmup": warmup_info} if warmup_info else {}),
         **({"native_map": ctx.native_info} if native_map and getattr(ctx, "native_info", None) else {}),
@@ -1173,11 +1173,11 @@ def run_focus(name: str, study: dict, ctx: Ctx) -> dict:
     focus (later studies' Z offsets start from it, and Z returns to it at the end)."""
     sd = ctx.folder / name
     sd.mkdir(parents=True, exist_ok=True)
-    t_start = time.time()
+    t_start = time.monotonic()
     warnings: list[str] = []
     unreliable: list[str] = []
     checks: dict = {}
-    _progress(sd, state="running", stage="setup", started=t_start,
+    _progress(sd, state="running", stage="setup", started=time.time(),
               estimate_min=plan.estimate(study, ctx.prof)["minutes"])
     su = _setup(name, study, ctx, warnings, unreliable, checks, 1)
     _progress(sd, stage="focusing")
@@ -1237,10 +1237,10 @@ def run_move(name: str, study: dict, ctx: Ctx) -> dict:
     prof = ctx.prof
     sd = ctx.folder / name
     sd.mkdir(parents=True, exist_ok=True)
-    t_start = time.time()
+    t_start = time.monotonic()
     m = study.get("move", {})
     warnings: list[str] = []
-    _progress(sd, state="running", stage="moving", started=t_start)
+    _progress(sd, state="running", stage="moving", started=time.time())
     before = ctx.call("status", timeout_s=15, **motor_args(prof))
     obj = (study.get("setup") or {}).get("objective")
     if obj is not None:
@@ -1456,11 +1456,11 @@ def run_spot(name: str, study: dict, ctx: Ctx) -> dict:
     prof = ctx.prof
     sd = ctx.folder / name
     sd.mkdir(parents=True, exist_ok=True)
-    t_start = time.time()
+    t_start = time.monotonic()
     warnings: list[str] = []
     unreliable: list[str] = []
     checks: dict = {}
-    _progress(sd, state="running", stage="setup", started=t_start,
+    _progress(sd, state="running", stage="setup", started=time.time(),
               estimate_min=plan.estimate(study, prof)["minutes"])
     su = _setup(name, study, ctx, warnings, unreliable, checks, 1)
     laser = su["laser"]
@@ -1560,9 +1560,9 @@ def run_calibration(name: str, study: dict, ctx: Ctx) -> dict:
                    + autocal_question(ac))
             ans = ctx.call("confirm", timeout_s=3600, text=txt)
             if ans.get("answer") == "yes":
-                t0 = time.time()
+                t0 = time.monotonic()
                 r = autocal_call(ctx.call, ac)
-                autocal_runs.append({"ok": bool(r["ok"]), "error": r.get("error"), "seconds": round(time.time() - t0, 1)})
+                autocal_runs.append({"ok": bool(r["ok"]), "error": r.get("error"), "seconds": round(time.monotonic() - t0, 1)})
                 if r["ok"]:
                     continue                       # measure again
             else:
@@ -1704,12 +1704,12 @@ def run_filters(name: str, study: dict, ctx: Ctx) -> dict:
     prof = ctx.prof
     sd = ctx.folder / name
     (sd / "spectra").mkdir(parents=True, exist_ok=True)
-    t_start = time.time()
+    t_start = time.monotonic()
     warnings: list[str] = []
     unreliable: list[str] = []
     checks: dict = {}
     fp = plan.filters_params(study, prof)
-    _progress(sd, state="running", stage="setup", started=t_start, estimate_min=plan.estimate(study, prof)["minutes"])
+    _progress(sd, state="running", stage="setup", started=time.time(), estimate_min=plan.estimate(study, prof)["minutes"])
     su = _setup(name, study, ctx, warnings, unreliable, checks, 1)
     laser = su["laser"]
     all_steps = plan.filters_steps(study, prof, laser)
@@ -1848,13 +1848,13 @@ def run_cutoff(name: str, study: dict, ctx: Ctx) -> dict:
     prof = ctx.prof
     sd = ctx.folder / name
     (sd / "spectra").mkdir(parents=True, exist_ok=True)
-    t_start = time.time()
+    t_start = time.monotonic()
     warnings: list[str] = []
     unreliable: list[str] = []
     checks: dict = {}
     cp = plan.cutoff_params(study, prof)
     white = cp["light"] == "white"
-    _progress(sd, state="running", stage="setup", started=t_start)
+    _progress(sd, state="running", stage="setup", started=time.time())
     su = _setup(name, study, ctx, warnings, unreliable, checks, 1, confirm=not white)
     laser, rng = su["laser"], su["rng"]
     if white:
@@ -1942,14 +1942,14 @@ def run_background(name: str, study: dict, ctx: Ctx) -> dict:
     prof = ctx.prof
     sd = ctx.folder / name
     (sd / "spectra").mkdir(parents=True, exist_ok=True)
-    t_start = time.time()
+    t_start = time.monotonic()
     warnings: list[str] = []
     unreliable: list[str] = []
     checks: dict = {}
     bgk = study.get("background") or {}
     bname = bgk["name"]
     off = bgk.get("laser_off", SH.default_laser_off(prof, (study.get("setup") or {}).get("laser_nm")))
-    _progress(sd, state="running", stage="setup", started=t_start)
+    _progress(sd, state="running", stage="setup", started=time.time())
     su = _setup(name, study, ctx, warnings, unreliable, checks, 1, confirm=False)
     laser, rng = su["laser"], su["rng"]
     txt = (f"ls6t: white-light background '{bname}'.\n\nTurn the white light on, as it will be during the "
@@ -2066,8 +2066,8 @@ def run_guide(name: str, study: dict, ctx: Ctx, sd: Path | None = None) -> dict:
     prof = ctx.prof
     sd = sd or ctx.folder / name
     sd.mkdir(parents=True, exist_ok=True)
-    t_start = time.time()
-    _progress(sd, state="running", stage="setup", point=0, points=1, started=t_start,
+    t_start = time.monotonic()
+    _progress(sd, state="running", stage="setup", point=0, points=1, started=time.time(),
               estimate_min=plan.estimate(study, prof)["minutes"])
     warnings: list[str] = []
     unreliable: list[str] = []
@@ -2243,7 +2243,7 @@ def run_alignment(name: str, study: dict, ctx: Ctx) -> dict:
     prof = ctx.prof
     sd = ctx.folder / name
     sd.mkdir(parents=True, exist_ok=True)
-    t_start = time.time()
+    t_start = time.monotonic()
     a = study.get("alignment", {})
     guided = a.get("guided", True)
     warnings: list[str] = []
@@ -2304,7 +2304,7 @@ def run_alignment(name: str, study: dict, ctx: Ctx) -> dict:
                   warnings=list((res or {}).get("warnings", [])) + warnings,
                   alignment={"passed": passed, "attempts": attempts, "recommendation": rec,
                              "guided": guided, "focus": (focus or {}).get("guide")},
-                  seconds={"total": round(time.time() - t_start, 2)})
+                  seconds={"total": round(time.monotonic() - t_start, 2)})
     if snap:
         result["video"] = {"after": snap}
         if snap.get("path"):
