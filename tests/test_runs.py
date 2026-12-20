@@ -207,10 +207,13 @@ def test_mcp_stdio_initialize_reports_ls6t_version():
 
 
 def test_reporting_note_on_instrument_status_and_flat_tools(monkeypatch):
-    """labt 2026.12.16.1: every instrument, study_status, and flat-tool answer carries reporting.note(api.REPORTING)."""
+    """labt 2026.12.16.1: every instrument, study_status, and flat-tool answer carries a reporting note: ls6t's own
+    (2026.12.20.2), not labt's reporting.NOTE, which says the answer gives no cause and forbids links between values
+    while ls6t's answers give causes and next steps and Raman users compare values."""
     from lab_translator import reporting
-    expected = reporting.note(api.REPORTING)
-    assert expected.startswith(reporting.NOTE) and api.REPORTING in expected
+    expected = api.REPORTING
+    assert reporting.NOTE not in expected and "give no cause" not in expected
+    assert "only those ls6t's answer gives" in expected and "is yours: say so" in expected
 
     st_inst = api.instrument("status")
     assert st_inst["reporting"] == expected

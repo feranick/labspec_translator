@@ -47,16 +47,20 @@ VBS_DIR = Path(__file__).parent / "vbs"
 
 _PROCESS_STARTED = time.strftime("%Y-%m-%d %H:%M:%S")
 
-# ls6t's line after labt's reporting note, in every `instrument`, `study_status` and flat-tool answer
-# (labt 2026.12.16.1: chats linked values of their own accord despite the instructions; the note travels with them).
-REPORTING = ("ls6t's own judgements (`reliable`, `unreliable_because`, `warnings`, `checks`, `verdict`) are its "
-             "text: quote them, and add none of your own about LabSpec, the spectrometer or the sample; "
-             "LabSpec's objective is a record, not a reading.")
+# ls6t's reporting note, in every `instrument`, `study_status` and flat-tool answer (labt 2026.12.16.1: chats added
+# causes of their own despite the instructions; the note travels with the values). ls6t's own, not labt's
+# reporting.NOTE: that one says an answer gives no cause and asks for no link between two values, while ls6t's answers
+# do give causes and next steps (unreliable_because, warnings, laser_check's verdict) and a Raman user asks for
+# comparisons (a 2D/G ratio, Si against 520.7). What it keeps: no cause or step of the chat's own, said as ls6t's.
+REPORTING = ("Report these values as returned, under their own names and units. Causes and next steps: only those "
+             "ls6t's answer gives (`reliable`, `unreliable_because`, `warnings`, `checks`, `verdict`, `next`): quote "
+             "them, and add none of your own about LabSpec, the spectrometer or the sample. A ratio, difference or "
+             "comparison you work out from these values is yours: say so. LabSpec's objective is a record, not a "
+             "reading.")
 
 
 def _reporting_note() -> str:
-    from lab_translator import reporting
-    return reporting.note(REPORTING)
+    return REPORTING
 
 
 def process_info() -> dict:

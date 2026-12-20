@@ -477,6 +477,12 @@ def test_the_session_window_on_a_display(fac, tmp_path):
                 break
             time.sleep(0.2)
         assert rows and rows[-1]["outcome"].startswith("ended by the admin the test"), rows
+        # labt's Session.end writes the usage line, then marks session.json ended: wait for that too (CI, 2026-12-20:
+        # checked between the two writes, the record still read as running)
+        for _ in range(50):
+            if FA.session() is None:
+                break
+            time.sleep(0.1)
         assert FA.session() is None
     finally:
         p.terminate()
