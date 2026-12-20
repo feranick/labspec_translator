@@ -38,7 +38,7 @@ jobs:
       NSIS_VERSION: "3.10"
       # SHA-256 of NSIS's own nsis-3.10.zip, from a copy checked against SourceForge's published checksum; empty: that
       # route is skipped (winget and Chocolatey check their own)
-      NSIS_ZIP_SHA256: ""
+      NSIS_ZIP_SHA256: "fcdce3229717a2a148e7cda0ab5bdb667f39d8fb33ede1da8dabc336bd5ad110"
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
