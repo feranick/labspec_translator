@@ -66,6 +66,7 @@ detectors. See `planning.md`.
 - [White-light background](#white-light-background)
 - [The laser spot: finding it and remembering it](#the-laser-spot-finding-it-and-remembering-it)
 - [Alignment and guided adjustments](#alignment-and-guided-adjustments)
+- [Offline Raman spectral libraries](#offline-raman-spectral-libraries)
 - [The checker](#the-checker)
 - [How it works](#how-it-works)
 - [For LLM tools: the MCP server](#for-llm-tools-the-mcp-server)
@@ -127,6 +128,10 @@ ls6t profile show | default | import <dump>
 ls6t profile set <key> <JSON value>          # one profile value, e.g. video.laser_offset_um "[1.4, -0.6]", lasers.637.75.power_mw 40 (a laser by key or wavelength; keys may be quoted)
 ls6t references show                         # spectral corrections, backgrounds, beam offsets, alignment
 ls6t references clear correction [LASER@GRATING] | background NAME | spot
+ls6t libraries [QUERY] [--library NAME]      # list or search local offline ScienceScripts .h5 Raman libraries
+ls6t match <request> <study> [--point N] [--library NAME ...] [--range LO HI] [--tolerance CM1]
+                                             # match a study's spectrum against local .h5 libraries (writes match.html)
+ls6t match --file <path> [--laser-nm NM] [--plot-out match.html]   # match a standalone spectrum file offline
 ls6t alignment status                        # per laser: baseline, last check, age
 ls6t alignment record <request> [--study NAME] [--attempt N]   # after AutoAlignment: the check becomes the baseline
 ls6t bench                                   # the benchmarks on the simulator
@@ -493,6 +498,35 @@ hand, a mirror or a polariser. A `guide` study turns them into a closed loop wit
 
 `alignment` with `focus_guide: true` starts with such a loop: focus on the Si until STOP.
 
+## Offline Raman spectral libraries
+
+ls6t can search and match collected Raman spectra offline against local
+[ScienceScripts](https://github.com/feranick/ScienceScripts) `.h5` libraries (such as `rruff_raman_library.h5` /
+`rruff_library.h5`, `rod_raman_library.h5`, and `openspecy_raman.h5` built by `build_rruff_library.py`,
+`build_rod_library.py`, and `build_openspecy_library.py --only raman --type raw`). Matching is strictly offline and
+read-only: it never contacts LabSpec, the bridge, the instrument lock, learned data, or the network, and `h5py` is
+loaded lazily only when library tools are called.
+
+- **Where to put `.h5` files:**
+  - **All users on a Windows PC:** `C:\ProgramData\ls6t\libraries` (created by the installer, read-only for users,
+    writable by Administrators, kept on upgrade and uninstall). **Copy** files into this folder rather than moving
+    them from `Downloads` or `Desktop` — an NTFS move keeps the source folder's private permissions so other accounts
+    get `PermissionError` (fix as Administrator: `icacls "C:\ProgramData\ls6t\libraries\<file>.h5" /reset`).
+  - **Personal libraries:** `~/ls6t/libraries` (`%USERPROFILE%\ls6t\libraries`). If the same filename exists in both
+    folders, the shared copy takes precedence.
+  - **Custom override:** set `LS6T_LIBRARIES` (`os.pathsep`-separated `.h5` files or folders).
+- **How matching works:** masks below 50 cm⁻¹ by default (Rayleigh line / edge filter, overridable via `range_cm1`),
+  removes 1–2 pixel cosmic-ray spikes (`despike`, on by default), subtracts a polynomial fluorescence baseline
+  (`baseline_correct`, degree 3 by default), detects peaks gated against LabSpec DeNoise-correlated noise, runs
+  one-to-one peak matching (`peak_f1`, `recall`, `precision`, `mean_delta_cm1`), and computes full-curve Pearson HQI
+  and 1st-derivative `hqi_deriv` when libraries contain spectral curves. Excitation laser wavelength differences
+  (`laser_nm`) are noted without dropping candidates.
+- **Interactive overlay plot:** `match_spectrum` writes `<study>/match.html` (`match_plot_file`), overlaying the
+  preprocessed measured spectrum and the top 3 matched references on an ascending Raman-shift axis (under 480 KB,
+  retrieved verbatim via `get_file(request=..., path=match_plot_file)`).
+- **Interpretation:** scores reflect similarity against the installed local libraries only — never a confirmed
+  material identification.
+
 ## The checker
 
 **Every run checks itself.** A result is *unreliable* when:
@@ -578,6 +612,7 @@ Claude app ──MCP──> ls6t-mcp ──> request folder + runner process (ls
 | `video.py` | Video frames: decoding, the laser marker, features, finding the spot, the PNG |
 | `spot.py` | The beam's offsets per objective and laser, with history and drift |
 | `xcal.py` | Reference lines (ASTM E1840) and ls6t's spectral corrections per laser and grating |
+| `reflib.py` | Offline Raman spectral-library search and matching on local ScienceScripts `.h5` libraries, plus interactive `match.html` overlays (lazy-loaded) |
 | `background.py` | White-light backgrounds: storing and subtracting them |
 | `typelib.py` | `ls6t-typelib`: reads LabSpec's ActiveX type library straight from the file, on any system (read-only), and lists every method, marking those not in the 2018 manual |
 | `sim.py` | A simulated LabSpec + XploRA speaking the same protocol (`LS6T_MODE=sim`, tests, benchmarks) |
@@ -627,6 +662,8 @@ Gemini CLI, Cursor, Claude Code, GitHub Copilot (VS Code, Visual Studio, CLI), W
 | `instrument` | `status`, `discover` (proposes a profile), `resume` (after an operator halt) |
 | `alignment_status` | Per laser: the baseline, the last check, its age (read-only) |
 | `references` | Spectral corrections, white-light backgrounds, beam offsets, alignment state (read-only) |
+| `spectral_libraries` | List or search installed local offline ScienceScripts `.h5` Raman libraries (read-only) |
+| `match_spectrum` | Match a collected study's Raman spectrum (or map/series point) against local `.h5` libraries and write `match.html` (read-only, offline) |
 | `snapshot` | A video frame now, with the laser position marked; `with_laser` shows the beam and measures its offset. Returns the image. |
 | `get_inputs` | The commands of one study, without running |
 | `run_benchmarks` | The benchmarks on the simulator |
@@ -649,6 +686,7 @@ Environment variables only (in the Claude config's `env` block for the server; `
 | `LS6T_CONFIRM` | operator confirmation: `request`, `study` or `never` (`off` = `never`, `on` = `request`). For an interlocked enclosure prefer the profile's `safety.interlocked_enclosure` + `safety.laser_go_ahead false` (per instrument); keep `request` for unattended small-model use | `request` |
 | `LS6T_HEARTBEAT_S` | the bridge counts as gone after this many seconds without a heartbeat | `20` |
 | `LS6T_MAX_MINUTES` | a lower ceiling than the profile's `max_minutes` | unset |
+| `LS6T_LIBRARIES` | offline ScienceScripts `.h5` Raman libraries (`os.pathsep`-separated files or folders) | Windows: `C:\ProgramData\ls6t\libraries`, `%USERPROFILE%\ls6t\libraries` |
 
 `ls6t bridge install` writes the bridge folder into the scripts. If you change `LS6T_HOME` or `LS6T_BRIDGE_DIR`,
 install the scripts again with the same settings.

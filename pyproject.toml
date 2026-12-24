@@ -11,6 +11,8 @@ requires-python = ">=3.14"
 authors = [{ name = "Nicola Ferralis", email = "ferralis@generalflash.com" }]
 license = { text = "MIT" }
 dependencies = ["numpy>=1.22", "scipy>=1.8",
+                # offline local ScienceScripts .h5 Raman spectral libraries (imported lazily on demand)
+                "h5py>=3.10",
                 # processes (pid_alive, the apps running, LabSpec's start), uptime, drives: ls6t imports it itself
                 "psutil>=5.9",
                 # Codex's config.toml

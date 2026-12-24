@@ -59,6 +59,7 @@ Use it unless you develop ls6t itself. Each person then starts a *session* at th
 | `C:\Program Files\ls6t` | the program: `python\`, `bin\` (launchers), `docs\` (these guides, also as HTML), `examples\`, `install.log` | Administrators |
 | `C:\ProgramData\ls6t` | the instrument's data, shared by every account: profile, bridge folder, LabSpec scripts (`vbs\`), learned corrections and references, the instrument lock, the session, the certificate (`panel\tls`) | every account (Users: modify) |
 | `C:\ProgramData\ls6t\policy.json`, `policy_log.jsonl`, `facility.json` | the policy (written only by the admin page) | Administrators; users read |
+| `C:\ProgramData\ls6t\libraries\` | offline ScienceScripts `.h5` Raman spectral libraries (`rruff_raman_library.h5`, `rod_raman_library.h5`, `openspecy_raman.h5`) | Administrators; users read (kept on upgrade and uninstall) |
 | `C:\ProgramData\ls6t\usage\` | one `<account>.jsonl` per account | each account its own file; Administrators read all |
 | `%USERPROFILE%\ls6t_runs` | each account's results | that account |
 
@@ -69,7 +70,22 @@ stay. Then start the new `ls6t_bridge.vbs` in LabSpec, and reopen the LLM apps s
 
 **Uninstalling:** *Settings > Apps > Installed apps > labspec-translator (ls6t) > Uninstall*, or *Start > ls6t >
 Uninstall ls6t* (Administrators). It removes the program, the Start menu, the firewall rule, the PATH entries and your
-account's `ls6t` entries in the LLM apps; the facility folder and every account's results stay.
+account's `ls6t` entries in the LLM apps; the facility folder (including `C:\ProgramData\ls6t\libraries`) and every
+account's results stay.
+
+### Installing offline Raman spectral libraries (optional)
+
+Place ScienceScripts `.h5` Raman libraries (`rruff_raman_library.h5` / `rruff_library.h5`, `rod_raman_library.h5`,
+`openspecy_raman.h5`) in:
+
+- **`C:\ProgramData\ls6t\libraries`** (all users on this PC; Administrators write, every account reads). **Copy**
+  `.h5` files into this folder rather than moving them from `Downloads` or `Desktop` — moving on NTFS preserves the
+  original private permissions and causes `PermissionError` for other users. If a file was moved, reset its
+  permissions as Administrator: `icacls "C:\ProgramData\ls6t\libraries\<file>.h5" /reset`.
+- **`%USERPROFILE%\ls6t\libraries`** (personal libraries for your account only).
+- Or set **`LS6T_LIBRARIES`** (`;`-separated `.h5` files or folders) to override the search paths.
+
+Check installed libraries anytime with `ls6t libraries` (or ask the chat *"Which Raman spectral libraries are installed?"*).
 
 **Silent install** (for IT): `ls6t-setup-<version>.exe /S` (from an elevated prompt) installs with the defaults (the
 apps found are connected for that account); `/CLAUDE /CODEX /GEMINI /CURSOR /CLAUDECODE /COPILOT /WINDSURF /LMSTUDIO`
@@ -642,8 +658,9 @@ rest (the restart after pairing, several instruments, every message). Ending the
 measurement (decided 2026-12-03).
 
 **What the session allows**: the user-mode tools (study_format, validate_studies, run_studies, the flat measure,
-calibrate and laser-check tools, study_status, confirm, cancel, jobs, instrument status, references, get_file and
-get_image of the account's own requests, panel_access); every call with the account's limits. A new pairing (New
+calibrate and laser-check tools, study_status, confirm, cancel, jobs, instrument status, references,
+spectral_libraries, match_spectrum, get_file and get_image of the account's own requests, panel_access); every call
+with the account's limits. A new pairing (New
 code, typed in another chat) replaces the previous chat. The session ends at *End session*, from the admin page, at
 the account's longest session (a running request keeps it open until it ends, then 30 minutes to fetch results), or
 when its process ends; a running request is never stopped by that. Without unsupervised runs, a request that would

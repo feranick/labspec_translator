@@ -65,6 +65,18 @@ retry at once. For two calibrations meant to measure drift, wait at least 30 min
 - A list longer than 30 items (a map's spectra, a series) comes as 30 evenly spaced ones, named in
   `compacted`: say so, and never treat it as every value.
 
+## Offline Raman spectral libraries
+
+- `spectral_libraries()` lists installed local ScienceScripts `.h5` Raman libraries; pass `query="..."`
+  (and optional `library="..."`) to search by mineral/compound name, ID, formula, collection, source, or `laser_nm`.
+- `match_spectrum(request=..., study=...)` matches a collected study's spectrum (optional `point=N` for maps,
+  depth profiles, or multi-point/series studies) against the installed local libraries (offline, read-only).
+  It writes an interactive overlay page (`match_plot_file`): offer it, and show it verbatim with
+  `get_file(path=<match_plot_file>, request=<the request>)`.
+- Scores (`hqi`, `hqi_deriv`, `peak_f1`, `recall`, `precision`) measure similarity against the installed local
+  libraries only — never state a confirmed material identification. Report scores, matched/unexplained bands,
+  excitation laser differences (`laser_nm`, `laser_note`), and any reliability warnings as returned.
+
 ## A question waiting
 
 - If `study_status` shows `awaiting_confirmation`, show its question to the user word for word and

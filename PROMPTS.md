@@ -63,6 +63,21 @@ Use what your instrument has: the first prompt below lists it.
 - *"Help me align the laser power by hand: show the 520 cm⁻¹ signal live while I turn the knob, and stop just
   past the maximum."* (A `guide` study.)
 
+## 4. Offline Raman spectral libraries and matching (no laser)
+
+Works offline against ScienceScripts `.h5` Raman libraries in `C:\ProgramData\ls6t\libraries` (all users) or
+`~/ls6t/libraries` (personal). Scores measure similarity against the installed libraries only — never a confirmed
+identification.
+
+- *"Which local Raman spectral libraries are installed, and how many spectra are in each?"*
+- *"Search the installed Raman libraries for calcite (or polystyrene, or 532 nm quartz spectra)."*
+- *"Match the spectrum from my last request against all installed Raman libraries and show me the interactive
+  `match.html` overlay."*
+- *"Match point 5 of my map study against only the RRUFF library, restricted to 150–1800 cm⁻¹ with a 6 cm⁻¹ peak
+  tolerance."*
+- *"Re-run the library match on my last spectrum with baseline subtraction turned off, and rank by peak F1 instead of
+  full-curve HQI."*
+
 ## Tips
 
 - **Ask for a dry run first** for anything long or new (*"what would this send, and how long?"*). Nothing moves.

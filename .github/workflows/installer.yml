@@ -173,6 +173,11 @@ jobs:
           if ($racl -match "BUILTIN\\Users:\(OI\)\(CI\)\(M\)") { throw "users can change the facility folder's root" }
           if ($lacl -notmatch "BUILTIN\\Users:\(OI\)\(CI\)\(M\)") { throw "users cannot change the instrument's data (live\)" }
           if ($uacl -notmatch "CREATOR OWNER") { throw "usage: no CREATOR OWNER entry" }
+          if (-not (Test-Path "$fac\libraries")) { throw "no libraries\ in the facility folder" }
+          $libacl = (icacls "$fac\libraries") -join "`n"
+          Write-Host $libacl
+          if ($libacl -notmatch "BUILTIN\\Users:.*\(RX\)") { throw "libraries\ is not readable by users" }
+          if ($libacl -match "BUILTIN\\Users:.*\(M\)") { throw "users can write to libraries\" }
           if (-not (Test-Path "$fac\vbs\ls6t_bridge.vbs")) { throw "the LabSpec scripts are not in the facility folder" }
           # the firewall rule and the PATH of every account
           $fw = netsh advfirewall firewall show rule name="ls6t session" verbose | Out-String
@@ -263,6 +268,7 @@ jobs:
           $pw = "Ls6t-" + [guid]::NewGuid().ToString("N").Substring(0, 12) + "!a1"
           net user ls6tci $pw /add | Out-Null
           $cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\ls6tci", (ConvertTo-SecureString $pw -AsPlainText -Force))
+          "probe" | Set-Content "$fac\libraries\_ci_probe.txt"
           $code = @'
           import json, os, pathlib
           f = pathlib.Path(os.environ["ProgramData"]) / "ls6t"
@@ -277,6 +283,9 @@ jobs:
           t("write_learned_data", lambda: (f / "live" / "ci_second_account.json").write_text("{}"))
           t("write_folder_root", lambda: (f / "ci_second_account.json").write_text("{}"))
           t("write_labspec_script", lambda: open(f / "vbs" / "ls6t_bridge.vbs", "a").write(" "))
+          t("list_libraries", lambda: list((f / "libraries").iterdir()))
+          t("read_libraries", lambda: (f / "libraries" / "_ci_probe.txt").read_text())
+          t("write_libraries", lambda: (f / "libraries" / "ci_second_account.h5").write_bytes(b"x"))
           t("own_usage", lambda: open(f / "usage" / "ls6tci.jsonl", "a").write("{}\n"))
           others = [p for p in (f / "usage").glob("*.jsonl") if p.name != "ls6tci.jsonl"]
           t("read_other_usage", lambda: others[0].read_text() if others else (_ for _ in ()).throw(OSError("none")))
@@ -288,11 +297,15 @@ jobs:
           $p = Start-Process "$dir\python\python.exe" -ArgumentList "`"$env:PUBLIC\ls6t_ci_second.py`"" -Credential $cred -Wait -PassThru -LoadUserProfile -WorkingDirectory $env:PUBLIC
           $r = Get-Content "$env:PUBLIC\ls6t_ci_second.json" -Raw | ConvertFrom-Json
           $r | ConvertTo-Json | Write-Host
+          Remove-Item "$fac\libraries\_ci_probe.txt" -Force -ErrorAction SilentlyContinue
           net user ls6tci /delete | Out-Null
           if ($r.write_policy -eq "allowed" -or $r.delete_policy -eq "allowed") { throw "a user could change the policy" }
           if ($r.write_learned_data -ne "allowed") { throw "a user could not write the instrument's data (live\)" }
           if ($r.write_folder_root -eq "allowed") { throw "a user could write the facility folder's root (only live\)" }
           if ($r.write_labspec_script -eq "allowed") { throw "a user could change the LabSpec script every account runs" }
+          if ($r.list_libraries -ne "allowed") { throw "a user could not list libraries\" }
+          if ($r.read_libraries -ne "allowed") { throw "a user could not read files in libraries\" }
+          if ($r.write_libraries -eq "allowed") { throw "a user could write to libraries\" }
           if ($r.own_usage -ne "allowed") { throw "a user could not add their usage file" }
           if ($r.read_other_usage -eq "allowed") { throw "a user could read another account's usage" }
           if ($r.access -ne "user") { throw "the second account is not in user mode: $($r.access)" }
@@ -314,6 +327,7 @@ jobs:
             start_menu_left = (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\ls6t")
             hklm_entry_left = [bool](Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ls6t" -ErrorAction SilentlyContinue)
             facility_kept = (Test-Path "$fac\policy.json")
+            libraries_kept = (Test-Path "$fac\libraries")
           }
           $fw = netsh advfirewall firewall show rule name="ls6t session"
           $state.firewall_rule_left = ($LASTEXITCODE -eq 0)
@@ -330,6 +344,7 @@ jobs:
             if ($state[$k]) { $bad += $k }
           }
           if (-not $state.facility_kept) { $bad += "facility_folder_removed (the uninstaller keeps it)" }
+          if (-not $state.libraries_kept) { $bad += "libraries_folder_removed (the uninstaller keeps it)" }
           if ($bad) { throw "the uninstall left or removed: $($bad -join ', ')" }
           # netsh's exit code 1 ("no rule", as wanted) would otherwise be the step's: GitHub ends a pwsh step with
           # `exit $LASTEXITCODE` (2026.12.03.11: every check passed and the step failed)

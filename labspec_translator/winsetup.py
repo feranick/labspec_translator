@@ -36,8 +36,8 @@ from lab_translator.winsetup import (Log, add_to_path, check_imports, exit_code,
 
 from . import clients as C
 
-MODULES = ("numpy", "scipy", "matplotlib", "mcp", "labspec_translator", "lab_translator", "cryptography", "segno",
-           "filelock")
+MODULES = ("numpy", "scipy", "h5py", "matplotlib", "mcp", "labspec_translator", "lab_translator",
+           "cryptography", "segno", "filelock")
 
 
 def check(log: Log) -> bool:
@@ -146,6 +146,10 @@ def facility_setup(admins: list, log: Log) -> bool:
         + (f"; copied from your ls6t folder: {r['copied']} file(s)" if r.get("copied") else "")
         + (f", {r['copied_to_live']} into live\\" if r.get("copied_to_live") else "")
         + (f"; moved into live\\: {', '.join(r['moved_to_live'])}" if r.get("moved_to_live") else ""))
+    lib_dir = config.shared_library_dir()
+    if lib_dir is not None:
+        lib_dir.mkdir(parents=True, exist_ok=True)
+        log(f"shared spectral libraries folder: {lib_dir}")
     pol, errs = FA.load_policy()
     want = [FA.current_user()] + [a.strip() for a in admins if a and a.strip()]
     if pol is not None:
@@ -248,6 +252,9 @@ def install(python: Path, bindir: Path, apps: list, sim: bool, add_path: bool, c
     else:
         log("no LLM app connected: run `ls6t connect` once one is installed")
     if machine:
+        lib_dir = _cfg.shared_library_dir()
+        if lib_dir is not None:
+            lib_dir.mkdir(parents=True, exist_ok=True)
         facility_acls(log)
     return exit_code(True, log)
 
@@ -260,7 +267,7 @@ def uninstall(python: Path, bindir: Path, log: Log, machine: bool = False) -> in
             log.warn(f"PATH not changed ({exc})")
     report(C.disconnect(list(C.CLIENTS), str(python)), log)
     log("kept: the profile, the bridge folder, the LabSpec scripts and the results (LS6T_HOME, LS6T_OUT)"
-        + ("; the facility folder (policy, usage) in ProgramData" if machine else ""))
+        + ("; the facility folder (policy, libraries, usage) in ProgramData" if machine else ""))
     return exit_code(True, log)
 
 

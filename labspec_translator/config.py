@@ -12,6 +12,7 @@ r"""config.py — settings (environment variables only) and the folders ls6t wri
 | LS6T_CONFIRM | ask the operator before the first laser exposure: request, study or never | request |
 | LS6T_HEARTBEAT_S | the bridge counts as gone when its heartbeat is older than this | 20 |
 | LS6T_MAX_MINUTES | ceiling for one request's estimated time (overrides the profile when lower) | unset |
+| LS6T_LIBRARIES | offline ScienceScripts .h5 Raman spectral libraries (`os.pathsep`-separated files or folders) | Windows: %ProgramData%\ls6t\libraries, ~/ls6t/libraries |
 """
 from __future__ import annotations
 
@@ -169,9 +170,38 @@ def alignment_log() -> Path:
     return (out_dir() / "sim_alignment_log.jsonl") if mode() == "sim" else (home() / "alignment_log.jsonl")
 
 
+def shared_library_dir() -> Path | None:
+    """All-users folder for offline ScienceScripts .h5 Raman libraries (%ProgramData%\\ls6t\\libraries on Windows,
+    or $LS6T_FACILITY/libraries when set), whether or not facility.json exists yet."""
+    f = facility_dir()
+    return (f / "libraries") if f is not None else None
+
+
+def library_paths() -> list[Path]:
+    """Folders or .h5 files searched for offline ScienceScripts Raman spectral libraries.
+
+    When LS6T_LIBRARIES is set (os.pathsep-separated paths), uses only those. Otherwise searches the shared
+    all-users folder at the facility root (never under live\\) ahead of this account's own libraries folder
+    (account_home() / "libraries")."""
+    raw = os.environ.get("LS6T_LIBRARIES", "").strip()
+    if raw:
+        return [Path(p.strip()).expanduser() for p in raw.split(os.pathsep) if p.strip()]
+    out: list[Path] = []
+    seen: set[str] = set()
+    for cand in (shared_library_dir(), account_home() / "libraries"):
+        if cand is None:
+            continue
+        key = os.path.normcase(str(cand.expanduser()))
+        if key not in seen:
+            seen.add(key)
+            out.append(cand)
+    return out
+
+
 def settings() -> dict:
     return {"LS6T_MODE": mode(), "LS6T_OUT": str(out_dir()), "LS6T_HOME": str(home()),
             "LS6T_BRIDGE_DIR": str(active_bridge_dir()), "LS6T_PROFILE": str(profile_path()),
             "LS6T_CONFIRM": confirm_policy(), "LS6T_HEARTBEAT_S": heartbeat_s(),
             "LS6T_MAX_MINUTES": max_minutes_env(), "LS6T_FACILITY": str(facility_dir()) if facility_active() else None,
+            "LS6T_LIBRARIES": os.pathsep.join(str(p) for p in library_paths()),
             **({"ignored_on_this_facility_pc": ignored_settings()} if ignored_settings() else {})}

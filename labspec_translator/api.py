@@ -58,6 +58,13 @@ REPORTING = ("Report these values as returned, under their own names and units. 
              "comparison you work out from these values is yours: say so. LabSpec's objective is a record, not a "
              "reading.")
 
+MATCH_REPORTING = (
+    REPORTING + " Library matching: scores (`hqi`, `hqi_deriv`, `peak_f1`, `recall`, `precision`) reflect similarity "
+    "against the installed local libraries only — never a confirmed material identification. Report scores, matched "
+    "and unexplained bands, excitation wavelength differences (`laser_nm`, `laser_note`), and any reliability "
+    "warnings as returned."
+)
+
 
 def _reporting_note() -> str:
     return REPORTING
@@ -3023,6 +3030,60 @@ def image_for_view(path: str) -> tuple[bytes, str, dict]:
         pass
     return data, fmt, {"file": str(p), "reduced": True, "view": str(out), "pixels": [w0, h0],
                        "shown": list(small.size), "bytes": len(data)}
+
+
+# --------------------------------------------------------------------------------------------- spectral libraries
+
+def spectral_libraries(query: str | None = None, library: str | None = None, limit: int = 20) -> dict:
+    """List installed local ScienceScripts .h5 Raman libraries (empty query) or search them (non-empty query).
+    Strictly offline and read-only; imports reflib/h5py lazily."""
+    from . import reflib
+    if query and str(query).strip():
+        return reflib.search_references(str(query), library=library or None, limit=limit)
+    return reflib.list_libraries()
+
+
+def match_spectrum(
+    request: str,
+    study: str,
+    point: int | None = None,
+    libraries: list[str] | None = None,
+    peaks: list[float] | None = None,
+    range_cm1: list[float] | None = None,
+    tolerance_cm1: float = 8.0,
+    exclusive: bool = True,
+    baseline_correct: bool = True,
+    baseline_degree: int = 3,
+    despike: bool = True,
+    mask_laser: bool = True,
+    rank_by: str = "auto",
+    top_n: int = 10,
+    write_plot: bool = True,
+) -> dict:
+    """Match a collected study's Raman spectrum against installed local ScienceScripts .h5 libraries and optionally
+    write `<study>/match.html`. Strictly offline and read-only; enforces per-user request ownership in facility mode."""
+    try:
+        folder = _resolve(request)
+    except ValueError as exc:
+        return {"ok": False, "errors": [str(exc)]}
+    if config.facility_active():
+        owner = (runner.read_json(folder / "request.json", {}) or {}).get("user")
+        if str(owner or "").lower() != str(facility.current_user() or "").lower():
+            return {"ok": False, "errors": [f"request {folder.name} is another account's: only your own requests' "
+                                            "spectra"]}
+    from . import reflib
+    try:
+        out = reflib.match_study(
+            folder, study, point=point, libraries=libraries, peaks=peaks, range_cm1=range_cm1,
+            tolerance_cm1=tolerance_cm1, exclusive=exclusive, baseline_correct=baseline_correct,
+            baseline_degree=baseline_degree, despike=despike, mask_laser=mask_laser,
+            rank_by=rank_by, top_n=top_n, write_plot=write_plot,
+        )
+    except (ValueError, RuntimeError) as exc:
+        return {"ok": False, "errors": [str(exc)]}
+    if out.get("ok"):
+        out["reporting"] = MATCH_REPORTING
+    return out
 
 
 # --------------------------------------------------------------------------------------------- benchmarks

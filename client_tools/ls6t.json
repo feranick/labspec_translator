@@ -6,11 +6,9 @@
    "properties": {
     "kind": {
      "default": "",
-     "title": "Kind",
      "type": "string"
     }
    },
-   "title": "study_formatArguments",
    "type": "object"
   }
  },
@@ -28,14 +26,12 @@
       {
        "type": "string"
       }
-     ],
-     "title": "Studies"
+     ]
     }
    },
    "required": [
     "studies"
    ],
-   "title": "validate_studiesArguments",
    "type": "object"
   }
  },
@@ -53,12 +49,10 @@
       {
        "type": "string"
       }
-     ],
-     "title": "Studies"
+     ]
     },
     "wait_s": {
      "default": 45,
-     "title": "Wait S",
      "type": "number"
     },
     "order": {
@@ -73,14 +67,12 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Order"
+     "default": null
     }
    },
    "required": [
     "studies"
    ],
-   "title": "run_studiesArguments",
    "type": "object"
   }
  },
@@ -91,7 +83,6 @@
    "properties": {
     "laser_nm": {
      "default": 637.75,
-     "title": "Laser Nm",
      "type": "number"
     },
     "center_cm1": {
@@ -103,8 +94,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Center Cm1"
+     "default": null
     },
     "from_cm1": {
      "anyOf": [
@@ -115,8 +105,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "From Cm1"
+     "default": null
     },
     "to_cm1": {
      "anyOf": [
@@ -127,22 +116,18 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "To Cm1"
+     "default": null
     },
     "exposure_s": {
      "default": 1.0,
-     "title": "Exposure S",
      "type": "number"
     },
     "accumulations": {
      "default": 2,
-     "title": "Accumulations",
      "type": "integer"
     },
     "grating": {
      "default": 1200,
-     "title": "Grating",
      "type": "number"
     },
     "filter": {
@@ -154,12 +139,10 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Filter"
+     "default": null
     },
     "objective": {
      "default": "x100_VIS",
-     "title": "Objective",
      "type": "string"
     },
     "peak_cm1": {
@@ -171,12 +154,10 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Peak Cm1"
+     "default": null
     },
     "sample": {
      "default": "sample",
-     "title": "Sample",
      "type": "string"
     },
     "hole_um": {
@@ -188,11 +169,9 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Hole Um"
+     "default": null
     }
    },
-   "title": "measure_spectrumArguments",
    "type": "object"
   }
  },
@@ -203,12 +182,10 @@
    "properties": {
     "laser_nm": {
      "default": 637.75,
-     "title": "Laser Nm",
      "type": "number"
     },
     "grating": {
      "default": 1200,
-     "title": "Grating",
      "type": "number"
     },
     "hole_um": {
@@ -220,8 +197,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Hole Um"
+     "default": null
     },
     "center_cm1": {
      "anyOf": [
@@ -232,11 +208,9 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Center Cm1"
+     "default": null
     }
    },
-   "title": "laser_checkArguments",
    "type": "object"
   }
  },
@@ -247,17 +221,14 @@
    "properties": {
     "laser_nm": {
      "default": 637.75,
-     "title": "Laser Nm",
      "type": "number"
     },
     "grating": {
      "default": 1200,
-     "title": "Grating",
      "type": "number"
     },
     "repeats": {
      "default": 5,
-     "title": "Repeats",
      "type": "integer"
     },
     "center_cm1": {
@@ -269,8 +240,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Center Cm1"
+     "default": null
     },
     "from_cm1": {
      "anyOf": [
@@ -281,8 +251,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "From Cm1"
+     "default": null
     },
     "to_cm1": {
      "anyOf": [
@@ -293,8 +262,7 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "To Cm1"
+     "default": null
     },
     "hole_um": {
      "anyOf": [
@@ -305,16 +273,13 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Hole Um"
+     "default": null
     },
     "refocus": {
      "default": false,
-     "title": "Refocus",
      "type": "boolean"
     }
    },
-   "title": "calibrate_siArguments",
    "type": "object"
   }
  },
@@ -324,19 +289,16 @@
   "inputSchema": {
    "properties": {
     "request": {
-     "title": "Request",
      "type": "string"
     },
     "wait_s": {
      "default": 30,
-     "title": "Wait S",
      "type": "number"
     }
    },
    "required": [
     "request"
    ],
-   "title": "study_statusArguments",
    "type": "object"
   }
  },
@@ -346,14 +308,12 @@
   "inputSchema": {
    "properties": {
     "request": {
-     "title": "Request",
      "type": "string"
     }
    },
    "required": [
     "request"
    ],
-   "title": "cancelArguments",
    "type": "object"
   }
  },
@@ -364,16 +324,13 @@
    "properties": {
     "limit": {
      "default": 20,
-     "title": "Limit",
      "type": "integer"
     },
     "active": {
      "default": false,
-     "title": "Active",
      "type": "boolean"
     }
    },
-   "title": "jobsArguments",
    "type": "object"
   }
  },
@@ -382,11 +339,9 @@
   "description": "The LabSpec bridge and instrument state now (laser, grating, filter, objective, stage, detector temperature, live_video, active camera, laser_open). In a facility session only action 'status' answers: change the set-up through studies.",
   "inputSchema": {
    "type": "object",
-   "title": "instrumentArguments",
    "properties": {
     "action": {
      "default": "status",
-     "title": "Action",
      "type": "string"
     }
    }
@@ -397,7 +352,135 @@
   "description": "What ls6t keeps between sessions: the spectral corrections per laser and grating (from 'calibration' with adjust 'ls6t'), the white-light backgrounds by name (for acquire.subtract_background), the beam offsets, the last alignment check per laser, and the LabSpec configurations a maintainer saved. Read-only.",
   "inputSchema": {
    "properties": {},
-   "title": "referencesArguments",
+   "type": "object"
+  }
+ },
+ {
+  "name": "spectral_libraries",
+  "description": "List installed local ScienceScripts .h5 Raman spectral libraries (when query is empty), or search them by mineral/compound name, ID, formula, collection, source, or laser_nm. Read-only, offline.",
+  "inputSchema": {
+   "properties": {
+    "query": {
+     "default": "",
+     "type": "string"
+    },
+    "library": {
+     "default": "",
+     "type": "string"
+    },
+    "limit": {
+     "default": 20,
+     "type": "integer"
+    }
+   },
+   "type": "object"
+  }
+ },
+ {
+  "name": "match_spectrum",
+  "description": "Match a collected study's Raman spectrum against installed local ScienceScripts .h5 libraries (peak F1 + full-curve HQI, with cosmic-ray despiking and fluorescence baseline removal) and write an interactive overlay match.html (`match_plot_file`, served by get_file). Optional `point` selects a point index in a multi-point spectrum, series, map, or depth study (default 0). Read-only, offline; scores measure similarity against installed libraries only, never a confirmed material identification. In a facility session: this account's requests only.",
+  "inputSchema": {
+   "properties": {
+    "request": {
+     "type": "string"
+    },
+    "study": {
+     "type": "string"
+    },
+    "point": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "libraries": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "peaks": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "range_cm1": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "tolerance_cm1": {
+     "default": 8.0,
+     "type": "number"
+    },
+    "exclusive": {
+     "default": true,
+     "type": "boolean"
+    },
+    "baseline_correct": {
+     "default": true,
+     "type": "boolean"
+    },
+    "baseline_degree": {
+     "default": 3,
+     "type": "integer"
+    },
+    "despike": {
+     "default": true,
+     "type": "boolean"
+    },
+    "mask_laser": {
+     "default": true,
+     "type": "boolean"
+    },
+    "rank_by": {
+     "default": "auto",
+     "type": "string"
+    },
+    "top_n": {
+     "default": 10,
+     "type": "integer"
+    },
+    "write_plot": {
+     "default": true,
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "request",
+    "study"
+   ],
    "type": "object"
   }
  },
@@ -407,15 +490,12 @@
   "inputSchema": {
    "properties": {
     "request": {
-     "title": "Request",
      "type": "string"
     },
     "answer": {
-     "title": "Answer",
      "type": "string"
     },
     "question_id": {
-     "title": "Question Id",
      "type": "string"
     }
    },
@@ -424,7 +504,6 @@
     "answer",
     "question_id"
    ],
-   "title": "confirmArguments",
    "type": "object"
   }
  },
@@ -433,7 +512,6 @@
   "description": "Only when the person asks to open the ls6t panel (the Raman's state, STOP, the go-ahead) in a browser on their own computer. Makes a one-time link to the browser panel running on the Raman PC (valid 5 minutes, works once) and returns it with the SHA-256 fingerprint of the panel's certificate. Give the person the link and the fingerprint exactly as they are, and tell them to accept the certificate the first time only if its fingerprint matches. Never open, fetch or test the link yourself (with a browser or any other tool): it works once and is theirs. If the panel is not running, the answer says how the person starts it on the PC.",
   "inputSchema": {
    "properties": {},
-   "title": "panel_accessArguments",
    "type": "object"
   }
  },
@@ -443,12 +521,10 @@
   "inputSchema": {
    "properties": {
     "path": {
-     "title": "Path",
      "type": "string"
     },
     "max_mb": {
      "default": 20,
-     "title": "Max Mb",
      "type": "number"
     },
     "request": {
@@ -460,14 +536,12 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Request"
+     "default": null
     }
    },
    "required": [
     "path"
    ],
-   "title": "get_fileArguments",
    "type": "object"
   }
  },
@@ -477,7 +551,6 @@
   "inputSchema": {
    "properties": {
     "request": {
-     "title": "Request",
      "type": "string"
     },
     "study": {
@@ -489,12 +562,10 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Study"
+     "default": null
     },
     "correction": {
      "default": "as used",
-     "title": "Correction",
      "type": "string"
     },
     "tolerance_cm1": {
@@ -506,14 +577,12 @@
        "type": "null"
       }
      ],
-     "default": null,
-     "title": "Tolerance Cm1"
+     "default": null
     }
    },
    "required": [
     "request"
    ],
-   "title": "reanalyseArguments",
    "type": "object"
   }
  },
@@ -523,14 +592,12 @@
   "inputSchema": {
    "properties": {
     "path": {
-     "title": "Path",
      "type": "string"
     }
    },
    "required": [
     "path"
    ],
-   "title": "get_imageArguments",
    "type": "object"
   }
  }

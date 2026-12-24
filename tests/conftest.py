@@ -20,6 +20,7 @@ def env(tmp_path, monkeypatch):
     # never this computer's own %ProgramData%\ls6t, its rights or its labt-client (ADOPTING_LABT step 12, item 3)
     monkeypatch.delenv("LS6T_ACCESS", raising=False)
     monkeypatch.setenv("LABT_CLIENT_DIR", str(tmp_path / "labt-client"))
+    monkeypatch.setenv("LS6T_LIBRARIES", str(tmp_path / "empty_libraries"))  # never leak PC's installed .h5 files
     monkeypatch.setenv("LS6T_CONFIRM", "request")
     yield
     S.stop_all()

@@ -64,6 +64,11 @@ Check: start a new chat; labt-client's tools (`pair`, `check_connection`, ...) a
    - *"Calibrate the spectral zero on the Si wafer."* (worth doing at the start of a session)
    - *"Take 10 spectra 30 s apart at this spot."*
    - *"What am I allowed to run?"* (shows your limits)
+   - *"Which offline Raman spectral libraries are installed? Search them for quartz."*
+   - *"Match my last spectrum against the local Raman libraries and show me the interactive overlay plot."*
+   - *"Match point 4 of my map study against the RRUFF library only, using 100–1800 cm⁻¹ and 6 cm⁻¹ tolerance."*
+   *(Library matching is offline and read-only; scores measure similarity against the installed libraries only, not a
+   confirmed material identification. Personal `.h5` libraries can also be placed in `~/ls6t/libraries`.)*
 3. **The go-ahead.** Before the laser first fires, ls6t asks: *"ls6t is about to expose '...' with laser ... filter
    .... Objective ... is that lens on the turret? Continue?"* The chat shows it to you word for word. **Check the
    objective on the turret**, then answer *yes* or *no* yourself, in the chat, in the session window, or in LabSpec.

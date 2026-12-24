@@ -284,6 +284,13 @@ Section "ls6t (required)" SecCore
   RMDir /r "$INSTDIR\docs"
   RMDir /r "$INSTDIR\examples"
   File /r "${STAGEFILES}"
+  ; Shared all-users folder for offline ScienceScripts .h5 Raman libraries: readable by every account,
+  ; writable by Administrators/SYSTEM only; kept on upgrade and uninstall.
+  CreateDirectory "$APPDATA\ls6t\libraries"
+  nsExec::Exec 'icacls "$APPDATA\ls6t\libraries" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX'
+  Pop $0
+  nsExec::Exec 'icacls "$APPDATA\ls6t\libraries\*" /reset /T /C /Q'
+  Pop $0
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKLM "Software\ls6t" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\ls6t" "Version" "${VERSION}"
@@ -447,7 +454,7 @@ Section "-setup" SecSetup
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The ls6t commands, the session server, the MCP server, a private Python with every package and the guides in Program Files; the facility folder C:\ProgramData\ls6t (profile, learned data, LabSpec scripts, policy, usage) with its permissions."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "The ls6t commands, the session server, the MCP server, a private Python with every package and the guides in Program Files; the facility folder C:\ProgramData\ls6t (profile, learned data, LabSpec scripts, libraries, policy, usage) with its permissions."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecApps} "For YOUR account (an admin's, on this PC): adds the 'ls6t' MCP server to the apps ticked (each file is backed up first). Users connect from their own computers instead (USER_GUIDE.md). Later: ls6t connect."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecClaude} "Claude desktop app: claude_desktop_config.json, where the app reads it (Microsoft Store builds: %LOCALAPPDATA%\Claude-Data\claude_...). Quit Claude (tray icon > Quit) before installing: it rewrites the file when it quits."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCodex} "ChatGPT desktop app, Codex CLI and Codex IDE extension (they share %USERPROFILE%\.codex\config.toml)."
@@ -690,5 +697,5 @@ Section "Uninstall"
   RMDir "$INSTDIR"
   DeleteRegKey HKLM "${UNINSTKEY}"
   DeleteRegKey HKLM "Software\ls6t"
-  DetailPrint "Kept: the facility folder $APPDATA\ls6t (profile, learned data, LabSpec scripts, policy, usage) and every account's results."
+  DetailPrint "Kept: the facility folder $APPDATA\ls6t (profile, learned data, LabSpec scripts, libraries, policy, usage) and every account's results."
 SectionEnd

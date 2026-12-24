@@ -274,7 +274,7 @@ def install_packages(whl: Path, site: Path, tag: str, wheels: str | None):
         cmd += ["--find-links", labt_wheel(None)]
     run(cmd + [f"{whl}[{EXTRAS}]"] + WINDOWS_ONLY)
     shutil.rmtree(site / "bin", ignore_errors=True)            # scripts made for the build computer
-    for pkg in ("numpy", "scipy", "matplotlib"):                # their test suites: about 30 MB, never imported
+    for pkg in ("numpy", "scipy", "matplotlib", "h5py"):        # their test suites: never imported
         for t in sorted((site / pkg).rglob("tests"), key=lambda p: -len(p.parts)):
             if t.is_dir():
                 shutil.rmtree(t, ignore_errors=True)

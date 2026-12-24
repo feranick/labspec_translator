@@ -34,6 +34,14 @@ r"""cli.py — the command line. Every command prints JSON; '-' reads the studie
   ls6t spot status | forget [--objective O --laser NM]   the beam's remembered offsets
   ls6t references show | clear correction [LASER@GRATING[@CENTRE_NM]] | clear background NAME
                                      spectral corrections, white-light backgrounds, beam offsets, alignment
+  ls6t libraries [QUERY] [--library NAME] [--limit N]
+                                     list or search installed local ScienceScripts .h5 Raman spectral libraries
+  ls6t match REQUEST STUDY [--point N] [--library NAME ...] [--peaks ...] [--range LO HI] [--tolerance CM1]
+             [--no-baseline] [--baseline-degree N] [--no-despike] [--no-mask-laser] [--no-exclusive]
+             [--rank-by auto|hqi|peak_f1|recall] [--top N] [--no-plot]
+                                     match a study's Raman spectrum against local .h5 libraries (writes match.html)
+  ls6t match --file PATH [--laser-nm NM] [--plot-out PATH] ...
+                                     match a standalone spectrum file (.shift.txt or wavelength .txt) offline
   ls6t alignment record REQUEST [--study NAME] [--attempt N]
                                      after a successful AutoAlignment: the check becomes the laser's baseline
   ls6t connect                       which LLM apps are here and which run ls6t's MCP server
@@ -151,6 +159,33 @@ def main(argv=None) -> int:
     s.add_argument("field", nargs="?", help="learned: zero_drift | first_landing | laser_line_sd | zero_creep | "
                                             "window_zero | moved_sd | still_sd (all when left out)")
     s.add_argument("--from", dest="from_ts", help="baseline set: timestamp (exact or prefix/substring) of the known-good laser_log entry")
+    s = sub.add_parser("libraries", help="list or search installed local ScienceScripts .h5 Raman libraries (offline)")
+    s.add_argument("query", nargs="?", default="", help="search name, ID, formula, collection, source, or laser_nm")
+    s.add_argument("--library", default="", help="filter by library filename, stem, or source")
+    s.add_argument("--limit", type=int, default=20, help="maximum search hits to return (default 20)")
+    s = sub.add_parser("match", help="match a Raman spectrum (study or --file) against local .h5 libraries (offline)")
+    s.add_argument("request", nargs="?", help="request folder (or name under LS6T_OUT)")
+    s.add_argument("study", nargs="?", help="study name inside the request")
+    s.add_argument("--file", dest="file_path", help="standalone spectrum file (.shift.txt or wavelength .txt)")
+    s.add_argument("--laser-nm", type=float, default=None, help="--file: excitation laser wavelength (nm)")
+    s.add_argument("--plot-out", default=None, help="--file: write interactive match.html to this path")
+    s.add_argument("--point", type=int, default=None, help="point index for multi-point studies / maps (default 0)")
+    s.add_argument("--library", dest="libraries", action="extend", nargs="+",
+                   help="library filename/source filter(s)")
+    s.add_argument("--peaks", action="extend", nargs="+",
+                   help="explicit peak Raman shifts in cm-1 (space- or comma-separated)")
+    s.add_argument("--range", dest="range_cm1", type=float, nargs=2, metavar=("LO", "HI"),
+                   help="active Raman-shift range in cm-1")
+    s.add_argument("--tolerance", type=float, default=8.0, metavar="CM1", help="peak match tolerance in cm-1 (default 8)")
+    s.add_argument("--no-baseline", action="store_true", help="skip polynomial fluorescence baseline subtraction")
+    s.add_argument("--baseline-degree", type=int, default=3, help="baseline polynomial degree (default 3)")
+    s.add_argument("--no-despike", action="store_true", help="skip cosmic-ray despiking")
+    s.add_argument("--no-mask-laser", action="store_true", help="do not mask Raman shift below 50 cm-1 by default")
+    s.add_argument("--no-exclusive", action="store_true", help="rank peak matching by recall instead of exclusive F1")
+    s.add_argument("--rank-by", default="auto", choices=["auto", "hqi", "peak_f1", "recall"],
+                   help="candidate ranking criterion (default auto)")
+    s.add_argument("--top", type=int, default=10, help="maximum candidates to return (default 10)")
+    s.add_argument("--no-plot", action="store_true", help="do not write match.html")
     s = sub.add_parser("spot")
     s.add_argument("action", choices=["status", "forget"])
     s.add_argument("--objective")
@@ -230,7 +265,8 @@ def main(argv=None) -> int:
             ap.error("unrecognized arguments: " + " ".join(extra))
 
     if a.cmd not in ("client", "admin", "admin-feed", "session", "panel", "panel-code",
-                     "panel-feed", "ui", "view", "connect", "test", "sim", "run-request"):
+                     "panel-feed", "ui", "view", "connect", "test", "sim", "run-request",
+                     "libraries", "match"):
         from . import api, config, plan
         from . import profile as P
 
@@ -382,6 +418,63 @@ def main(argv=None) -> int:
                 ap.error("references clear needs: correction [LASER@GRATING[@CENTRE_NM]] | background NAME | spot | "
                          "learned LASER@GRATING [FIELD]")
             _print(api.references_clear(a.what, a.name, a.field))
+    elif a.cmd == "libraries":
+        from . import reflib
+        r = (reflib.search_references(a.query, library=a.library or None, limit=a.limit)
+             if a.query and a.query.strip() else reflib.list_libraries())
+        _print(r)
+        return 0 if r.get("ok") else 1
+    elif a.cmd == "match":
+        peaks_list = None
+        if a.peaks:
+            try:
+                peaks_list = [float(x) for tok in a.peaks for x in tok.split(",") if x.strip()]
+            except ValueError as exc:
+                ap.error(f"--peaks: {exc}")
+        if a.file_path:
+            if a.request or a.study:
+                ap.error("match: give either REQUEST STUDY or --file PATH, not both")
+            from . import reflib
+            r = reflib.match_file(
+                a.file_path,
+                laser_nm=a.laser_nm,
+                libraries=a.libraries or None,
+                peaks=peaks_list,
+                range_cm1=a.range_cm1,
+                tolerance_cm1=a.tolerance,
+                exclusive=not a.no_exclusive,
+                baseline_correct=not a.no_baseline,
+                baseline_degree=a.baseline_degree,
+                despike=not a.no_despike,
+                mask_laser=not a.no_mask_laser,
+                rank_by=a.rank_by,
+                top_n=a.top,
+                plot_out=(None if a.no_plot else a.plot_out),
+            )
+            _print(r)
+            return 0 if r.get("ok") else 1
+        if not a.request or not a.study:
+            ap.error("match needs REQUEST STUDY (or --file PATH)")
+        from . import api
+        r = api.match_spectrum(
+            a.request,
+            a.study,
+            point=a.point,
+            libraries=a.libraries or None,
+            peaks=peaks_list,
+            range_cm1=a.range_cm1,
+            tolerance_cm1=a.tolerance,
+            exclusive=not a.no_exclusive,
+            baseline_correct=not a.no_baseline,
+            baseline_degree=a.baseline_degree,
+            despike=not a.no_despike,
+            mask_laser=not a.no_mask_laser,
+            rank_by=a.rank_by,
+            top_n=a.top,
+            write_plot=not a.no_plot,
+        )
+        _print(r)
+        return 0 if r.get("ok") else 1
     elif a.cmd == "spot":
         _print(api.spot_status() if a.action == "status" else api.spot_forget(a.objective, a.laser))
     elif a.cmd == "alignment":

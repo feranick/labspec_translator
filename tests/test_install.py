@@ -172,8 +172,21 @@ def test_installer_files(tmp_path):
                    "RequestExecutionLevel admin", "ls6t-shell.ps1", "INSTALL.html", "PROMPTS.html",
                    "MUI_PAGE_CUSTOMFUNCTION_SHOW FinishShow", "Function FinishLeave", "Function .onGUIEnd",
                    'StrCpy $InstallDone "1"', "${NSD_OnClick} $PromptsBox PromptsClick",
-                   "MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenGuide", '"$WINDIR\\explorer.exe"'):
+                   "MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenGuide", '"$WINDIR\\explorer.exe"',
+                   r'CreateDirectory "$APPDATA\ls6t\libraries"',
+                   r'*S-1-5-32-545:(OI)(CI)RX',
+                   r'$APPDATA\ls6t\libraries\*'):
         assert needle in nsi, needle
+    # uninstall keeps C:\ProgramData\ls6t (including libraries)
+    uninst = nsi[nsi.index('Section "Uninstall"'):]
+    assert "$APPDATA\\ls6t" not in [ln for ln in uninst.splitlines() if "RMDir" in ln]
+    assert "libraries" in uninst
+    from labspec_translator import winsetup as W
+    assert "h5py" in W.MODULES
+    wf = (ROOT / ".github" / "workflows" / "installer.yml").read_text(encoding="utf-8")
+    for needle in (r'$fac\libraries', r'BUILTIN\\Users:.*\(RX\)', 'list_libraries', 'read_libraries',
+                   'write_libraries', 'libraries_kept'):
+        assert needle in wf, needle
     # the finish page's third option opens the prompts, which the build renders with the other guides
     assert "PROMPTS.md" in B.DOCS and (ROOT / "PROMPTS.md").is_file()
     # test mode reads TESTING.md from the installed docs folder (2026.12.10.12 had left it out)

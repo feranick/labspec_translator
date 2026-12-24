@@ -28,9 +28,10 @@ the instrument).
    - the program in `C:\Program Files\ls6t`, on every account's PATH;
    - the **facility folder** `C:\ProgramData\ls6t` (as `ls6t admin init`: your profile, learned corrections,
      references and logs are copied there, nothing overwritten; a policy where nobody but the admins is allowed yet;
-     the session's certificate in `tls\`) and its **permissions**: users read the folder (the profile, the LabSpec
-     scripts in `vbs\`, the policy) and change only `live\` (what changes while the Raman runs: the lock, the bridge
-     folder, the learned data) and their own usage file, which only Administrators read in full;
+     the session's certificate in `tls\`; the shared offline library folder `libraries\`) and its **permissions**:
+     users read the folder (the profile, the LabSpec scripts in `vbs\`, the spectral libraries in `libraries\`, the
+     policy) and change only `live\` (what changes while the Raman runs: the lock, the bridge folder, the learned data)
+     and their own usage file, which only Administrators read in full;
    - the **Start menu** for every account (*ls6t session*, *ls6t panel*, ...), with *ls6t admin* and *Uninstall* for
      Administrators only;
    - the **firewall rule** *ls6t session* (TCP 8643, every network: domain, private and public; for the setup's own Python, its earlier rules deleted first), for users' chats. The admin page's *For users* says when something still stops them (the PC on a network the rule does not cover, a block rule) and gives the commands.
@@ -244,6 +245,13 @@ The policy's history: every change, who made it and when.
 | Free the instrument from a session left open | *Session* > *End this session*. |
 | Get usage for billing | *Usage* > set the dates > *Show* > *Download CSV*. |
 | Add another admin | *Admins* > add `DOMAIN\user` on its own line > *Save admins*. |
+| Install offline Raman spectral libraries for all users | **Copy** (do not move) ScienceScripts `.h5` files (e.g. `rruff_raman_library.h5`, `rod_raman_library.h5`, `openspecy_raman.h5`) into `C:\ProgramData\ls6t\libraries` as Administrator. Check with `ls6t libraries`. |
+
+**Note on Windows permissions for `C:\ProgramData\ls6t\libraries`:** moving a `.h5` file from a private folder
+(`Downloads`, `Desktop`) on the same drive preserves its original NTFS permissions so other users cannot read it.
+Always **copy** files into `C:\ProgramData\ls6t\libraries`, or run `icacls "C:\ProgramData\ls6t\libraries\<file>.h5" /reset`
+(or `ls6t admin init`) as Administrator to restore inherited read access (`BUILTIN\Users:(I)(RX)`). Users can also
+keep personal libraries in `%USERPROFILE%\ls6t\libraries` (or point `LS6T_LIBRARIES` at custom paths).
 
 Policy changes apply immediately: nothing needs restarting.
 

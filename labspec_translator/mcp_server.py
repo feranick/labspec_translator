@@ -15,6 +15,8 @@ LS6T_TOOLS=measure (ls6t connect APP --tools measure): only the measurement and 
   alignment_status  per laser: the alignment baseline, the last check, its age
   spot_status       the beam's remembered offsets per objective and laser
   references        spectral corrections, white-light backgrounds, beam offsets, alignment state (read-only)
+  spectral_libraries list or search local offline ScienceScripts .h5 Raman spectral libraries (read-only)
+  match_spectrum    match a collected study's spectrum against local .h5 Raman libraries and write match.html
   get_inputs        the bridge commands of one study, without running
   run_benchmarks    the benchmarks on the simulator (known answers)
   get_file          a written file as base64
@@ -74,10 +76,10 @@ confirm only with the person's own answer. Polling costs tokens: past about 5 mi
 finish and stop; then study_status. Direct requests: laser, grating, filter, objective, hole, slit: instrument set;
 camera view: instrument camera_on/off; beam on for viewing: instrument laser_on/off; a picture: snapshot; state:
 instrument status; a spectrum, stage move, focus: a study. PNGs: "images": true, get_image. Units: cm-1, µm, s, counts.
-panel_access only when asked: give its link and fingerprint as they are; never open the link.
-Plot pages: a result's plot_file is an interactive page ls6t wrote of that study's spectra, whole (readout, zoom, marks
-with differences, peaks above a threshold, CSV). Offer it; to show it, get_file(path=plot_file, request=<request>) and
-give the person the page as returned (Claude app: HTML artifact). Never draw your own plot in its place or change it."""
+panel_access only when asked: give its link and fingerprint as they are; never open the link. Libraries (offline):
+spectral_libraries lists/searches local .h5 Raman libraries; match_spectrum matches a study's spectrum (similarity
+only, never confirmed ID) and writes match_plot_file. Plot pages (plot_file, match_plot_file): interactive HTML; offer
+and show verbatim via get_file(path=..., request=<request>) (Claude app: HTML artifact); never redraw or change it."""
 
 # LS6T_TOOLS=measure (`ls6t connect APP --tools measure`): a smaller tool set for small local models: the flat
 # measure_spectrum / calibrate_si, the study tools and read-only ones; instrument answers status only; no laser_on,
@@ -91,6 +93,8 @@ for silicon: left out, the strongest peaks are found). To calibrate on silicon c
 calibrate_si. Both wait for the result. If the answer says it is still running, call study_status with its request.
 Report the numbers in the answer only: peak position, FWHM, SNR, 'reliable' (if false, why), warnings.
 Reporting: follow `reporting`: causes and next steps only as the answer gives them; anything you work out is yours.
+Offline Raman libraries: spectral_libraries lists or searches installed local .h5 libraries; match_spectrum matches a
+study's spectrum (similarity scores only, never confirmed ID) and writes match_plot_file (show via get_file).
 If the LabSpec bridge is not running, ask the user to start ls6t_bridge.vbs in LabSpec (Processing > Scripts).
 If study_status shows awaiting_confirmation: show the question to the user word for word; call confirm only with
 their own answer."""
@@ -110,8 +114,8 @@ except TypeError:  # SDK 1.x: FastMCP takes no version; its low-level server doe
 # read-only ones; not snapshot, spot_status, alignment_status, get_inputs, run_benchmarks, hardware_test (ADOPTING_LABT
 # step 4; ls6t's session wrappers served the same set)
 USER_TOOLS = ("study_format", "validate_studies", "run_studies", "measure_spectrum", "calibrate_si", "laser_check",
-              "study_status", "confirm", "cancel", "jobs", "instrument", "references", "get_file", "reanalyse",
-              "get_image", "panel_access")
+              "study_status", "confirm", "cancel", "jobs", "instrument", "references", "spectral_libraries",
+              "match_spectrum", "get_file", "reanalyse", "get_image", "panel_access")
 
 
 def _errors_said(fn):
@@ -215,7 +219,7 @@ def _wait(w) -> float:
 # tables the chat sees whole (labt 2026.12.12.6's keep): every row counts and their length does not grow with the
 # points. Everything else over 30 items is cut, records too: a map's `spectra` are records with text (files), so
 # labt's cut="series" would leave a 441-point map's spectra whole; per-point `warnings` can grow with a map as well.
-WHOLE_IN_CHAT = ("peaks", "unreliable_because", "errors")
+WHOLE_IN_CHAT = ("peaks", "unreliable_because", "errors", "candidates")
 
 
 def _compact(out):
@@ -399,6 +403,44 @@ def references() -> dict:
     adjust 'ls6t'), the white-light backgrounds by name (for acquire.subtract_background), the beam offsets, the
     last alignment check per laser, and the LabSpec configurations a maintainer saved. Read-only."""
     return api.references()
+
+
+@server.tool()
+def spectral_libraries(query: str = "", library: str = "", limit: int = 20) -> dict:
+    """List installed local ScienceScripts .h5 Raman spectral libraries (when query is empty), or search them by
+    mineral/compound name, ID, formula, collection, source, or laser_nm. Read-only, offline."""
+    return api.spectral_libraries(query=query or None, library=library or None, limit=limit)
+
+
+@server.tool()
+def match_spectrum(
+    request: str,
+    study: str,
+    point: int | None = None,
+    libraries: list[str] | None = None,
+    peaks: list[float] | None = None,
+    range_cm1: list[float] | None = None,
+    tolerance_cm1: float = 8.0,
+    exclusive: bool = True,
+    baseline_correct: bool = True,
+    baseline_degree: int = 3,
+    despike: bool = True,
+    mask_laser: bool = True,
+    rank_by: str = "auto",
+    top_n: int = 10,
+    write_plot: bool = True,
+) -> dict:
+    """Match a collected study's Raman spectrum against installed local ScienceScripts .h5 libraries (peak F1 +
+    full-curve HQI, with cosmic-ray despiking and fluorescence baseline removal) and write an interactive overlay
+    match.html (`match_plot_file`, served by get_file). Optional `point` selects a point index in a multi-point
+    spectrum, series, map, or depth study (default 0). Read-only, offline; scores measure similarity against
+    installed libraries only, never a confirmed material identification."""
+    return _compact(api.match_spectrum(
+        request, study, point=point, libraries=libraries, peaks=peaks, range_cm1=range_cm1,
+        tolerance_cm1=tolerance_cm1, exclusive=exclusive, baseline_correct=baseline_correct,
+        baseline_degree=baseline_degree, despike=despike, mask_laser=mask_laser,
+        rank_by=rank_by, top_n=min(max(int(top_n), 1), 30), write_plot=write_plot,
+    ))
 
 
 @_full_tool()

@@ -90,6 +90,7 @@ SESSION_NOTES = {
     "get_image": "In a facility session: images of this account's requests only.",
     "cancel": "In a facility session: this account's requests only.",
     "reanalyse": "In a facility session: this account's requests only.",
+    "match_spectrum": "In a facility session: this account's requests only.",
     "study_format": "In a facility session status.facility gives this account's limits and allowed kinds.",
 }
 

@@ -38,7 +38,7 @@ def test_time_ceiling(monkeypatch):
 
 def test_study_format_is_compact():
     f = api.study_format()
-    assert len(json.dumps(f)) < 14000
+    assert len(json.dumps(f)) < 14500          # 14000, + LS6T_LIBRARIES in config.settings() (2026.12.24.1)
     assert f["profile"]["filters"] and f["status"]["settings"]["LS6T_MODE"] == "sim"
 
 
