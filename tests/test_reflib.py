@@ -42,7 +42,8 @@ def _make_rruff_h5(path: Path, *, extra_damaged: bool = False) -> Path:
     x = np.linspace(80.0, 3200.0, 1561)
     with h5py.File(path, "w") as f:
         f.attrs["Format"] = "rruff-raman-library"
-        f.attrs["source"] = "RRUFF"
+        # Real build_rruff_library.py writes the download URL under capital 'Source': reflib must still report 'RRUFF'
+        f.attrs["Source"] = "https://rruff.info/zipped_data_files/raman/"
         f.attrs["technique"] = "raman"
         f.attrs["license"] = "RRUFF"
         sp = f.create_group("spectra")

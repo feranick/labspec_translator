@@ -323,7 +323,10 @@ def load_library(path) -> dict:
             fmt = _decode(f.attrs.get("Format", f.attrs.get("format", "")))
             schema = "rruff" if "rruff" in fmt.lower() else "library"
             default_src = "RRUFF" if schema == "rruff" else "Library"
-            file_source = _decode(f.attrs.get("source", f.attrs.get("Source", ""))) or default_src
+            raw_src = _decode(f.attrs.get("source", f.attrs.get("Source", "")))
+            # RRUFF builders store the download URL under capital 'Source'; keep short source names only.
+            file_source = (raw_src if raw_src and not raw_src.lower().startswith(("http://", "https://"))
+                           else default_src)
             technique = _decode(f.attrs.get("technique", ""))
             if not technique and "raman" in f"{fmt} {p.name}".lower():
                 technique = "raman"
