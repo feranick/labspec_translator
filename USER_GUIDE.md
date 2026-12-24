@@ -64,11 +64,7 @@ Check: start a new chat; labt-client's tools (`pair`, `check_connection`, ...) a
    - *"Calibrate the spectral zero on the Si wafer."* (worth doing at the start of a session)
    - *"Take 10 spectra 30 s apart at this spot."*
    - *"What am I allowed to run?"* (shows your limits)
-   - *"Which offline Raman spectral libraries are installed? Search them for quartz."*
-   - *"Match my last spectrum against the local Raman libraries and show me the interactive overlay plot."*
-   - *"Match point 4 of my map study against the RRUFF library only, using 100–1800 cm⁻¹ and 6 cm⁻¹ tolerance."*
-   *(Library matching is offline and read-only; scores measure similarity against the installed libraries only, not a
-   confirmed material identification. Personal `.h5` libraries can also be placed in `~/ls6t/libraries`.)*
+   - *"Match my last spectrum against the local Raman libraries and show me the overlay plot."* (see section 4)
 3. **The go-ahead.** Before the laser first fires, ls6t asks: *"ls6t is about to expose '...' with laser ... filter
    .... Objective ... is that lens on the turret? Continue?"* The chat shows it to you word for word. **Check the
    objective on the turret**, then answer *yes* or *no* yourself, in the chat, in the session window, or in LabSpec.
@@ -84,7 +80,43 @@ accumulations) if you may need to stop quickly.
 
 ---
 
-## 4. Ending
+## 4. Matching spectra against local Raman libraries
+
+If the admin has installed ScienceScripts `.h5` libraries on the Raman PC (such as `rruff_raman_library.h5`,
+`rod_raman_library.h5`, and `openspecy_raman.h5` in `C:\ProgramData\ls6t\libraries`; you can also put personal `.h5`
+files in `%USERPROFILE%\ls6t\libraries`), you can search them and match your own collected spectra straight from the
+chat. Library lookups are **offline and read-only** — they never fire the laser or touch LabSpec.
+
+**What to ask in plain words:**
+
+- **Check what is installed:** *"Which Raman spectral libraries are installed?"* (lists each library and its entry
+  count).
+- **Search references:** *"Search the Raman libraries for polystyrene"* or *"Search RRUFF for CaCO3 at 532 nm"*
+  (matches name, ID, formula, collection, source, or laser wavelength).
+- **Match a measurement and view the overlay:** *"Match the spectrum from my last request against the local Raman
+  libraries and show me the interactive overlay plot."* ls6t scores candidates and writes `<study>/match.html`
+  overlaying your spectrum with the top 3 references; the chat fetches and displays it.
+- **Match one point in a map, depth profile, or time series:** *"Match point 4 of my map study against the Raman
+  libraries."*
+
+**Useful tweaks you can mention in your prompt:**
+
+- **Filter libraries:** *"only RRUFF"*, *"only OpenSpecy"*, or *"only ROD"*.
+- **Window & tolerance:** *"between 150 and 1800 cm⁻¹ with 6 cm⁻¹ tolerance"* (by default `< 50 cm⁻¹` is masked to
+  ignore the Rayleigh line and edge filter, and peak tolerance is 8 cm⁻¹).
+- **Baseline & spikes:** cosmic-ray despiking and degree-3 polynomial fluorescence subtraction run by default; ask for
+  *"without baseline subtraction"* or *"with a degree-5 baseline"* for strong curved fluorescence.
+- **Ranking & manual peaks:** *"rank by peak F1 instead of HQI"* (useful when relative intensities differ), or give
+  peak positions directly (*"match peaks at 464, 206, 128 cm⁻¹"*).
+
+**Reading match results:** scores (`hqi`, `hqi_deriv`, `peak_f1`, `recall`, `precision`) measure **similarity against
+the installed local libraries only — never a confirmed material identification**. Check unexplained reference bands,
+any reliability warning carried over from the measurement, and any laser-wavelength difference noted on a candidate
+(Raman shifts in cm⁻¹ match across lasers, though relative band intensities can change).
+
+---
+
+## 5. Ending
 
 - **When you're done:** press *End session* in the session window, then log off or lock the PC as your facility
   asks.
@@ -94,7 +126,7 @@ accumulations) if you may need to stop quickly.
 
 ---
 
-## 5. If something goes wrong
+## 6. If something goes wrong
 
 Messages about pairing and the connection (codes, the fingerprint, "cannot reach", "pair again", the restart, several
 instruments) come from labt-client: labt's user guide explains each one
